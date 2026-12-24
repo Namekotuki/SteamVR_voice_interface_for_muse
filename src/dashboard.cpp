@@ -14,14 +14,14 @@ using Rect = Panel::Rect;
 
 // Left column controls (x=32, w=460); right column info (x=524).
 // a10: rows compressed (44px) to fit the browser-kind selector row
-// under the adapter row.
+// under the connection row.
 Rect convRect() { return {32, 136, 224, 44}; }
 Rect muteRect() { return {268, 136, 224, 44}; }
-// a14: four adapters share the row (scale-2 labels).
-Rect adapterLoggingRect() { return {32, 210, 104, 44}; }
-Rect adapterHotkeyRect() { return {144, 210, 104, 44}; }
-Rect adapterBrowserRect() { return {256, 210, 112, 44}; }
-Rect adapterEmbeddedRect() { return {376, 210, 116, 44}; }
+// a19: the connection row offers two wide choices, external
+// browser or embedded. Config-file-only connections have no
+// button (zero rect, and hitTest never returns them).
+Rect adapterBrowserRect() { return {32, 210, 224, 44}; }
+Rect adapterEmbeddedRect() { return {268, 210, 224, 44}; }
 Rect browserAutoRect() { return {32, 282, 108, 38}; }
 Rect browserChromiumRect() { return {148, 282, 112, 38}; }
 Rect browserChromeRect() { return {268, 282, 108, 38}; }
@@ -37,7 +37,7 @@ Rect inputActionSetRect() { return {268, 564, 224, 44}; }
 Rect autoLaunchRect() { return {32, 624, 224, 52}; }
 Rect desktopWindowRect() { return {268, 624, 224, 52}; }
 Rect globalInputRect() { return {524, 624, 468, 52}; }
-// a11: inside the BROWSER / HOTKEYS info box (right column).
+// a11: inside the CONNECTION info box (right column).
 Rect relaunchBrowserRect() { return {548, 216, 420, 28}; }
 // a15: inside the UPDATE info box (right column, below browser).
 Rect updateActionRect() { return {796, 270, 172, 36}; }
@@ -84,8 +84,9 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
     switch (b) {
         case DashboardButton::ToggleConversation: return convRect();
         case DashboardButton::ToggleMute: return muteRect();
-        case DashboardButton::AdapterLogging: return adapterLoggingRect();
-        case DashboardButton::AdapterHotkey: return adapterHotkeyRect();
+        case DashboardButton::AdapterLogging:
+        case DashboardButton::AdapterHotkey:
+            return {0, 0, 0, 0};  // a19: not shown in the UI
         case DashboardButton::AdapterBrowser: return adapterBrowserRect();
         case DashboardButton::AdapterEmbedded:
             return adapterEmbeddedRect();
@@ -117,7 +118,6 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
 DashboardButton DashboardPanel::hitTest(int x, int y) {
     static const DashboardButton all[] = {
         DashboardButton::ToggleConversation, DashboardButton::ToggleMute,
-        DashboardButton::AdapterLogging,     DashboardButton::AdapterHotkey,
         DashboardButton::AdapterBrowser,
         DashboardButton::AdapterEmbedded,
         DashboardButton::BrowserAuto,        DashboardButton::BrowserChromium,
@@ -178,7 +178,7 @@ bool DashboardPanel::render(const DashboardView& v) {
     // Header: medallion, title, version, status pill.
     pantherMedallion(c, 64, 56, 34);
     // a17: project name as the heading; the connected Muse's
-    // name rides in the subtitle ("CONNECTED: KLEIA").
+    // name rides in the subtitle ("CONNECTED: <NAME>").
     c.text(116, 30, "STEAMVR VOICE INTERFACE", 4, kText);
     std::string sub = "FOR MUSE";
     if (!v.museName.empty() && v.museName != "MUSE")
@@ -217,15 +217,11 @@ bool DashboardPanel::render(const DashboardView& v) {
     button(DashboardButton::ToggleMute, v.muted ? "UNMUTE" : "MUTE",
            v.muted, v.muted ? kDanger : kButton);
 
-    sectionLabel(32, 190, "ADAPTER (HOW EVENTS REACH MUSE)");
-    button(DashboardButton::AdapterLogging, "LOGGING",
-           v.adapter == "logging", kButton, 2);
-    button(DashboardButton::AdapterHotkey, "HOTKEY",
-           v.adapter == "hotkey", kButton, 2);
+    sectionLabel(32, 190, "CONNECTION (HOW TO REACH MUSE)");
     button(DashboardButton::AdapterBrowser, "BROWSER",
-           v.adapter == "browser", kButton, 2);
+           v.adapter == "browser");
     button(DashboardButton::AdapterEmbedded, "EMBEDDED",
-           v.adapter == "embedded", kButton, 2);
+           v.adapter == "embedded");
 
     sectionLabel(32, 262, "BROWSER KIND (SWITCH: SIGN IN AGAIN)");
     button(DashboardButton::BrowserAuto, "AUTO",
@@ -282,16 +278,18 @@ bool DashboardPanel::render(const DashboardView& v) {
         c.text(x, y, s, 2, col);
     };
 
-    int y = infoBox(120, 132, "BROWSER / HOTKEYS");
+    int y = infoBox(120, 132, "CONNECTION");
     {
         bool webAdapter =
             v.adapter == "browser" || v.adapter == "embedded";
         line(548, y,
-             std::string(v.adapter == "embedded" ? "EMBEDDED: "
-                                                 : "BROWSER: ") +
-                 (webAdapter && !v.browserStatus.empty()
-                      ? v.browserStatus
-                      : std::string("NOT SELECTED")),
+             webAdapter
+                 ? std::string(v.adapter == "embedded" ? "EMBEDDED: "
+                                                       : "BROWSER: ") +
+                       (!v.browserStatus.empty()
+                            ? v.browserStatus
+                            : std::string("STARTING"))
+                 : std::string("CONNECTION: NOT SELECTED"),
              webAdapter ? kAccent : kMutedText);
     }
     // a10: configured kind vs the browser actually running, and the
@@ -303,10 +301,12 @@ bool DashboardPanel::render(const DashboardView& v) {
         line(548, y + 22,
              v.adapter == "embedded"
                  ? std::string("ENGINE: WEBVIEW2 (IN-APP)")
-                 : "KIND: " + kind +
-                       (v.browserRunning.empty()
-                            ? std::string("")
-                            : "  RUNNING: " + v.browserRunning),
+                 : v.adapter == "browser"
+                       ? "KIND: " + kind +
+                             (v.browserRunning.empty()
+                                  ? std::string("")
+                                  : "  RUNNING: " + v.browserRunning)
+                       : std::string("CHOOSE BROWSER OR EMBEDDED"),
              kText);
     }
     if ((v.adapter == "browser" || v.adapter == "embedded") &&
@@ -325,13 +325,9 @@ bool DashboardPanel::render(const DashboardView& v) {
         // (retry countdown, profile held, recovery sign-in...).
         line(548, y + 44,
              v.browserDetail.substr(0, 35), kAccent);
-    } else if (v.adapter != "browser" &&
-               v.adapter != "embedded") {
-        line(548, y + 44,
-             "TALK " + v.talkHotkey + "  START " + v.toggleHotkey);
     }
-    // a11: manual recovery, always available. When another
-    // adapter is selected it also switches to the browser one.
+    // a11: manual recovery, always available. When no web
+    // connection is selected it also switches to the browser one.
     button(DashboardButton::RelaunchBrowser,
            v.adapter == "embedded" ? "SHOW EMBEDDED WINDOW"
                                    : "RELAUNCH BROWSER",
@@ -434,7 +430,7 @@ bool DashboardPanel::render(const DashboardView& v) {
            v.input.globalInputOn,
            v.input.globalInputOn ? kButton : kDanger);
 
-    c.text(32, 692, "SETTINGS SAVE AUTOMATICALLY (KLEIA.CFG)", 2,
+    c.text(32, 692, "SETTINGS SAVE AUTOMATICALLY", 2,
            kMutedText);
     // Release label in the bottom-right corner (also in the header).
     std::string ver = "VERSION " + v.version;

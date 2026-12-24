@@ -8,16 +8,12 @@ namespace kleia {
 
 // Integration adapter: the seam between the overlay UI and whatever
 // actually carries the voice conversation with the user's Muse.
-//
-// IMPORTANT (honesty note): there is currently no confirmed public API
-// that lets an external app talk directly to the user's Muse instance
-// (with its memory/persona). So this prototype ships:
-//   - LoggingAdapter: records events (default; safe, does nothing else)
-//   - HotkeyAdapter:  sends configurable OS hotkeys, intended to drive a
-//                     Muse web voice window that the user opened and
-//                     pinned (e.g. via XS Overlay / SteamVR desktop).
-// A future official Muse API / voice bridge would implement this same
-// interface without touching the overlay or state machine.
+// The connections offered in the settings UI are the external
+// browser (browser_adapter.hpp) and the embedded browser
+// (embedded_adapter.hpp), both driving Muse web. The two adapters
+// below are config-file-only (a19: not shown in the UI):
+//   - LoggingAdapter: records events, talks to nothing.
+//   - HotkeyAdapter:  sends configurable OS hotkeys.
 class IAdapter {
 public:
     virtual ~IAdapter() = default;
@@ -33,7 +29,7 @@ public:
     // Short status for the dashboard, e.g. "CONNECTED IN CALL".
     virtual std::string statusLine() const { return ""; }
     // a17: name of the connected Muse as detected on the web
-    // page ("Kleia"), empty when unknown/not applicable. The
+    // page, empty when unknown/not applicable. The
     // shell resolves it against display_name config.
     virtual std::string museName() const { return ""; }
     // a14: second diagnostics line for the settings UI (browser
@@ -74,8 +70,7 @@ struct HotkeyConfig {
 };
 
 // Sends OS-level hotkeys. Real SendInput implementation on Windows;
-// on Linux/SteamOS it currently logs what it *would* send (see README
-// roadmap: xdotool/ydotool/uinput or a Muse web bridge).
+// on Linux/SteamOS it currently logs what it *would* send.
 class HotkeyAdapter : public IAdapter {
 public:
     explicit HotkeyAdapter(HotkeyConfig cfg) : cfg_(std::move(cfg)) {}

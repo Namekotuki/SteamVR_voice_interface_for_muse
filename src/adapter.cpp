@@ -115,8 +115,8 @@ void HotkeyAdapter::tap(const Hotkey& hk, const char* what) {
     sendHotkey(hk, true);
     sendHotkey(hk, false);
 #else
-    std::printf("[kleia][adapter:hotkey] (non-Windows: hotkey not sent; "
-                "see README roadmap)\n");
+    std::printf("[kleia][adapter:hotkey] (non-Windows: hotkey "
+                "not sent)\n");
 #endif
     std::fflush(stdout);
 }
@@ -128,8 +128,8 @@ void HotkeyAdapter::setHeld(const Hotkey& hk, bool down, const char* what) {
 #ifdef _WIN32
     sendHotkey(hk, down);
 #else
-    std::printf("[kleia][adapter:hotkey] (non-Windows: hotkey not sent; "
-                "see README roadmap)\n");
+    std::printf("[kleia][adapter:hotkey] (non-Windows: hotkey "
+                "not sent)\n");
 #endif
     std::fflush(stdout);
 }

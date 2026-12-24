@@ -119,10 +119,11 @@ muteボタンを押すのと全く同じ動作になる。
 
 ## 切替設計
 
-- `adapter = embedded`（設定画面の EMBEDDED ボタンでも切替可）。
-  既存の `browser`（CDP）とは独立に共存し、切替時に
-  会話状態は引き継がれる（旧アダプタへ終了イベント、
-  新アダプタへ開始イベント）。
+- `adapter = embedded`（設定画面の CONNECTION 行の
+  EMBEDDED ボタンでも切替可）。a19からWindowsの既定接続は
+  こちらで、Windows以外では `browser`（CDP）が既定になる。
+  両方式は独立に共存し、切替時に会話状態は引き継がれる
+  （旧接続へ終了イベント、新接続へ開始イベント）。
 - ページ操作の設定（`browser_url`、セレクタ、パターン、
   `browser_ptt_mode`、`browser_start_muted`、ポーリング間隔）
   は両方式で共有する。

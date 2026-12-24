@@ -103,9 +103,31 @@ static void testConfigDefaults() {
     Config c;
     std::string err;
     CHECK(loadConfig("/nonexistent/kleia.cfg", c, err));  // defaults
-    CHECK(c.adapter == "logging");
+    // a19: platform default connection (embedded on Windows,
+    // external browser elsewhere) so a fresh install can talk.
+    CHECK(std::string(defaultAdapterForPlatform(true)) == "embedded");
+    CHECK(std::string(defaultAdapterForPlatform(false)) == "browser");
+    CHECK(c.adapter == defaultAdapterName());
+    CHECK(c.adapter == "embedded" || c.adapter == "browser");
+    CHECK(defaultConfig().adapter == c.adapter);
     CHECK(c.hand == "left");
     CHECK(c.hotkeys.talk.valid());
+
+    // a19: connections not offered in the UI still work when set
+    // explicitly in the config file (parser kept on purpose).
+    const char* path = "kleia_test_explicit_adapter.cfg";
+    for (const char* name : {"logging", "hotkey"}) {
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fprintf(f, "adapter = %s\ntalk_hotkey = f9\n", name);
+            std::fclose(f);
+        }
+        Config loaded;
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(loaded.adapter == name);
+        CHECK(loaded.hotkeys.talk.key == "f9");
+    }
+    std::remove(path);
 }
 
 static void testPanelHitTestAndRender() {
@@ -402,8 +424,7 @@ static void testDashboardPanel() {
     // Every button is hit-testable at its center and inside the panel.
     const DashboardButton all[] = {
         DashboardButton::ToggleConversation, DashboardButton::ToggleMute,
-        DashboardButton::AdapterLogging,     DashboardButton::AdapterHotkey,
-        DashboardButton::AdapterBrowser,
+        DashboardButton::AdapterBrowser,     DashboardButton::AdapterEmbedded,
         DashboardButton::ToggleDesktopWindow,
         DashboardButton::HandLeft,           DashboardButton::HandRight,
         DashboardButton::PanelSizeDown,      DashboardButton::PanelSizeUp,
@@ -423,17 +444,37 @@ static void testDashboardPanel() {
     CHECK(DashboardPanel::hitTest(-1, 100) == DashboardButton::None);
     CHECK(DashboardPanel::hitTest(700, 400) == DashboardButton::None);
 
+    // a19: config-file-only connections have no button anywhere
+    // on the panel: zero rect, and no pixel hit-tests to them.
+    for (DashboardButton b : {DashboardButton::AdapterLogging,
+                              DashboardButton::AdapterHotkey}) {
+        Panel::Rect r = DashboardPanel::rectFor(b);
+        CHECK(r.w == 0 && r.h == 0);
+    }
+    for (int y = 0; y < DashboardPanel::kHeight; ++y)
+        for (int x = 0; x < DashboardPanel::kWidth; ++x) {
+            DashboardButton hit = DashboardPanel::hitTest(x, y);
+            CHECK(hit != DashboardButton::AdapterLogging &&
+                  hit != DashboardButton::AdapterHotkey);
+        }
+    // The two connection choices are wide, side by side.
+    {
+        Panel::Rect rb =
+            DashboardPanel::rectFor(DashboardButton::AdapterBrowser);
+        Panel::Rect re =
+            DashboardPanel::rectFor(DashboardButton::AdapterEmbedded);
+        CHECK(rb.w >= 200 && re.w >= 200 && rb.y == re.y &&
+              rb.x + rb.w < re.x);
+    }
+
     // Render + frame gate: identical view => no re-upload; a settings
     // or diagnostics change => new frame.
     DashboardPanel dash;
-    DashboardView v;
-    v.talkHotkey = "ctrl+shift+k";
-    v.toggleHotkey = "ctrl+shift+j";
-    v.muteHotkey = "ctrl+shift+m";
+    DashboardView v;  // embedded selected by default (a19)
     CHECK(dash.render(v));
     CHECK(!dash.render(v));
     DashboardView v2 = v;
-    v2.adapter = "hotkey";
+    v2.adapter = "browser";
     CHECK(dash.render(v2));
     DashboardView v3 = v2;
     v3.input.talkActive = true;
@@ -462,13 +503,13 @@ static void testDashboardPanel() {
 
     // Hover changes only on button change, with edge hysteresis.
     DashboardHoverTracker hover;
-    auto c = center(DashboardPanel::rectFor(DashboardButton::AdapterHotkey));
+    auto c = center(DashboardPanel::rectFor(DashboardButton::AdapterBrowser));
     CHECK(hover.update(c.first, c.second));
-    CHECK(hover.button() == DashboardButton::AdapterHotkey);
+    CHECK(hover.button() == DashboardButton::AdapterBrowser);
     CHECK(!hover.update(c.first + 3, c.second + 2));  // jitter, same button
-    Panel::Rect r = DashboardPanel::rectFor(DashboardButton::AdapterHotkey);
+    Panel::Rect r = DashboardPanel::rectFor(DashboardButton::AdapterBrowser);
     CHECK(!hover.update(r.x + r.w + 3, c.second));  // within hysteresis
-    CHECK(hover.button() == DashboardButton::AdapterHotkey);
+    CHECK(hover.button() == DashboardButton::AdapterBrowser);
     CHECK(hover.update(700, 400));
     CHECK(hover.button() == DashboardButton::None);
     CHECK(!hover.clear());

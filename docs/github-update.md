@@ -121,18 +121,18 @@ a18でexe／zip名が `steamvr-voice-interface-for-muse` 系に
    （`build/`、`build-win64/`、`dist-win64/`、生成zip、
    設定ファイル実体は除外）。
 3. リリースを作る：
-   - タグはバージョンラベルそのもの（例：`a18`）。
-     アプリはタグを数値比較するので、`a19`、`a20`…と単調に増やすこと。
+   - タグはバージョンラベルそのもの（例：`a19`）。
+     アプリはタグを数値比較するので、`a20`、`a21`…と単調に増やすこと。
    - アセットに**新名zipと旧名zipの両方**を添付する
      （`tools/package-release.sh` の出力）:
-     `steamvr-voice-interface-for-muse-win64-a18.zip` と
-     `kleia-vr-overlay-win64-a18.zip`（a17以前のアップデート用。
+     `steamvr-voice-interface-for-muse-win64-a19.zip` と
+     `kleia-vr-overlay-win64-a19.zip`（a17以前のアップデート用。
      中のフォルダ名はどちらも
-     `steamvr-voice-interface-for-muse-a18/`）。
+     `steamvr-voice-interface-for-muse-a19/`）。
    - **SHA-256を必ず含める**：package-release.sh が生成する
      両zipの `.sha256` ファイルを一緒に添付するか、
      リリースノートにzip名付きで
-     `SHA256 steamvr-voice-interface-for-muse-win64-a18.zip <64桁hex>`
+     `SHA256 steamvr-voice-interface-for-muse-win64-a19.zip <64桁hex>`
      のようにzipごとの行を書く（両方推奨）。
      GitHubが自動で付けるアセットdigestもアプリは読みます。
    - プレリリース（prerelease）フラグを付けても構いません。

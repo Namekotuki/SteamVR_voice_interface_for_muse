@@ -35,7 +35,7 @@ struct PanelView {
     bool grabbing = false;  // panel is being dragged by its grip bar
     bool offsetCustomized = false;  // wrist offset differs from default
     std::string version;  // release label (VERSION file), shown in a corner
-    // a17: ASCII display name of the connected Muse ("KLEIA"),
+    // a17: ASCII display name of the connected Muse,
     // resolved by the shell; empty = plain "MUSE".
     std::string museName;
 };

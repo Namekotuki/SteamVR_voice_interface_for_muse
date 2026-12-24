@@ -5,8 +5,9 @@
 //
 // PC mode (now): OpenVR overlay app attached to the left controller,
 // SteamVR Input actions for push-to-talk / toggle / mute, clickable
-// panel via overlay mouse events, events forwarded to an adapter
-// (logging, or configurable OS hotkeys driving a Muse web voice window).
+// panel via overlay mouse events, events forwarded to a connection
+// driving Muse web (embedded WebView2 window, or an external
+// Chromium-family browser over CDP).
 //
 // Steam Frame standalone (future): the core library (state/panel/
 // adapter/config) is platform-independent C++17. The OpenVR shell in
@@ -109,8 +110,8 @@ struct App {
         dirty = true;
         dashDirty = true;
     }
-    // Switch adapter live from the dashboard, handing the current
-    // conversation state over so no hotkey is left held down.
+    // Switch connection live from the dashboard, handing the
+    // current conversation state over to the new connection.
     void setAdapter(const std::string& name) {
         if (cfg.adapter == name && adapter) return;
         if (adapter) {
@@ -205,12 +206,6 @@ struct App {
         v.autoLaunch = autoLaunch;
         v.desktopWindowVisible = desktopWindowVisible;
         v.offsetCustomized = placement.isCustomized();
-        auto hk = [](const Hotkey& h) {
-            return h.valid() ? toString(h) : std::string("NONE");
-        };
-        v.talkHotkey = hk(cfg.hotkeys.talk);
-        v.toggleHotkey = hk(cfg.hotkeys.toggleConversation);
-        v.muteHotkey = hk(cfg.hotkeys.toggleMute);
         v.input = diag;
         v.updateStatus = updater.statusLine();
         if (v.updateStatus.empty())
@@ -238,7 +233,8 @@ std::unique_ptr<IAdapter> makeAdapter(const Config& cfg) {
 int runPreview(const std::string& path, const std::string& stateName) {
     App app;
     app.cfg = defaultConfig();
-    app.adapter = makeAdapter(app.cfg);
+    // Preview only renders pixels: never open a real connection.
+    app.adapter = std::make_unique<LoggingAdapter>();
     if (stateName == "dashboard" || stateName == "dashboard-thumb") {
         if (stateName == "dashboard-thumb") {
             std::vector<uint8_t> thumb(
@@ -261,7 +257,7 @@ int runPreview(const std::string& path, const std::string& stateName) {
             app.diag.scenePid = 1234;
             app.diag.lastEventAgeSec = 12;
             app.cfg.adapter = "embedded";  // a14 preview
-            app.museNameOverride = "Kleia";  // a17 preview
+            // Generic name in the preview image (a19).
             app.browserStatusOverride = "CONNECTED - READY";
             app.cfg.update.repo = "owner/steamvr-voice-interface-for-muse";
             app.updater.init(app.cfg.update, KLEIA_VERSION_LABEL, ".");
@@ -340,7 +336,8 @@ int runBrowserTest(const Config& cfg) {
 int runDemo() {
     App app;
     app.cfg = defaultConfig();
-    app.adapter = makeAdapter(app.cfg);
+    // Headless demo: record events only, open no connection.
+    app.adapter = std::make_unique<LoggingAdapter>();
     std::printf("[kleia] %s %s\n", appName(), KLEIA_VERSION_LABEL);
     std::printf("[kleia] headless demo: simulated button sequence\n");
     const UiEvent seq[] = {UiEvent::ToggleConversation, UiEvent::TalkPressed,
@@ -926,6 +923,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             case DashboardButton::ToggleMute:
                 app.dispatch(UiEvent::ToggleMute);
                 break;
+            // a19: config-file-only connections; no UI button
+            // reaches these cases (kept for completeness).
             case DashboardButton::AdapterLogging:
                 app.setAdapter("logging");
                 saveSettings();
@@ -960,8 +959,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
             case DashboardButton::RelaunchBrowser:
                 // a11 manual recovery / a14 show embedded window.
-                // Also switches to the browser adapter when a
-                // non-web adapter is selected.
+                // Also switches to the browser connection when no
+                // web connection is selected.
                 if (app.cfg.adapter != "browser" &&
                     app.cfg.adapter != "embedded") {
                     app.setAdapter("browser");

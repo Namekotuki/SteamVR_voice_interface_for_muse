@@ -1,4 +1,4 @@
-# SteamVR Voice Interface for Muse（アルファ版 a18）
+# SteamVR Voice Interface for Muse（アルファ版 a19）
 
 SteamVRの中でMuseと音声会話するためのオーバーレイアプリです。
 手首に追従するパネルとコントローラーボタン（プッシュトゥトーク等）から、
@@ -14,20 +14,20 @@ https://github.com/Namekotuki/SteamVR_voice_interface_for_muse
 > *Entirely built by Muse, Meta's personal AI agent.
 > Talk to your Muse from inside SteamVR.*
 
-## 最新版 a18 の概要
+## 最新版 a19 の概要
 
-ファイル名をプロジェクト名へ改名しました：exe／設定ファイル／
-zip／SteamVRマニフェスト／プロファイルフォルダが
-`steamvr-voice-interface-for-muse` 系になり、旧名からの移行
-（設定コピー、プロファイル移動、旧名exeからの転送、旧名zipでの
-アプリ内アップデート）は自動で行われます。SteamVRアプリキー
-`com.kleia.vr-overlay` とアクションパスは、保存済みバインディングと
-自動起動を守るため据え置きです。
+接続方式を設定画面で **BROWSER（外部ブラウザ）／ EMBEDDED
+（内蔵ブラウザ）** の2択に整理しました。既定はWindowsでは
+EMBEDDED（WebView2内蔵）、Windows以外ではBROWSERです。
+新規インストールでは、そのまま初回ログインに進めます。
+設定ファイルで明示した既存の接続方式はそのまま有効です。
 
-実機確認ポイント：a17からのアプリ内アップデート、設定とログインの
-引き継ぎ、旧ショートカット／自動起動、バインディングの保持。
+実機確認ポイント：初回起動で内蔵ウィンドウが開いてログイン
+できるか、設定画面のCONNECTION行でBROWSER／EMBEDDEDを
+切り替えられるか、既存設定（接続方式・ログイン・パネル位置）
+が引き継がれているか。
 
-**パッチノート（a18以前の全履歴）は [CHANGELOG.md](CHANGELOG.md)
+**パッチノート（a19以前の全履歴）は [CHANGELOG.md](CHANGELOG.md)
 にまとめています。** 今後のバージョンのパッチノートも
 CHANGELOG.md の先頭に追記し、READMEには最新版の概要と
 リンクだけを残す運用です。
@@ -50,29 +50,28 @@ SteamVRオーバーレイアプリの第一プロトタイプです。
 ![パネルプレビュー（掴んで移動中）](preview_grabbing.png)
 ![ダッシュボード設定UIプレビュー](preview_dashboard.png)
 
-## ⚠️ 正直な注意：まだ「自分のMuse」とは直結していません
+## 接続方式（Web版Museを操作します）
 
-現時点で、外部アプリから自分のMuse（記憶・人格を持った本人）に
-直接つなぐ公式APIは確認できていません。そのため本プロトタイプは、
+本アプリは、Web版Museの音声会話画面を操作する方式です。
+接続方式は2つあり、設定画面のCONNECTION行で切り替えられます。
 
-1. **オーバーレイUI＋コントローラー入力＋状態機械**（完成・テスト済み）
-2. **連携アダプタ**（差し替え可能な接続口）
-
-までを作ったものです。アダプタは2種類あります。
-
-| アダプタ | 動作 |
+| 接続方式 | 動作 |
 |---|---|
-| `logging`（初期値） | イベントをコンソールに記録するだけ。何にも接続しない安全な確認用 |
-| `hotkey` | 設定したOSホットキーを送信（Windowsでは実際に送信）。PCで開いてVR内にピン留めした **Muse Web版の音声会話ウィンドウ** をボタン操作で駆動するための橋渡し |
+| `embedded`（Windowsの既定） | アプリ内の内蔵ブラウザ（WebView2）でMuse Webを開く。専用プロファイルで、デバッグポートは開かない |
+| `browser`（Windows以外の既定） | Chromium系ブラウザ（Chromium／Chrome／Edge）を専用プロファイルで起動し、Chrome DevTools ProtocolでMuse Webを操作する |
 
-将来、公式APIや音声ブリッジが使えるようになったら、アダプタを1つ追加するだけで
-UI・入力・状態機械はそのまま使える設計にしてあります。
+どちらの方式でも、初回は開いたウィンドウで自分でログインし、
+マイク許可を与えてください（アプリが認証情報を見ることは
+ありません）。2回目以降は専用プロファイルにログインが残ります。
+コントローラーの開始／終了／プッシュトゥトーク／ミュートは、
+Muse Web画面の対応ボタンをクリックする形で反映されます
+（OSや本体のマイク自体は操作しません）。
 
 ## 構成
 
 ```
 include/kleia/   プラットフォーム非依存コア（状態機械・パネル描画・
-src/             アダプタ・設定・a18改名の移行）＋ OpenVRシェル（main.cpp）
+src/             接続・設定・a18改名の移行）＋ OpenVRシェル（main.cpp）
                  （内部名は歴史的経緯で kleia のまま。a18の項参照）
 assets/input/    SteamVR Input アクションマニフェスト＋既定バインディング
                  （frame_controller / oculus_touch / knuckles）
@@ -91,14 +90,14 @@ CHANGELOG.md     パッチノート（全バージョンの変更履歴）
 現在はアルファ段階のため、バージョンは **a＋数字**（a1、a2、…）で表記します。
 リリースのたびに数字を1つ増やします。
 
-- 最新版：**a18**（ファイル名をプロジェクト名へ改名＋旧名からの自動移行）
-- 実行用zip：`steamvr-voice-interface-for-muse-win64-a18.zip`
-  （展開フォルダは `steamvr-voice-interface-for-muse-a18\`。複数バージョンを並べて置けます）
-- ソースzip：`steamvr-voice-interface-for-muse-a18.zip`
+- 最新版：**a19**（接続方式をBROWSER／EMBEDDEDの2択に整理＋既定は内蔵）
+- 実行用zip：`steamvr-voice-interface-for-muse-win64-a19.zip`
+  （展開フォルダは `steamvr-voice-interface-for-muse-a19\`。複数バージョンを並べて置けます）
+- ソースzip：`steamvr-voice-interface-for-muse-a19.zip`
 - exe名は `steamvr-voice-interface-for-muse.exe` で固定です（a18で改名。
   旧名 `kleia-vr-overlay.exe` のコピーは旧名zipに入っており、
   起動時に新名exeへ転送するので旧ショートカットも切れません）。
-  リリースには旧名zip（`kleia-vr-overlay-win64-a18.zip`）も
+  リリースには旧名zip（`kleia-vr-overlay-win64-a19.zip`）も
   併せて添付します。a17以前のアプリ内アップデートが旧zip名
   しか探せないためです（手動ダウンロードは新名zipでOK）。
   バージョンはzip名・展開フォルダ名・起動ログ・`--version` に加え、
@@ -107,16 +106,16 @@ CHANGELOG.md     パッチノート（全バージョンの変更履歴）
   CHANGELOG.md の先頭に追記し、README冒頭の「最新版の概要」を
   差し替えるだけにしてください（履歴をREADMEに戻さない）。
 - バージョン番号の正はプロジェクト直下の `VERSION` ファイルです。
-  次のリリースでは `VERSION` を次の番号（例：`a19`）に書き換えて
+  次のリリースでは `VERSION` を次の番号（例：`a20`）に書き換えて
   `tools/package-release.sh` を実行すると、起動ログ表示と
   zipファイル名に自動で反映されます。
 - バージョン表記のない旧zip（`kleia-vr-overlay-win64.zip` 等）は
-  a1以前のものなので、最新版は上記の a18 付きファイルを使ってください。
+  a1以前のものなので、最新版は上記の a19 付きファイルを使ってください。
 
 ## ビルド済みバイナリの使い方（Windows x64）
 
-`steamvr-voice-interface-for-muse-win64-a18.zip` に、ビルド済みの実行ファイル一式が入っています。
-展開すると `steamvr-voice-interface-for-muse-a18\` フォルダができます。
+`steamvr-voice-interface-for-muse-win64-a19.zip` に、ビルド済みの実行ファイル一式が入っています。
+展開すると `steamvr-voice-interface-for-muse-a19\` フォルダができます。
 Visual StudioやCMakeは不要です。
 
 1. zipを好きなフォルダに展開する（`steamvr-voice-interface-for-muse.exe`、`openvr_api.dll`、
@@ -172,7 +171,8 @@ a17以前から更新した場合は、旧 `kleia.cfg` が初回起動時に自�
 | 項目 | 内容 |
 |---|---|
 | START / END、MUTE | 会話の開始/終了、ミュート（手首パネルと同じ操作） |
-| ADAPTER: LOGGING / HOTKEY | 連携アダプタ切替。会話状態は引き継がれます |
+| CONNECTION: BROWSER / EMBEDDED | 接続方式の切替（外部ブラウザ／内蔵ブラウザ）。会話状態は引き継がれます |
+| BROWSER KIND: AUTO / CHROMIUM / CHROME / EDGE | BROWSER方式で使うブラウザの種類（種類ごとに専用プロファイルのため、切替時は再ログイン） |
 | WRIST PANEL HAND: LEFT / RIGHT | 手首パネルを付ける手 |
 | WRIST PANEL SIZE: − / ＋ | パネル幅 0.16〜0.60m（0.04m刻み） |
 | RESET POS | 追従位置を既定に戻す |
@@ -180,8 +180,11 @@ a17以前から更新した場合は、旧 `kleia.cfg` が初回起動時に自�
 | AUTO START: ON / OFF | SteamVR起動時の自動起動（SteamVR側に保存） |
 | ENABLE GLOBAL INPUT / GLOBAL INPUT: ON | SteamVR開発者設定「Enable global input from overlays」のON/OFF（a4）。レーザーを当てていない時のボタン操作に必要。押した時だけ書き換えます |
 
-右側にはホットキー表示、既定のボタン割り当て説明、バージョン、
-そして**入力診断（INPUT DIAGNOSTICS）**を表示します。
+右側には接続状態（CONNECTION）、既定のボタン割り当て説明、
+バージョン、そして**入力診断（INPUT DIAGNOSTICS）**を
+表示します。接続がうまくいかない時は、右上の
+RELAUNCH BROWSER（EMBEDDED方式では SHOW EMBEDDED WINDOW）
+ボタンで復旧を試せます。
 
 ### 入力診断の見方（ボタンが効かない時の切り分け）
 
@@ -288,21 +291,34 @@ SteamVRのバインディング画面でこのアプリ（SteamVR Voice Interfac
 距離調整が効かない場合はバインディング画面で割り当て直してください。
 手を前後させる方法は常に使えます。
 
-## Muse Web版音声会話と組み合わせる場合
+## Muse Web版音声会話の使い方
 
-1. PCのブラウザでMuseを開き、音声会話を開始しておく
-2. XS OverlayやSteamVRデスクトップでそのウィンドウをVR内にピン留めする
-3. `steamvr-voice-interface-for-muse.cfg.example` を `steamvr-voice-interface-for-muse.cfg` にコピーし、`adapter = hotkey` に変更
-4. `talk_hotkey` 等を、そのウィンドウ／マクロツールが受け付けるキーに合わせる
+1. アプリを起動する。Windowsでは既定で内蔵ブラウザ
+   （EMBEDDED）のウィンドウが開きます
+2. 初回だけ、そのウィンドウでMuseにログインし、
+   マイク許可を与える（2回目以降は専用プロファイルに残ります）
+3. VR内で手首パネル／コントローラーボタンから
+   会話の開始、プッシュトゥトーク、ミュート、終了を操作する
 
-※ Muse Web版側に「押している間だけ話す」ホットキーが用意されているかは
-未確認です。ここは実機・実画面で一緒に確認したいポイントです。
-うまくいかない場合は、ミュート切り替えだけホットキー化する等の代替案を検討します。
+外部ブラウザを使いたい場合は、設定画面のCONNECTION行で
+BROWSERを選んでください。Chromium系ブラウザが専用
+プロファイルで起動するので、初回はそちらでログインします。
+ブラウザの種類（AUTO／CHROMIUM／CHROME／EDGE）も設定画面で
+選べます。種類ごとにプロファイルが分かれるため、切り替えると
+再ログインが必要です。専用プロファイルは他のサイトの閲覧には
+使わないでください（ローカルにデバッグポートが開きます）。
+
+ログイン待ちの間、アプリはページを操作しません。
+ログインが終わると自動で操作が再開します。
 
 ## 設定（steamvr-voice-interface-for-muse.cfg）
 
-`steamvr-voice-interface-for-muse.cfg.example` を参照。パネルの大きさ・位置・傾き（`offset_*` / `tilt_degrees`）、
-左右どちらの手に付けるか、アダプタとホットキーを変更できます。
+`steamvr-voice-interface-for-muse.cfg.example` を参照。接続方式
+（`adapter = embedded` / `browser`）、ブラウザの種類や
+ページ操作の詳細、パネルの大きさ・位置・傾き
+（`offset_*` / `tilt_degrees`）、左右どちらの手に付けるかを
+変更できます。`adapter` の行を消すとプラットフォーム既定
+（Windowsは `embedded`、それ以外は `browser`）になります。
 パネルの向き・位置は実機で見ながら調整する前提の初期値です。
 
 掴んで変更した追従位置（コントローラー相対オフセット）は
@@ -314,25 +330,25 @@ SteamVRのバインディング画面でこのアプリ（SteamVR Voice Interfac
 
 ダッシュボード設定UIで変更した項目（`adapter` / `browser_kind` / `hand` /
 `panel_width_meters` / `start_visible`）も同じ `steamvr-voice-interface-for-muse.cfg` に
-自動保存されます（他の行は保持）。ホットキーはダッシュボードでは
-表示のみで、変更は `steamvr-voice-interface-for-muse.cfg` の編集で行います。
+自動保存されます（他の行は保持）。
 
 ## テスト
 
 ```bash
 cmake -S . -B build -DKLEIA_WITH_OPENVR=OFF
 cmake --build build
-./build/steamvr_voice_interface_for_muse_tests   # 状態機械・ホットキー・パネル/ダッシュボード描画・掴み移動/配置・設定保存・PNG出力
+./build/steamvr_voice_interface_for_muse_tests   # 状態機械・接続既定値・パネル/ダッシュボード描画・掴み移動/配置・設定保存・PNG出力
 ctest --test-dir build
 ```
 
 ## Steam Frame単体へのロードマップ
 
 将来Steam Frame単体（SteamOS、ARM64）で動かすための道筋です。
-コア（状態機械・描画・アダプタ・ブラウザ検出/起動）は
+コア（状態機械・描画・接続・ブラウザ検出/起動）は
 プラットフォーム非依存に分離済みで、Windows専用なのは
-デスクトップ設定ウィンドウ（単体版ではオミット前提）と
-D3D11テクスチャ提示・ホットキー送信だけです。
+内蔵ブラウザ（WebView2）、デスクトップ設定ウィンドウ
+（単体版ではオミット前提）とD3D11テクスチャ提示だけです。
+単体版の接続方式はBROWSER（Chromium駆動）が前提です。
 
 ### ブラウザ連携（Chromium、a10で準備済み）
 
@@ -387,14 +403,10 @@ Muse Webを操作します。a10時点で以下が揃っています。
 2. **使えない場合の代替シェル**
    - OpenXRのコンポジションレイヤー（`XR_KHR_composition_layer_quad`）で
      パネルを描くネイティブアプリ。ただし「他のVRアプリの上に重ねる」ことが
-     単体環境で許されるかは要確認。ブラウザ連携アダプタはそのまま
+     単体環境で許されるかは要確認。ブラウザ連携はそのまま
      流用できます。
    - WebXRページとして実装し、Steam FrameのChromium（SteamOS 0.5でWebXR有効）で
      開く。ゲームと同時表示はできないが、単体で完結する。
-3. **音声連携の残課題**
-   - 公式API／音声ブリッジが提供されれば、アダプタを実装して直結する
-   - Linux側のホットキー送信は現状ログ出力のみ（browserアダプタが
-     本命のため優先度は低め）。uinput/ydotool等での実装が候補
 
 ## 既知の制限（v0.2）
 
@@ -405,10 +417,7 @@ Muse Webを操作します。a10時点で以下が揃っています。
 - パネル内の文字は英字のみ（内蔵5x7フォント）。日本語表示には
   フォント描画（stb_truetype等）の導入が必要です。
 - Museの姿は簡易アイコン表示です。アバター画像や3D表示は今後の課題。
-- 字幕は状態表示のみで、実際の会話内容は表示されません（連携先の
-  フィードバックが取れるようになったら `AdapterSpeakingStarted` 等の
-  受け口は用意済み）。
-- Windows以外のホットキー送信は未実装（ログ出力のみ）。
+- 字幕は状態表示のみで、実際の会話内容は表示されません。
 
 ## ライセンスメモ
 

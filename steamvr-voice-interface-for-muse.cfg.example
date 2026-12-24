@@ -5,29 +5,27 @@
 # file is kept. Edit the new file from then on.)
 # Lines starting with # are comments. Unknown keys are ignored.
 
-# Integration adapter: logging | hotkey | browser | embedded
-#   logging = only record/print events (safe default, talks to nothing)
-#   hotkey  = send the OS hotkeys below (Windows: real SendInput).
-#             Intended to drive a Muse web voice window you opened and
-#             pinned in VR. Set the hotkeys to whatever that window /
-#             your macro tool listens to. Empty value disables a hotkey.
-#   browser = (a8) launch a Chromium-family browser (Chromium /
-#             Chrome / Edge, a10) with a dedicated profile and
-#             drive Muse web over the Chrome DevTools Protocol.
-#             Log in yourself in that browser window on first use;
-#             the app never sees your credentials. Do not use that
-#             profile for other sites (local debug port, see README).
-#   embedded = (a14, Windows only) Muse web inside the app
-#             itself via WebView2 (Edge/Chromium engine, own
-#             window + dedicated profile, no debug port).
-#             Sign in in the embedded window on first use.
-#             Page control reuses the browser_* settings below,
-#             including clicking the Muse web UI mute button
-#             (the OS microphone is never muted by this app).
-adapter = logging
+# Connection to Muse web: embedded | browser
+#   embedded = (a14, Windows only, default on Windows) Muse web
+#              inside the app itself via WebView2 (Edge/Chromium
+#              engine, own window + dedicated profile, no debug
+#              port). Sign in in the embedded window on first use.
+#              Page control reuses the browser_* settings below,
+#              including clicking the Muse web UI mute button
+#              (the OS microphone is never muted by this app).
+#   browser  = (a8, default on non-Windows) launch a Chromium-
+#              family browser (Chromium / Chrome / Edge, a10)
+#              with a dedicated profile and drive Muse web over
+#              the Chrome DevTools Protocol. Log in yourself in
+#              that browser window on first use; the app never
+#              sees your credentials. Do not use that profile for
+#              other sites (local debug port, see README).
+# Also switchable in the settings UI (CONNECTION row: BROWSER /
+# EMBEDDED). Delete this line to use the platform default.
+adapter = embedded
 
 # Display name of your Muse in the UI (a17). Empty / auto =
-# detect it from the Muse web page (browser/embedded adapters;
+# detect it from the Muse web page (either connection;
 # e.g. a "talk to <name>" button or the page title), falling
 # back to "Muse". Set a name to always show that instead:
 # display_name = MyMuse
@@ -38,7 +36,8 @@ display_name = auto
 # browser_name_selector =
 browser_detect_name = true
 
-# Browser adapter settings (adapter = browser).
+# Browser connection settings (adapter = browser; the page-
+# control settings are shared with the embedded connection).
 browser_url = https://muse.ai
 # Which Chromium-family browser (a10): auto | chromium | chrome | edge
 #   auto = Windows: Edge > Chrome > Chromium (keeps the signed-in
@@ -76,11 +75,11 @@ browser_relaunch_cooldown_seconds = 20
 # none = ignore push-to-talk in the browser.
 browser_ptt_mode = mute
 # a13: in PTT mode a freshly opened call starts muted, and the
-# adapter keeps enforcing the desired mic state (muted unless talk
+# app keeps enforcing the desired mic state (muted unless talk
 # is held / explicitly unmuted). Set false to enter calls open.
 browser_start_muted = true
 # Page-state probe cadence (a9). While the sign-in form is shown the
-# adapter backs off to browser_login_poll_seconds (never under 5)
+# app backs off to browser_login_poll_seconds (never under 5)
 # and never clicks or scans the page, so typing is left alone.
 browser_poll_seconds = 1
 browser_login_poll_seconds = 10
@@ -102,7 +101,7 @@ browser_login_poll_seconds = 10
 # (defaults already include these and more; the console log prints
 # the visible button labels during a call if lookup ever fails)
 
-# Embedded adapter settings (adapter = embedded, a14).
+# Embedded connection settings (adapter = embedded, a14).
 # embedded_profile_dir = (default:
 #                         %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\
 #                         embedded-profile; separate sign-in, legacy
@@ -134,9 +133,6 @@ update_repo = Namekotuki/SteamVR_voice_interface_for_muse
 update_check_on_start = true
 update_auto_download = false
 update_asset_pattern = steamvr-voice-interface-for-muse-win64-*.zip
-talk_hotkey = ctrl+shift+k
-toggle_conversation_hotkey = ctrl+shift+j
-toggle_mute_hotkey = ctrl+shift+m
 
 # Controller button input mode: actionset | legacy
 #   actionset = SteamVR Input actions (default, conversation set at

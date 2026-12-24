@@ -8,12 +8,20 @@
 
 namespace kleia {
 
+// a19: connection shown in the settings UI. Windows defaults to
+// the embedded (WebView2) connection; other platforms, where
+// embedded is unavailable, default to the external-browser (CDP)
+// connection. An explicit adapter value in the config file always
+// wins over this default.
+const char* defaultAdapterForPlatform(bool windows);
+const char* defaultAdapterName();  // for the platform built for
+
 struct Config {
     // a17: display name of the connected Muse. Empty or "auto" =
     // detect it from the Muse web page, falling back to "Muse";
     // any other value is shown as-is (display_name in the config file).
     std::string displayName;
-    std::string adapter = "logging";  // logging|hotkey|browser|embedded
+    std::string adapter = defaultAdapterName();  // browser|embedded
     BrowserConfig browser;            // a8: CDP browser adapter
     EmbeddedConfig embedded;          // a14: WebView2 embedded
     // a15: GitHub Releases self-update. Disabled unless
@@ -61,7 +69,7 @@ bool saveOffsetToConfig(const std::string& path, const Transform& offset);
 
 // Persist dashboard-editable settings (adapter, hand, panel width,
 // wrist panel visibility) the same way, preserving other lines.
-// Hotkeys are display-only in the dashboard and are not rewritten.
+// Other config-file-only keys are not rewritten.
 bool saveSettingsToConfig(const std::string& path, const Config& cfg);
 
 }  // namespace kleia

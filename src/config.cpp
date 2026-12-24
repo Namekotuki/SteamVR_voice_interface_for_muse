@@ -9,6 +9,18 @@
 
 namespace kleia {
 
+const char* defaultAdapterForPlatform(bool windows) {
+    return windows ? "embedded" : "browser";
+}
+
+const char* defaultAdapterName() {
+#ifdef _WIN32
+    return defaultAdapterForPlatform(true);
+#else
+    return defaultAdapterForPlatform(false);
+#endif
+}
+
 Config defaultConfig() {
     Config c;
     parseHotkey("ctrl+shift+k", c.hotkeys.talk);

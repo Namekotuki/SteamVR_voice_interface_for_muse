@@ -91,7 +91,7 @@ bool Panel::render(const PanelView& v) {
     c.triangle(82, 104, 94, 104, 88, 112, Color{70, 40, 48, 255});  // nose
 
     // Title + status pill (a17): the connected Muse's name when
-    // known ("KLEIA"), else the product name. Subtitle carries
+    // known, else the product name. Subtitle carries
     // the project name either way.
     std::string title = v.museName.empty() ? "MUSE" : v.museName;
     int titleScale = title.size() <= 8 ? 7

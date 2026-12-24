@@ -10,7 +10,7 @@ namespace kleia {
 // SteamVR dashboard settings panel (a3).
 //
 // The wrist panel is for quick talk/mute actions; everything else
-// (adapter, hand, panel size, placement reset, diagnostics) lives in
+// (connection, hand, panel size, placement reset, diagnostics) lives in
 // the SteamVR dashboard, opened with the system button, where the
 // user always has laser input focus. That also gives a reliable way
 // to operate the app while controller-button input outside the
@@ -25,6 +25,9 @@ enum class DashboardButton {
     None,
     ToggleConversation,
     ToggleMute,
+    // a19: only Browser / Embedded are shown in the UI. The two
+    // values below stay for config-file-only connections; they
+    // have no button and hitTest never returns them.
     AdapterLogging,
     AdapterHotkey,
     AdapterBrowser,  // a8: CDP-driven Muse web in a background browser
@@ -108,19 +111,19 @@ struct InputDiagnostics {
 };
 
 struct DashboardView {
-    // a17: ASCII display name of the connected Muse ("KLEIA"),
+    // a17: ASCII display name of the connected Muse,
     // resolved by the shell; empty = plain "MUSE".
     std::string museName;
     std::string version = "a0-dev";  // from VERSION file via the shell
     Status status = Status::Idle;
     bool conversationActive = false;
     bool muted = false;
-    std::string adapter = "logging";  // logging|hotkey|browser|embedded
+    std::string adapter = "embedded";  // browser|embedded (UI choices)
     // Browser adapter status line ("CONNECTED IN CALL", "LOGIN
     // WAIT IN BROWSER", ...); empty when not the active adapter.
     std::string browserStatus;
     // a9: browser is waiting for the user to sign in; the settings
-    // UI shows guidance instead of the hotkey lines meanwhile.
+    // UI shows sign-in guidance meanwhile.
     bool browserLoginWait = false;
     // a10: configured browser kind ("auto"|"chromium"|"chrome"|
     // "edge") and the resolved/running browser label ("EDGE", ...;
@@ -143,8 +146,6 @@ struct DashboardView {
     std::string updateButtonLabel = "UPDATE OFF";
     bool updateAttention = false;  // newer/ready: highlight the row
     bool offsetCustomized = false;
-    // Hotkey labels for display ("ctrl+shift+k" or "NONE").
-    std::string talkHotkey, toggleHotkey, muteHotkey;
     InputDiagnostics input;
     DashboardButton hover = DashboardButton::None;
 };
