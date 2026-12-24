@@ -5,6 +5,7 @@
 #ifdef _WIN32
 #include "desktop_window.hpp"
 #include <cstdio>
+#include "muse_voice/log.hpp"
 #include <vector>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -19,6 +20,7 @@ struct DesktopSettingsWindow::Impl {
     HWND hwnd = nullptr;
     DashboardPanel panel;
     DashboardHoverTracker hover;
+    SettingsTab lastTab = SettingsTab::Call;  // a42
     NOTIFYICONDATAA tray{};
     bool trayAdded = false;
     static constexpr UINT kTrayMessage = WM_APP + 1;
@@ -38,6 +40,14 @@ struct DesktopSettingsWindow::Impl {
 
     void paint() {
         DashboardView v = view();
+        if (v.tab != lastTab) hover.clear();  // switched in VR
+        lastTab = v.tab;
+        // a42: the embedded page is hosted over the Browser
+        // tab's page area on this surface; do not draw the
+        // VR placeholder underneath it.
+        if (v.tab == SettingsTab::Browser &&
+            v.adapter == "embedded" && !v.browserSeparateWindow)
+            v.browserHostedHere = true;
         v.hover = hover.button();
         panel.render(v);
         PAINTSTRUCT ps;
@@ -88,6 +98,12 @@ struct DesktopSettingsWindow::Impl {
                 return 0;
             case WM_ERASEBKGND:
                 return 1;
+            case WM_SIZE:
+                // a42: the hosted browser rect follows the
+                // window size (main loop re-sends it); repaint
+                // the settings UI at the new scale.
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
             case WM_TIMER:
                 // Reflect state changed from VR / browser adapter.
                 if (IsWindowVisible(hwnd))
@@ -97,7 +113,7 @@ struct DesktopSettingsWindow::Impl {
                 int px, py;
                 if (self->toPanel((short)LOWORD(lp), (short)HIWORD(lp),
                                   px, py) &&
-                    self->hover.update(px, py))
+                    self->hover.update(px, py, self->lastTab))
                     InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
@@ -109,10 +125,11 @@ struct DesktopSettingsWindow::Impl {
                 int px, py;
                 if (self->toPanel((short)LOWORD(lp), (short)HIWORD(lp),
                                   px, py)) {
-                    DashboardButton b =
-                        DashboardPanel::hitTest(px, py);
+                    DashboardButton b = DashboardPanel::hitTest(
+                        px, py, self->lastTab);
                     if (b != DashboardButton::None) {
                         self->onButton(b);
+                        self->lastTab = self->view().tab;
                         InvalidateRect(hwnd, nullptr, FALSE);
                     }
                 }
@@ -177,7 +194,7 @@ bool DesktopSettingsWindow::create() {
         want.right - want.left, want.bottom - want.top, nullptr, nullptr,
         inst, impl_);
     if (!impl_->hwnd) {
-        std::printf("[muse-voice] desktop settings window creation failed\n");
+        logPrintf("[muse-voice] desktop settings window creation failed\n");
         return false;
     }
     SetTimer(impl_->hwnd, Impl::kTimerId, 250, nullptr);
@@ -196,7 +213,7 @@ bool DesktopSettingsWindow::create() {
                   impl_->version.c_str());
     impl_->trayAdded =
         Shell_NotifyIconA(NIM_ADD, &impl_->tray) != FALSE;
-    std::printf("[muse-voice] desktop settings window ready (%s)\n",
+    logPrintf("[muse-voice] desktop settings window ready (%s)\n",
                 title.c_str());
     return true;
 }
@@ -212,6 +229,23 @@ void DesktopSettingsWindow::hide() {
 }
 bool DesktopSettingsWindow::visible() const {
     return impl_->hwnd && IsWindowVisible(impl_->hwnd);
+}
+uintptr_t DesktopSettingsWindow::handle() const {
+    return (uintptr_t)impl_->hwnd;
+}
+bool DesktopSettingsWindow::panelRectToClient(Panel::Rect r, int& x,
+                                              int& y, int& w,
+                                              int& h) const {
+    if (!impl_->hwnd) return false;
+    RECT rc;
+    GetClientRect(impl_->hwnd, &rc);
+    int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
+    if (cw <= 0 || ch <= 0) return false;
+    x = r.x * cw / DashboardPanel::kWidth;
+    y = r.y * ch / DashboardPanel::kHeight;
+    w = r.w * cw / DashboardPanel::kWidth;
+    h = r.h * ch / DashboardPanel::kHeight;
+    return w > 0 && h > 0;
 }
 void DesktopSettingsWindow::pump() {
     MSG msg;

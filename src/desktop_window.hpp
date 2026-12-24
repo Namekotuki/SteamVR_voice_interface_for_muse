@@ -12,6 +12,7 @@
 // to the executable on WIN32 in CMakeLists.txt); the dashboard UI
 // in VR remains the settings surface there.
 #ifdef _WIN32
+#include <cstdint>
 #include <functional>
 #include <string>
 #include "muse_voice/dashboard.hpp"
@@ -36,6 +37,14 @@ public:
     void show();
     void hide();
     bool visible() const;
+    // a42: Browser-tab hosting. handle() is the settings
+    // window HWND (as an opaque value) for the embedded
+    // browser controller to reparent into; panelRectToClient
+    // maps a dashboard-pixel rect (DashboardPanel::browserRect)
+    // to this window's client coordinates at its current size.
+    uintptr_t handle() const;
+    bool panelRectToClient(Panel::Rect r, int& x, int& y, int& w,
+                           int& h) const;
     // Pumps Win32 messages; call every frame from the main loop.
     // Closing the window only hides it (tray icon / dashboard
     // button reopens); it never quits the app.

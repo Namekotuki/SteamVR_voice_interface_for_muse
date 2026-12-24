@@ -108,9 +108,36 @@ Mat34 mat34FromTransform(const Transform& t) {
 }
 
 
-bool rayIntersectsPanel(const Transform& pointer, const Transform& panel,
-                        float widthMeters, float heightMeters,
-                        float marginScale) {
+float clampLaserPitch(float degrees) {
+    return std::clamp(degrees, kLaserPitchMinDegrees,
+                      kLaserPitchMaxDegrees);
+}
+float clampLaserYaw(float degrees) {
+    return std::clamp(degrees, kLaserYawMinDegrees,
+                      kLaserYawMaxDegrees);
+}
+Quat laserLocalRotation(float pitchDegrees, float yawDegrees) {
+    const float deg = 3.14159265f / 180.0f;
+    float ph = clampLaserPitch(pitchDegrees) * deg * 0.5f;
+    // Positive yaw = ray right: rotation about +Y by -yaw
+    // (a +Y rotation turns -Z to the left).
+    float yh = -clampLaserYaw(yawDegrees) * deg * 0.5f;
+    Quat pitch{std::sin(ph), 0, 0, std::cos(ph)};
+    Quat yaw{0, std::sin(yh), 0, std::cos(yh)};
+    return (yaw * pitch).normalized();
+}
+Transform laserPointerPose(const Transform& pointer,
+                           float pitchDegrees, float yawDegrees) {
+    Transform out = pointer;
+    out.rotation =
+        (pointer.rotation * laserLocalRotation(pitchDegrees, yawDegrees))
+            .normalized();
+    return out;
+}
+
+bool rayHitPanel(const Transform& pointer, const Transform& panel,
+                 float widthMeters, float heightMeters,
+                 float marginScale, RayPanelHit& hit) {
     Vec3 origin = pointer.position;
     Vec3 dir = pointer.rotation.rotate({0, 0, -1}).normalized();
     // Panel plane: normal is panel local +Z (facing the viewer).
@@ -122,10 +149,37 @@ bool rayIntersectsPanel(const Transform& pointer, const Transform& panel,
                toPanel.z * normal.z) /
               denom;
     if (t < 0.05f || t > 4.0f) return false;  // behind / too far
-    Vec3 hit = origin + dir * t;
-    Vec3 local = panel.inverse().apply(hit);
-    return std::fabs(local.x) <= widthMeters * 0.5f * marginScale &&
-           std::fabs(local.y) <= heightMeters * 0.5f * marginScale;
+    Vec3 point = origin + dir * t;
+    Vec3 local = panel.inverse().apply(point);
+    if (std::fabs(local.x) > widthMeters * 0.5f * marginScale ||
+        std::fabs(local.y) > heightMeters * 0.5f * marginScale)
+        return false;
+    hit.u = local.x / widthMeters + 0.5f;
+    hit.v = 0.5f - local.y / heightMeters;
+    hit.distance = t;
+    hit.local = local;
+    return true;
+}
+
+bool rayIntersectsPanel(const Transform& pointer, const Transform& panel,
+                        float widthMeters, float heightMeters,
+                        float marginScale) {
+    RayPanelHit hit;
+    return rayHitPanel(pointer, panel, widthMeters, heightMeters,
+                       marginScale, hit);
+}
+
+bool LaserLatch::update(double nowSeconds, bool aiming,
+                        bool mouseInside) {
+    if (aiming || mouseInside) {
+        lastHit_ = nowSeconds;
+        active_ = true;
+        return true;
+    }
+    if (active_ && nowSeconds - lastHit_ <= holdSeconds_)
+        return true;  // grace period: do not flicker off
+    active_ = false;
+    return false;
 }
 
 void PanelPlacement::beginGrab(const Transform& pointer,

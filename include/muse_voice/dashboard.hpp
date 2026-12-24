@@ -2,12 +2,22 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "muse_voice/chat_log.hpp"  // ChatLogFontSize (a43)
+#include "muse_voice/i18n.hpp"
 #include "muse_voice/panel.hpp"  // Panel::Rect
 #include "muse_voice/state.hpp"
 
 namespace muse_voice {
 
-// SteamVR dashboard settings panel (a3).
+// a42: settings tabs. The tab state is shared between the
+// SteamVR dashboard and the desktop settings window (one App
+// state), so switching on either surface switches both.
+enum class SettingsTab { Call, Display, Input, Browser, Other };
+
+// SteamVR dashboard settings panel (a3; tabbed since a42:
+// Call / Display / Input / Browser / Other, shared verbatim
+// with the desktop settings window, where the Browser tab
+// hosts the embedded WebView2 page itself).
 //
 // The wrist panel is for quick talk/mute actions; everything else
 // (connection, hand, panel size, placement reset, diagnostics) lives in
@@ -53,7 +63,52 @@ enum class DashboardButton {
     // a15: GitHub Releases self-update. One button whose action
     // follows the updater state: CHECK UPDATE -> DOWNLOAD ->
     // APPLY + RESTART. Disabled until update_repo is configured.
-    UpdateAction
+    UpdateAction,
+    // a21: UI language switch (footer buttons, always labelled
+    // in their own language so they stay findable).
+    LanguageEnglish,
+    LanguageJapanese,
+    // a23: talk button behaviour selector (bindings box).
+    TalkHold,    // push-to-talk: open while held
+    TalkToggle,  // each press flips talking on/off
+    // a25: chat-log popup above the wrist panel.
+    ToggleChatLog,       // show/hide popups
+    ChatLogSecondsDown,  // shorter display time (presets)
+    ChatLogSecondsUp,    // longer display time (presets)
+    // a26: expanded (full-text) entries do not expire.
+    ToggleChatKeepExpanded,
+    // a43: chat-log text size (Display tab, with preview).
+    ChatFontSmall,
+    ChatFontMedium,
+    ChatFontLarge,
+    // a44: chat-log popup size (Display tab, with preview).
+    ChatPopupSmall,
+    ChatPopupMedium,
+    ChatPopupLarge,
+    // a40: open SteamVR's controller-binding UI for this app
+    // (IVRInput::OpenBindingUI), next to the global-input toggle.
+    OpenBindingUi,
+    // a40: own laser pointer on/off (footer toggle).
+    ToggleOwnLaser,
+    // a41: own-laser ray angle adjustment (bottom row).
+    LaserPitchDown,
+    LaserPitchUp,
+    LaserYawDown,
+    LaserYawUp,
+    LaserAngleReset,
+    // a42: tab bar (always visible) + tab-specific actions.
+    TabCall,
+    TabDisplay,
+    TabInput,
+    TabBrowser,
+    TabOther,
+    OpenBrowserTab,       // Call tab -> Browser tab
+    BrowserReload,        // Browser tab: reload embedded page
+    BrowserSeparateWindow,  // Browser tab: embedded page in its
+                            // own window <-> back into the tab
+    OpenDesktopSettings,  // Browser tab placeholder (VR): show
+                          // the desktop settings window
+    OpenConfigFolder      // Other tab: reveal the config file
 };
 
 // Live view of whether controller-button input reaches the app.
@@ -114,6 +169,9 @@ struct DashboardView {
     // a17: ASCII display name of the connected Muse,
     // resolved by the shell; empty = plain "MUSE".
     std::string museName;
+    // a24: connected Muse's avatar for the header icon;
+    // null = generic Muse mark.
+    AvatarImagePtr avatar;
     std::string version = "a0-dev";  // from VERSION file via the shell
     Status status = Status::Idle;
     bool conversationActive = false;
@@ -137,7 +195,7 @@ struct DashboardView {
     std::string inputMode = "actionset";  // configured: legacy|actionset
     bool inputRestartNeeded = false;   // configured != running mode
     std::string hand = "left";        // "left" | "right"
-    float panelWidthMeters = 0.32f;
+    float panelWidthMeters = 0.20f;  // a43 default (was 0.32)
     bool wristPanelVisible = true;
     bool autoLaunch = false;
     bool desktopWindowVisible = false;  // a8, Windows PC only
@@ -148,12 +206,41 @@ struct DashboardView {
     bool offsetCustomized = false;
     InputDiagnostics input;
     DashboardButton hover = DashboardButton::None;
+    Language language = Language::English;  // a21: UI language
+    TalkMode talkMode = TalkMode::Hold;  // a23: talk selector
+    // a25: chat-log popup settings + acquisition diagnostics.
+    bool chatLogEnabled = true;
+    int chatLogSeconds = 8;
+    bool chatLogKeepExpanded = true;  // a26
+    ChatLogFontSize chatLogFontSize = ChatLogFontSize::Small;  // a43
+    ChatLogPopupSize chatLogPopupSize = ChatLogPopupSize::Medium;  // a44
+    bool ownLaser = true;  // a40
+    float laserPitchDegrees = -40.0f;  // a41
+    float laserYawDegrees = 0.0f;      // a41
+    std::string chatDiag;  // "CHAT: 3 MSG (DOM)" etc.
+    // a42: tabbed settings UI.
+    SettingsTab tab = SettingsTab::Call;
+    // Embedded page shown in its own window instead of the
+    // Browser tab (session choice, toggled from that tab).
+    bool browserSeparateWindow = false;
+    // True when this surface hosts the embedded page over
+    // browserRect() (desktop settings window, Browser tab,
+    // embedded connection, not separate-window mode): the
+    // placeholder guidance is then not drawn under the page.
+    bool browserHostedHere = false;
+    // Config file path for the Other tab (display + reveal).
+    std::string configPath;
 };
 
 class DashboardPanel {
 public:
     static constexpr int kWidth = 1024;
-    static constexpr int kHeight = 720;
+    // a25: 720 -> 800 for the chat-log settings row.
+    // a41: 800 -> 884 for the talk-mode / laser-angle row
+    // (the talk selector used to be a small pair of buttons
+    // inside the bindings box and was easy to miss).
+    // a42: same 1024x884 canvas, reorganised into tabs.
+    static constexpr int kHeight = 884;
     // Dashboard tab icon (thumbnail overlay) size.
     static constexpr int kThumbSize = 256;
 
@@ -164,12 +251,27 @@ public:
     bool render(const DashboardView& view);
     const uint8_t* data() const { return pixels_.data(); }
 
-    static DashboardButton hitTest(int x, int y);
-    static Panel::Rect rectFor(DashboardButton b);  // zero rect for None
+    // a42: hit-testing is tab-aware: only the tab bar plus the
+    // active tab's buttons can be hit. rectFor returns the
+    // button's rect on its owning tab (zero rect for None and
+    // for the config-file-only connections).
+    static DashboardButton hitTest(int x, int y,
+                                   SettingsTab tab = SettingsTab::Call);
+    static Panel::Rect rectFor(DashboardButton b);
+    // The tab a button belongs to (tab-bar buttons report
+    // their own tab; they are hit-testable from every tab).
+    static SettingsTab tabFor(DashboardButton b);
+    // Browser tab page area: on the desktop settings window
+    // the embedded WebView2 page is hosted exactly over this
+    // rect (scaled to the window); in VR a placeholder with
+    // guidance is drawn there instead.
+    static Panel::Rect browserRect();
 
-    // Renders the dashboard tab thumbnail (panther medallion) into a
-    // caller-provided kThumbSize*kThumbSize RGBA buffer.
-    static void renderThumbnail(uint8_t* rgba);
+    // Renders the dashboard tab thumbnail into a caller-provided
+    // kThumbSize*kThumbSize RGBA buffer: the connected Muse's
+    // avatar when given (a24), else the generic Muse mark.
+    static void renderThumbnail(uint8_t* rgba,
+                                const AvatarImagePtr& avatar = nullptr);
 
 private:
     std::vector<uint8_t> pixels_;
@@ -183,7 +285,7 @@ private:
 class DashboardHoverTracker {
 public:
     DashboardButton button() const { return button_; }
-    bool update(int x, int y);
+    bool update(int x, int y, SettingsTab tab = SettingsTab::Call);
     bool clear();
 
 private:
@@ -191,6 +293,7 @@ private:
 };
 
 // Panel width bounds/step shared by UI, config clamp and tests.
+constexpr float kPanelWidthDefault = 0.20f;  // a43 (was 0.32)
 constexpr float kPanelWidthMin = 0.16f;
 constexpr float kPanelWidthMax = 0.60f;
 constexpr float kPanelWidthStep = 0.04f;

@@ -2,15 +2,20 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "muse_voice/avatar.hpp"
+#include "muse_voice/i18n.hpp"
 #include "muse_voice/state.hpp"
 
 namespace muse_voice {
 
+// a43: no mute button on the wrist panel -- outside talking
+// the mic is always muted (PTT gate), so it was redundant.
+// Mute toggling stays on the controller button and in the
+// settings UI (Call tab).
 enum class PanelButton {
     None,
     Talk,
     ToggleConversation,
-    ToggleMute,
     GrabBar,        // drag handle: hold to move the panel
     ResetPlacement  // reset wrist offset to the default
 };
@@ -38,6 +43,11 @@ struct PanelView {
     // a17: ASCII display name of the connected Muse,
     // resolved by the shell; empty = plain "MUSE".
     std::string museName;
+    // a24: connected Muse's avatar for the top-left icon;
+    // null = generic Muse mark (not connected / fetch failed).
+    AvatarImagePtr avatar;
+    Language language = Language::English;  // a21: UI language
+    TalkMode talkMode = TalkMode::Hold;  // a23: talk button label
 };
 
 class Panel {
@@ -61,7 +71,6 @@ public:
     struct Rect { int x, y, w, h; bool contains(int px, int py) const; };
     static Rect talkRect();
     static Rect conversationRect();
-    static Rect muteRect();
     static Rect grabRect();   // bottom grip bar (drag handle)
     static Rect resetRect();  // "RESET" button inside the grip bar
     static Rect rectFor(PanelButton b);  // zero rect for None

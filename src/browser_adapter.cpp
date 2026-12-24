@@ -1,4 +1,5 @@
 #include "muse_voice/browser_adapter.hpp"
+#include "muse_voice/log.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -99,23 +100,46 @@ std::string buildBrowserActionJs(const std::string& action,
           ",caption:" + jsonEscape(cfg.captionSelector) +
           ",name:" + jsonEscape(cfg.nameSelector) +
           ",detectName:" + (cfg.detectName ? "true" : "false") +
+          ",avatar:" + jsonEscape(cfg.avatarSelector) +
+          ",detectAvatar:" + (cfg.detectAvatar ? "true" : "false") +
+          ",chat:" + jsonEscape(cfg.chatSelector) +
+          ",detectChat:" + (cfg.detectChat ? "true" : "false") +
           ",login:" + jsonEscape(cfg.loginSelector) + "};";
     js += "var PAT={start:" + jsStringArray(cfg.startPatterns) +
           ",end:" + jsStringArray(cfg.endPatterns) +
           ",mute:" + jsStringArray(cfg.mutePatterns) +
           ",unmute:" + jsStringArray(cfg.unmutePatterns) + "};";
     js += R"JS(
-function label(el){
-  // Combine every label source: icon buttons often carry the real
-  // name only in aria-label while textContent is empty (or the
-  // reverse). textContent, not innerText (forces layout).
-  var parts=[];
-  if(el.getAttribute){
-    var a=el.getAttribute('aria-label'); if(a) parts.push(a);
+function normLabel(s){
+  return (s||'').replace(/\s+/g,' ').trim().toLowerCase();
+}
+function labelSources(el){
+  // a34: keep the label sources separate instead of joining
+  // them. The old join produced duplicates ("通話 通話" from
+  // aria-label + text) and, worse, let a chat message card
+  // whose body merely mentioned ミュート look like a mute
+  // button: on device the probe clicked that card over and
+  // over (opening the completed-task detail) while enforcing
+  // mute, and reported a call that was not happening.
+  // textContent, not innerText (forces layout).
+  var out=[],seen={};
+  function add(s){
+    s=normLabel(s);
+    if(s&&!seen[s]){ seen[s]=1; out.push(s); }
   }
-  if(el.title) parts.push(el.title);
-  if(el.textContent) parts.push(el.textContent);
-  return parts.join(' ').replace(/\s+/g,' ').trim().toLowerCase();
+  if(el.getAttribute) add(el.getAttribute('aria-label'));
+  add(el.title);
+  add(el.textContent);
+  return out;
+}
+function label(el){
+  // Display/diagnostic form: the shortest source is the
+  // control's own name; longer sources are descriptions or
+  // (for cards) body text.
+  var src=labelSources(el),best='';
+  for(var i=0;i<src.length;i++)
+    if(!best||src[i].length<best.length) best=src[i];
+  return best;
 }
 function visible(el){
   if(!el||el.disabled) return false;
@@ -143,23 +167,252 @@ function loginState(detail){
     ok:true,detail:detail,loginLikely:true,inCall:false,
     mutedKnown:false,muted:false,caption:'',
     title:document.title,url:location.href,
-    muteLabel:'',unmuteLabel:'',endLabel:'',buttons:'',
-    museName:'',museNameSource:''});
+    startLabel:'',muteLabel:'',unmuteLabel:'',endLabel:'',buttons:'',
+    museName:'',museNameSource:'',
+    avatarUrl:'',avatarSource:'',avatarDiag:'login-wait',
+    chat:[],chatSource:'',audioDiag:'',outputMutedKnown:false,
+    outputMuted:false,outputMuteLabel:''});
 }
 var _buttons=null;
 function buttons(){
-  // One scan per probe evaluation, shared by end/mute/unmute lookup.
+  // One scan per probe evaluation, shared by start/end/mute/
+  // unmute lookup and the diagnostics list.
   if(!_buttons)
     _buttons=Array.prototype.slice.call(
       document.querySelectorAll('button,[role="button"],a'))
       .filter(visible);
   return _buttons;
 }
+function ancestorHint(el){
+  // a36: where does this element live? The right-hand task
+  // list is the recurring false positive: a short task row
+  // whose title merely mentions ミュート / 通話 is shaped
+  // enough like a control to pass the a34 checks (short text,
+  // few descendants, button-sized), so mute enforcement /
+  // start clicked it and opened the task detail. Call
+  // controls never live in a task/activity list, a sidebar
+  // or navigation chrome, so any such ancestor disqualifies
+  // the element outright. Returns a short hint for the log,
+  // or '' when the element is in ordinary page content.
+  // a37: walk only 12 levels. a36 walked 24 and treated any
+  // matching ancestor as disqualifying; on device that
+  // excluded every candidate (not-found:start with an empty
+  // button list, task list shown or hidden), i.e. some
+  // layout ancestor of the real controls matched. A task
+  // list container is a near ancestor of its rows; a far
+  // layout root is not evidence about this element.
+  var node=el,depth=0;
+  while(node&&depth<12){
+    var tag=(node.tagName||'').toLowerCase();
+    var role=(node.getAttribute&&
+      node.getAttribute('role')||'').toLowerCase();
+    if(tag==='aside'||tag==='nav')
+      return tag;
+    if(role==='complementary'||role==='navigation'||
+       role==='article'||role==='log'||role==='list'||
+       role==='listitem'||role==='tree'||role==='treeitem'||
+       role==='menu'||role==='menuitem')
+      return 'role='+role;
+    var h='';
+    try{
+      h=((typeof node.className==='string'?node.className:'')+' '+
+        (node.id||'')+' '+
+        (node.getAttribute&&
+          (node.getAttribute('data-testid')||'')||'')+' '+
+        (depth<4&&node.getAttribute&&
+          (node.getAttribute('aria-label')||'')||''))
+        .toLowerCase();
+    }catch(e){}
+    if(/(^|[^a-z])tasks?([^a-z]|$)/.test(h)||
+       h.indexOf('タスク')>=0)
+      return 'task-ancestor';
+    // Note: no bare "background"/"job" here -- utility
+    // classes like bg-background are on ordinary layout
+    // ancestors of the real call controls too.
+    if(/(^|[^a-z])(activity|activities|sidebar|side-panel|right-panel)([^a-z]|$)/
+        .test(h))
+      return 'panel-ancestor';
+    node=node.parentElement; depth++;
+  }
+  return '';
+}
+function describeEl(el){
+  // a36 diagnostics: what exactly was clicked / is a
+  // candidate (tag, role, position, size, ancestor hint), so
+  // a wrong click can be identified from muse-voice.log
+  // instead of guessed at.
+  try{
+    var r=el.getBoundingClientRect();
+    var role=el.getAttribute&&el.getAttribute('role');
+    return (el.tagName||'?').toLowerCase()+
+      (role?'['+role+']':'')+'@'+
+      Math.round(r.left)+','+Math.round(r.top)+' '+
+      Math.round(r.width)+'x'+Math.round(r.height)+
+      (ancestorHint(el)?' in:'+ancestorHint(el):'');
+  }catch(e){ return '?'; }
+}
+function controlRejectReason(el){
+  // '' when control-shaped, else a short reason for the log.
+  // a37: the a36 log showed not-found:start with an EMPTY
+  // candidate list, so every labelled button was being
+  // rejected and the log could not say why. Reasons are now
+  // reported for pattern-matching rejects (buttonLabels).
+  if(el.getAttribute&&
+     el.getAttribute('aria-disabled')==='true')
+    return 'aria-disabled';
+  if((el.tagName||'')==='A'&&
+     !(el.getAttribute&&
+       el.getAttribute('role')==='button'))
+    return 'link';
+  var hint=ancestorHint(el);
+  if(hint) return 'ancestor:'+hint;
+  if(normLabel(el.textContent).length>48) return 'long-text';
+  var src=labelSources(el),short=false;
+  for(var i=0;i<src.length;i++)
+    if(src[i].length<=48) short=true;
+  if(!short) return 'no-short-label';
+  try{
+    if(el.querySelector&&
+       el.querySelector('button,[role="button"],a'))
+      return 'nested-control';
+    if(el.querySelectorAll&&
+       el.querySelectorAll('*').length>16)
+      return 'many-descendants';
+  }catch(e){}
+  try{
+    var r=el.getBoundingClientRect();
+    if(r.width<12||r.width>380||r.height<12||r.height>120)
+      return 'size:'+Math.round(r.width)+'x'+
+        Math.round(r.height);
+    var vw=window.innerWidth||0;
+    if(vw>0&&r.width>200&&
+       (r.left+r.width/2)>vw*0.72)
+      return 'right-panel-row';
+  }catch(e){}
+  return '';
+}
+function controlLike(el){
+  // a34: is this element shaped like a call control, as
+  // opposed to a chat message / task card that happens to be
+  // clickable? (See controlRejectReason for the checks and
+  // a36 ancestorHint for the task-list exclusion.)
+  return !controlRejectReason(el);
+}
+function strongControl(el){
+  // a37 rescue tier: an unmistakable small button, whatever
+  // chrome it sits in. a36's ancestor exclusion evidently
+  // also covered the real start control (empty candidate
+  // list on device, task list shown or hidden), so find()
+  // falls back to this shape + an exact/prefix label match.
+  // A task row is a wide row/link with a sentence title; it
+  // is not a <=240x80 button whose whole name is exactly
+  // the call-control label, so this does not reopen the
+  // task-detail misclick.
+  var tag=(el.tagName||'');
+  if(tag!=='BUTTON'&&tag!=='A'&&
+     !(el.getAttribute&&
+       el.getAttribute('role')==='button'))
+    return false;
+  if(el.getAttribute&&
+     el.getAttribute('aria-disabled')==='true') return false;
+  if(normLabel(el.textContent).length>48) return false;
+  try{
+    if(el.querySelector&&
+       el.querySelector('button,[role="button"],a'))
+      return false;
+    if(el.querySelectorAll&&
+       el.querySelectorAll('*').length>16) return false;
+    var r=el.getBoundingClientRect();
+    if(r.width<12||r.width>240||r.height<12||r.height>80)
+      return false;
+  }catch(e){ return false; }
+  return true;
+}
+function matchScore(src,pat){
+  // How well one label source matches one pattern. Exact
+  // names beat prefixes beat mere mentions, so 通話 (start)
+  // does not steal 通話を終了 (end) and ミュート does not
+  // steal ミュートを解除 (unmute). ASCII patterns need word
+  // boundaries ("call" must not match "recall").
+  // a36: mere mention is no longer enough. A task title like
+  // 「対象ライブをミュートで開く」 contains ミュート but is
+  // not a mute button; find() only accepts exact/prefix
+  // matches (score >= 80), so containment scores below are
+  // diagnostic only and never clicked. Japanese containment
+  // additionally requires a label barely longer than the
+  // pattern (マイクをミュート is also an explicit pattern).
+  pat=normLabel(pat);
+  if(!pat||!src||src.length>48) return 0;
+  if(src===pat) return 100;
+  if(src.indexOf(pat)===0) return 80;
+  // a37: a short label ENDING in the pattern ("<name>と通話",
+  // "start a call") is the control naming its action last;
+  // score it like a prefix. Length-capped so a task title
+  // that merely ends with the word stays a mention, and
+  // find()'s shape gates still apply.
+  if(src.length<=pat.length+6&&
+     src.slice(src.length-pat.length)===pat) return 85;
+  if(/^[\x00-\x7f]+$/.test(pat)){
+    var esc=pat.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    return new RegExp('(^|[^a-z0-9])'+esc+'([^a-z0-9]|$)')
+      .test(src)?50:0;
+  }
+  return (src.indexOf(pat)>=0&&
+          src.length<=pat.length+4)?50:0;
+}
+function kindScore(el,kind){
+  var src=labelSources(el),best=0;
+  for(var i=0;i<src.length;i++)
+    for(var j=0;j<PAT[kind].length;j++){
+      var s=matchScore(src[i],PAT[kind][j]);
+      if(s>best) best=s;
+    }
+  return best;
+}
 function matches(el,pats){
-  var l=label(el);
-  for(var i=0;i<pats.length;i++)
-    if(pats[i]&&l.indexOf(pats[i].toLowerCase())>=0) return true;
+  var src=labelSources(el);
+  for(var i=0;i<src.length;i++)
+    for(var j=0;j<pats.length;j++)
+      if(matchScore(src[i],pats[j])>0) return true;
   return false;
+}
+function isOutputMute(el){
+  // a39: the call UI has TWO mute toggles side by side: the
+  // microphone mute (ミュート) and the call-audio/output mute
+  // (通話音声をミュート). On device (a38 log) mic-mute
+  // enforcement clicked ミュート first; the page still read
+  // muted=0, so the retry clicked 通話音声をミュート next --
+  // muting the Muse's voice itself, while the start/end
+  // chimes (played before enforcement / after hang-up) stayed
+  // audible. An output-mute control is never the mic control.
+  var src=labelSources(el);
+  for(var i=0;i<src.length;i++){
+    var l=src[i];
+    if(l.indexOf('通話音声')>=0||l.indexOf('音声出力')>=0||
+       l.indexOf('スピーカー')>=0)
+      return true;
+    if(/(speaker|call audio|audio output|output)/.test(l)&&
+       /(mute|unmute)/.test(l))
+      return true;
+  }
+  return false;
+}
+function outputMuteButton(){
+  // The output-mute toggle, if present, with its state:
+  // label flips to ...を解除 / unmute... while output is
+  // muted (or aria-pressed=true on a fixed label).
+  var bs=buttons(),best=null;
+  for(var i=0;i<bs.length;i++){
+    if(!isOutputMute(bs[i])) continue;
+    if(!controlLike(bs[i])&&!strongControl(bs[i])) continue;
+    best=bs[i]; break;
+  }
+  if(!best) return null;
+  var l=label(best),muted=false;
+  if(l.indexOf('解除')>=0||l.indexOf('unmute')>=0) muted=true;
+  var pr=pressed(best);
+  if(pr!==null) muted=pr;
+  return {el:best,muted:muted,label:l};
 }
 function find(kind){
   if(SEL[kind]){
@@ -168,25 +421,72 @@ function find(kind){
       if(el&&visible(el)) return el;
     }catch(e){}
   }
-  // Shortest matching label wins: the most specific button, not a
-  // container whose text merely mentions the word. Cross-kind
-  // exclusions stop "start" matching the end-call button (and
-  // "mute" matching the unmute button, which contains "mute").
-  var best=null,bestLen=1e9,bs=buttons();
+  // Highest score wins; ties go to the shortest name. An
+  // element that matches another kind at least as well is
+  // that other control, not this one ("mute" inside
+  // "unmute"/ミュートを解除, 通話 inside 通話を終了).
+  var others={start:['end'],end:['start'],
+              mute:['unmute'],unmute:['mute']}[kind]||[];
+  var best=null,bestScore=0,bestLen=1e9,bs=buttons();
   for(var i=0;i<bs.length;i++){
-    if(kind==='mute'&&matches(bs[i],PAT.unmute)) continue;
-    if(kind==='start'&&matches(bs[i],PAT.end)) continue;
-    if(kind==='end'&&matches(bs[i],PAT.start)) continue;
-    if(!matches(bs[i],PAT[kind])) continue;
+    if(!controlLike(bs[i])) continue;
+    if((kind==='mute'||kind==='unmute')&&isOutputMute(bs[i]))
+      continue;  // a39: never the mic control (see above)
+    var score=kindScore(bs[i],kind);
+    if(!score) continue;
+    var stolen=false;
+    for(var o=0;o<others.length;o++)
+      if(kindScore(bs[i],others[o])>=score) stolen=true;
+    if(stolen) continue;
     var len=label(bs[i]).length;
-    if(len<bestLen){ best=bs[i]; bestLen=len; }
+    if(score>bestScore||(score===bestScore&&len<bestLen)){
+      best=bs[i]; bestScore=score; bestLen=len;
+    }
+  }
+  // a36: exact/prefix matches only. A containment-only best
+  // (score 50) is a mention in a title/sentence, not a call
+  // control; report not-found with the candidate list
+  // instead of clicking it (task-list rows, a36).
+  if(bestScore<80) best=null;
+  if(!best){
+    // a37 rescue tier (see strongControl): strict tier found
+    // nothing, so accept an exact/prefix/suffix match on an
+    // unmistakable small button even inside excluded chrome
+    // (nav/aside/list ancestors, right panel). This is what
+    // a36 broke on device: not-found:start, empty candidates.
+    for(var t=0;t<bs.length;t++){
+      if(!strongControl(bs[t])) continue;
+      if((kind==='mute'||kind==='unmute')&&isOutputMute(bs[t]))
+        continue;  // a39
+
+      var ts=kindScore(bs[t],kind);
+      if(ts<80) continue;
+      // A plain link needs an exact name: task rows are
+      // links, call controls labelled exactly are not rows.
+      if((bs[t].tagName||'')==='A'&&
+         !(bs[t].getAttribute&&
+           bs[t].getAttribute('role')==='button')&&ts<100)
+        continue;
+      var tstolen=false;
+      for(var u=0;u<others.length;u++)
+        if(kindScore(bs[t],others[u])>=ts) tstolen=true;
+      if(tstolen) continue;
+      var tlen=label(bs[t]).length;
+      if(ts>bestScore||(ts===bestScore&&tlen<bestLen)){
+        best=bs[t]; bestScore=ts; bestLen=tlen;
+      }
+    }
+    if(bestScore<80) best=null;
   }
   if(!best&&kind==='unmute'){
     // Single toggle button whose label never changes ("Mute
     // microphone" + aria-pressed=true while muted): it is the
     // unmute control even though no unmute pattern matches.
     for(var j=0;j<bs.length;j++){
-      if(!matches(bs[j],PAT.mute)||matches(bs[j],PAT.unmute))
+      if(!controlLike(bs[j])) continue;
+      if(isOutputMute(bs[j])) continue;  // a39
+      if(kindScore(bs[j],'mute')<80||
+         kindScore(bs[j],'unmute')>=80)
         continue;
       var ap=bs[j].getAttribute&&bs[j].getAttribute('aria-pressed');
       var ac=bs[j].getAttribute&&bs[j].getAttribute('aria-checked');
@@ -226,15 +526,36 @@ function captionText(){
   return best.slice(-160);
 }
 function buttonLabels(){
-  // a13 diagnostics: what the probe can actually see, so a mute
-  // button that is not being found can be identified from the log
-  // instead of guessed at. Labels only, capped.
-  var out=[],bs=buttons();
+  // Diagnostics: what the probe can actually see, so a
+  // control that is not being found can be identified from
+  // the log instead of guessed at. Labels only, capped.
+  // a37: also list pattern-matching elements that were
+  // REJECTED, with the reason -- the a36 failure was an
+  // empty list, which said nothing. If nothing matches at
+  // all, sample labelled buttons with their reject reason.
+  var out=[],bs=buttons(),sample=[];
   for(var i=0;i<bs.length&&out.length<24;i++){
     var l=label(bs[i]).slice(0,40);
-    if(l) out.push(l);
+    if(!l) continue;
+    var reason=controlRejectReason(bs[i]);
+    if(!reason||strongControl(bs[i])){
+      out.push(l+' <'+describeEl(bs[i])+'>');
+      continue;
+    }
+    var kinds=['start','end','mute','unmute'],hit='';
+    for(var k=0;k<kinds.length;k++){
+      var sc=kindScore(bs[i],kinds[k]);
+      if(sc>0) hit+=kinds[k]+':'+sc+' ';
+    }
+    if(hit)
+      out.push(l+' <'+describeEl(bs[i])+
+        ' rejected:'+reason+' '+hit.trim()+'>');
+    else if(sample.length<8)
+      sample.push(l+' <'+describeEl(bs[i])+
+        ' rejected:'+reason+'>');
   }
-  return out.join(' | ');
+  if(!out.length) out=sample;
+  return out.join(' | ').slice(0,1600);
 }
 function cleanName(s){
   s=(s||'').replace(/\s+/g,' ').trim();
@@ -305,25 +626,384 @@ function museName(){
   }
   return ['',''];
 }
+function imgUrlOf(el){
+  if(!el) return '';
+  if(el.tagName==='IMG') return el.currentSrc||el.src||'';
+  var im=el.querySelector?el.querySelector('img'):null;
+  if(im) return im.currentSrc||im.src||'';
+  // Inline background only: the probe avoids layout-forcing
+  // reads (a9), so no computed-style lookup here.
+  try{
+    var bg=(el.style&&el.style.backgroundImage)||'';
+    var m=bg.match(/url\(["']?([^"')]+)["']?\)/);
+    if(m) return new URL(m[1],location.href).href;
+  }catch(e){}
+  return '';
+}
+function avatarCandidateScan(){
+  // a24: find the connected Muse's avatar image on the page.
+  // Every Muse's design differs, so this only locates the
+  // picture the page itself shows; the pixels are fetched
+  // verbatim by buildBrowserAvatarFetchJs. Conservative like
+  // museName(): a wrong picture (site logo, the user's own
+  // avatar, a banner) is worse than the generic mark, so a
+  // heuristic candidate needs avatar-ish hints, not just a
+  // square shape. Returns [url, source, diag]; the URL is
+  // never logged in full (it may be signed).
+  if(!SEL.detectAvatar) return ['','','off'];
+  if(SEL.avatar){
+    try{
+      var sel=document.querySelector(SEL.avatar);
+      var su=imgUrlOf(sel);
+      if(su) return [su,'selector','selector'];
+      return ['','','selector-empty'];
+    }catch(e){ return ['','','selector-error']; }
+  }
+  var best='',bestScore=0,bestSrc='';
+  function consider(url,score,src){
+    if(url&&score>bestScore){ best=url;bestScore=score;bestSrc=src; }
+  }
+  // Elements explicitly classed as avatar/profile pictures
+  // (often a div with a background image, not an <img>).
+  try{
+    var tagged=document.querySelectorAll(
+      '[class*="avatar" i],[class*="profile-pic" i],'+
+      '[class*="profilepic" i],[data-testid*="avatar" i]');
+    for(var t=0;t<tagged.length&&t<40;t++){
+      var te=tagged[t];
+      if(!te.getClientRects||!te.getClientRects().length) continue;
+      var tr=te.getBoundingClientRect();
+      if(tr.width<20||tr.width>420||tr.height<20) continue;
+      var ratio=tr.width/Math.max(1,tr.height);
+      if(ratio<0.6||ratio>1.67) continue;
+      consider(imgUrlOf(te),95,'tagged');
+    }
+  }catch(e){}
+  var imgs=document.images||[];
+  for(var i=0;i<imgs.length&&i<120;i++){
+    var im=imgs[i];
+    var src=im.currentSrc||im.src||'';
+    if(!src) continue;
+    if(!im.getClientRects||!im.getClientRects().length) continue;
+    var r=im.getBoundingClientRect();
+    if(r.width<20||r.height<20) continue;
+    var hints=((im.alt||'')+' '+
+      (im.getAttribute&&im.getAttribute('aria-label')||'')+' '+
+      (im.title||'')+' '+(im.className||'')+' '+(im.id||'')+' '+
+      src).toLowerCase();
+    var score=0,src2='img';
+    if(hints.indexOf('avatar')>=0) score+=60;
+    if(hints.indexOf('profile')>=0) score+=35;
+    if(hints.indexOf('portrait')>=0||hints.indexOf('headshot')>=0)
+      score+=30;
+    if(hints.indexOf('muse')>=0||hints.indexOf('assistant')>=0)
+      score+=20;
+    if(hints.indexOf('logo')>=0||hints.indexOf('favicon')>=0||
+       hints.indexOf('icon')>=0) score-=60;
+    if(hints.indexOf('banner')>=0||hints.indexOf('cover')>=0||
+       hints.indexOf('wallpaper')>=0) score-=50;
+    if(hints.indexOf('emoji')>=0||hints.indexOf('sticker')>=0)
+      score-=40;
+    var ar=r.width/Math.max(1,r.height);
+    if(ar>=0.75&&ar<=1.34) score+=20;
+    else if(ar>=0.6&&ar<=1.67) score+=8;
+    else score-=25;
+    if(r.width>=28&&r.width<=180) score+=20;
+    else if(r.width<=340) score+=8;
+    else score-=30;
+    // Ancestors: avatar/profile class, or inside a
+    // "talk to <name>" control (that picture is the Muse).
+    var node=im.parentElement,depth=0;
+    while(node&&depth<5){
+      var nh=((node.className||'')+' '+
+        (node.getAttribute&&node.getAttribute('aria-label')||''))
+        .toLowerCase();
+      if(nh.indexOf('avatar')>=0){ score+=25; break; }
+      if(node.tagName==='BUTTON'||node.tagName==='A'||
+         (node.getAttribute&&
+          node.getAttribute('role')==='button')){
+        var bl=label(node);
+        if(/^(talk to|talk with|chat with|call)\s+/.test(bl)){
+          score+=55; src2='talk-button';
+        }
+        break;
+      }
+      node=node.parentElement; depth++;
+    }
+    // Round-cropped pictures are usually avatars. Inline
+    // style / class hints only (no computed-style reads, a9).
+    var br=parseFloat(im.style&&im.style.borderRadius)||0;
+    if(br>=r.width*0.4||hints.indexOf('rounded-full')>=0||
+       hints.indexOf('circle')>=0) score+=15;
+    consider(src,score,src2);
+  }
+  var diag='imgs='+imgs.length+' best='+bestScore;
+  if(bestScore>=70) return [best,bestSrc,diag];
+  return ['','',diag];
+}
+
+function avatarCandidate(){
+  // a31: cache the scan on window. The heuristic walk reads
+  // layout (getBoundingClientRect) for up to ~160 elements;
+  // running it on every 1 s state poll can jank the page (and
+  // the call UI on it) for a picture that rarely changes.
+  // A found candidate is reused for 15 s, a miss retried
+  // after 5 s; navigation clears the cache with the document.
+  try{
+    var c=window.__museVoiceAvatarCache;
+    var now=Date.now();
+    if(c&&now-c.t<(c.v[0]?15000:5000)) return c.v;
+    var v=avatarCandidateScan();
+    window.__museVoiceAvatarCache={t:now,v:v};
+    return v;
+  }catch(e){ return ['','','scan-error']; }
+}
+function chatRole(el){
+  // Role hints from the element and a few ancestors: class,
+  // data attributes, aria-label. Conservative: unknown stays
+  // unknown rather than guessing who said what.
+  var node=el,depth=0;
+  while(node&&depth<4){
+    var h=((node.className||'')+' '+
+      (node.getAttribute&&(node.getAttribute('data-role')||'')||'')+' '+
+      (node.getAttribute&&(node.getAttribute('data-author')||'')||'')+' '+
+      (node.getAttribute&&(node.getAttribute('aria-label')||'')||''))
+      .toLowerCase();
+    if(/(^|[^a-z])(user|human|you|me)([^a-z]|$)/.test(h)) return 'user';
+    if(h.indexOf('assistant')>=0||h.indexOf('muse')>=0||
+       /(^|[^a-z])(ai|bot|model)([^a-z]|$)/.test(h)) return 'muse';
+    node=node.parentElement; depth++;
+  }
+  return '';
+}
+function chatTextOf(el){
+  var t=(el.textContent||'').replace(/\s+/g,' ').trim();
+  return t;
+}
+function chatMessages(){
+  // a25: transcript tail for the chat-log popup. The Muse web
+  // DOM is not an API, so this is heuristic and conservative:
+  // message-ish elements only, visible, plausible length, not
+  // inside nav/header/aside/buttons, nested duplicates dropped
+  // (outermost wins), exact repeats dropped, last 8 kept.
+  // Returns [messages, source]; empty means "no readable
+  // transcript" and the shell falls back to the live caption.
+  // Only called while a call UI is up; login wait never scans.
+  if(!SEL.detectChat) return [[],'off'];
+  function collect(roots,source){
+    var out=[],seen={};
+    for(var i=0;i<roots.length;i++){
+      var el=roots[i];
+      if(!el||!el.getClientRects||!el.getClientRects().length)
+        continue;
+      if(el.closest&&el.closest('nav,header,aside,button,a,form'))
+        continue;
+      var t=chatTextOf(el);
+      if(t.length<1||t.length>1500) continue;
+      if(seen[t]) continue;
+      seen[t]=1;
+      out.push({role:chatRole(el),text:t.slice(0,1500)});
+    }
+    return [out.slice(-8),out.length?source:''];
+  }
+  if(SEL.chat){
+    try{
+      var root=document.querySelector(SEL.chat);
+      if(root){
+        var kids=root.querySelectorAll(
+          '[data-testid*="message" i],[class*="message" i],' +
+          '[role="article"],[data-role],[data-author]');
+        var r=collect(kids.length?Array.prototype.slice.call(kids)
+                                 :[root],'selector');
+        if(r[0].length) return r;
+      }
+      return [[],'selector-empty'];
+    }catch(e){ return [[],'selector-error']; }
+  }
+  var cands=Array.prototype.slice.call(document.querySelectorAll(
+    '[data-testid*="message" i],[data-testid*="chat" i],' +
+    '[class*="message" i],[class*="chat-bubble" i],' +
+    '[class*="bubble" i],[role="article"],[role="log"] > *,' +
+    '[data-role="user"],[data-role="assistant"]'));
+  // a31: cap before the O(n^2) outermost filter below. A
+  // long transcript page can carry hundreds of message-class
+  // elements; only the tail is ever shown (last 8).
+  if(cands.length>120) cands=cands.slice(-120);
+  // Outermost candidate wins: drop any element contained in
+  // another candidate (markdown children etc.).
+  var outer=cands.filter(function(el){
+    for(var i=0;i<cands.length;i++)
+      if(cands[i]!==el&&cands[i].contains&&cands[i].contains(el))
+        return false;
+    return true;
+  });
+  return collect(outer,'dom');
+}
+
+function installAudioHook(){
+  // a38: track AudioContexts the page creates, so a suspended
+  // context (autoplay policy: the call is started by a
+  // synthetic click from the controller, which the page may
+  // not count as a user gesture) can be seen in the log and
+  // resumed while a call is up. Installed from the probe,
+  // i.e. after sign-in (login wait never runs this) and
+  // before the user starts a call. The wrapper preserves the
+  // prototype, so instanceof keeps working.
+  try{
+    if(window.__museVoiceAudioHook) return;
+    window.__museVoiceAudioHook=1;
+    window.__museVoiceAudioContexts=[];
+    ['AudioContext','webkitAudioContext'].forEach(function(name){
+      var Orig=window[name];
+      if(!Orig||Orig.__museVoiceWrapped) return;
+      function Wrapped(){
+        var ctx=new (Function.prototype.bind.apply(Orig,
+          [null].concat(Array.prototype.slice.call(arguments))))();
+        try{ window.__museVoiceAudioContexts.push(ctx); }catch(e){}
+        return ctx;
+      }
+      Wrapped.prototype=Orig.prototype;
+      Wrapped.__museVoiceWrapped=1;
+      try{ window[name]=Wrapped; }catch(e){}
+    });
+  }catch(e){}
+}
+function audioDiag(inCall){
+  // a38: why is the Muse's voice not audible? Report the
+  // page-side output state (media elements + AudioContexts)
+  // and, while a call is up, repair the two silent states we
+  // can: a muted / volume-0 media element and a suspended
+  // AudioContext. Playing-but-unheard then points at the OS
+  // output device routing, which the page cannot change.
+  try{
+    installAudioHook();
+    var parts=[];
+    var els=document.querySelectorAll('audio,video');
+    for(var i=0;i<els.length&&i<8;i++){
+      var el=els[i],fixed='';
+      if(inCall&&(el.muted||el.volume===0)){
+        el.muted=false;
+        if(el.volume===0) el.volume=1;
+        fixed='+unmuted';
+      }
+      var extra='';
+      try{
+        // a39: a WebRTC voice stream rides a <video srcObject>
+        // (a38 log: video/stream/playing, no <audio> at all).
+        // Report its audio tracks so a disabled/ended/muted
+        // track is distinguishable from a healthy one, and
+        // restart a paused stream element while in a call.
+        if(el.srcObject&&el.srcObject.getAudioTracks){
+          var tr=el.srcObject.getAudioTracks(),ts=[];
+          for(var k=0;k<tr.length;k++)
+            ts.push((tr[k].enabled?'on':'off')+'/'+
+              (tr[k].muted?'muted':'live')+'/'+
+              tr[k].readyState);
+          extra='/tracks='+tr.length+
+            (ts.length?'('+ts.join(',')+')':'');
+          if(inCall&&el.paused&&el.play){
+            try{ el.play(); fixed+='+play'; }catch(e){}
+          }
+        }
+        extra+='/t='+Math.round(el.currentTime||0)+
+          '/rs='+(el.readyState||0);
+        if(el.sinkId) extra+='/sink=set';
+      }catch(e){}
+      parts.push((el.tagName||'?').toLowerCase()+
+        (el.srcObject?'/stream':'')+
+        (el.paused?'/paused':'/playing')+
+        (el.muted?'/muted':'')+
+        '/vol='+Math.round((el.volume||0)*100)+extra+fixed);
+    }
+    var ctxs=window.__museVoiceAudioContexts||[],cparts=[];
+    for(var j=0;j<ctxs.length&&j<4;j++){
+      var ctx=ctxs[j],resumed='';
+      if(inCall&&ctx.state==='suspended'&&ctx.resume){
+        try{ ctx.resume(); resumed='+resume'; }catch(e){}
+      }
+      cparts.push(ctx.state+resumed);
+    }
+    var frames=0;
+    try{ frames=document.querySelectorAll('iframe').length; }
+    catch(e){}
+    return 'media='+els.length+
+      (parts.length?'['+parts.join(';')+']':'')+
+      ' ctx='+ctxs.length+
+      (cparts.length?'['+cparts.join(';')+']':'')+
+      ' frames='+frames;
+  }catch(e){ return 'audio-diag-error'; }
+}
+function pageError(start,end,mute,unmute){
+  // a44: an error page instead of the app (the a43 startup
+  // log: navigation HTTP 503, script timeouts, then a page
+  // reading with no buttons at all that was taken as
+  // "usable", so nothing ever retried and the user had to
+  // reload by hand). Only flag it when no call controls
+  // exist at all, so a chat merely mentioning a timeout can
+  // never trigger a reload. Returns a code, never page text.
+  if(start||end||mute||unmute) return '';
+  try{
+    var title=(document.title||'').toLowerCase();
+    var body='';
+    if(document.body&&document.body.textContent)
+      body=document.body.textContent.slice(0,3000).toLowerCase();
+    var hay=title+'\n'+body;
+    if(/timed out|timeout|タイムアウト/.test(hay))
+      return 'timed-out';
+    if(/\b503\b|service unavailable|bad gateway|\b502\b|\b504\b/.test(hay))
+      return 'http-error';
+    // A near-empty page with an error-ish title/body and no
+    // controls is not the app either.
+    if(body.length<2000&&
+       /something went wrong|an error occurred|エラーが発生/.test(hay))
+      return 'page-error';
+  }catch(e){}
+  return '';
+}
 function state(detail){
-  var end=find('end'),mute=find('mute'),unmute=find('unmute');
+  var start=find('start'),end=find('end'),
+      mute=find('mute'),unmute=find('unmute');
+  // a34: only real call controls count (find() is
+  // controlLike-gated now). Before, a chat card mentioning
+  // ミュート made this true with no call up, which also
+  // armed mute enforcement against that card.
   var inCall=!!(end||mute||unmute);
   var mutedKnown=!!(mute||unmute),muted=!!unmute;
   // A single toggle button keeps the "mute" label and flips
   // aria-pressed instead of becoming an "unmute" button.
   var p=pressed(mute);
   if(p!==null){ mutedKnown=true; muted=p; }
-  var mn=museName();
+  // a31: name/avatar/chat are best-effort heuristics over a
+  // DOM that is not an API. If any of them throws on an
+  // unexpected page shape, the core state (inCall/muted) must
+  // still be reported -- previously the exception escaped
+  // state(), the click promise never settled, and the
+  // embedded host waited on the result slot forever.
+  var om=null;
+  try{ om=outputMuteButton(); }catch(e){}
+  var mn=['',''],av=['','','scan-error'],ch=[[],''];
+  try{ mn=museName(); }catch(e){}
+  try{ av=avatarCandidate(); }catch(e){}
+  try{ ch=inCall?chatMessages():[[],'']; }catch(e){}
   return JSON.stringify({
     ok:true,detail:detail||'',loginLikely:false,
     inCall:inCall,mutedKnown:mutedKnown,muted:muted,
     caption:inCall?captionText():'',title:document.title,
     url:location.href,
+    startLabel:start?label(start).slice(0,60):'',
     muteLabel:mute?label(mute).slice(0,60):'',
     unmuteLabel:unmute?label(unmute).slice(0,60):'',
     endLabel:end?label(end).slice(0,60):'',
-    buttons:inCall?buttonLabels():'',
-    museName:mn[0],museNameSource:mn[1]});
+    // a34: always report the candidate list, not only in a
+    // call: a not-found:start/end is exactly when the list
+    // is needed, and it used to come back empty then.
+    buttons:buttonLabels(),
+    museName:mn[0],museNameSource:mn[1],
+    avatarUrl:av[0],avatarSource:av[1],avatarDiag:av[2],
+    chat:ch[0],chatSource:ch[1],audioDiag:audioDiag(inCall),
+    outputMutedKnown:!!om,outputMuted:om?om.muted:false,
+    outputMuteLabel:om?om.label.slice(0,60):'',
+    pageError:pageError(start,end,mute,unmute)});
 }
 // Login wait: report and get out of the way. Never scan, never
 // click, never touch focus while the user signs in.
@@ -332,9 +1012,21 @@ if(loginForm()){
                                      :'login-wait:ignored-'+ACTION);
 }
 if(ACTION==='state') return state('state');
-var target=find(ACTION);
+var target=null;
+if(ACTION==='output-unmute'){
+  // a39: repair a muted call-audio output (left muted by
+  // a38's mic-mute retry, or toggled in the window). Only
+  // click when it actually reads muted; never toggle a
+  // healthy output off.
+  var omb=outputMuteButton();
+  if(!omb||!omb.muted) return state('output-ok');
+  target=omb.el;
+}else{
+  target=find(ACTION);
+}
 if(!target) return state('not-found:'+ACTION);
-var clickedLabel=label(target).slice(0,60);
+var clickedLabel=label(target).slice(0,60)+
+  ' <'+describeEl(target)+'>';
 target.click();
 // The page updates asynchronously (React): reading state in the
 // same tick reports the pre-click mute state, which made the
@@ -343,7 +1035,18 @@ target.click();
 // called with awaitPromise, so returning a promise is fine.
 return new Promise(function(resolve){
   setTimeout(function(){
-    resolve(state('clicked:'+ACTION+':'+clickedLabel));
+    try{ resolve(state('clicked:'+ACTION+':'+clickedLabel)); }
+    catch(e){
+      resolve(JSON.stringify({ok:false,
+        detail:'js-error:'+e,loginLikely:false,inCall:false,
+        mutedKnown:false,muted:false,caption:'',
+        title:document.title,url:location.href,startLabel:'',muteLabel:'',
+        unmuteLabel:'',endLabel:'',buttons:'',museName:'',
+        museNameSource:'',avatarUrl:'',avatarSource:'',
+        avatarDiag:'',chat:[],chatSource:'',audioDiag:'',
+        outputMutedKnown:false,outputMuted:false,
+        outputMuteLabel:''}));
+    }
   },ACTION==='start'?900:400);
 });
 })()
@@ -365,13 +1068,118 @@ bool parseBrowserPageState(const std::string& json,
     out.title = root["title"].asString();
     out.url = root["url"].asString();
     out.detail = root["detail"].asString();
+    out.startLabel = root["startLabel"].asString();
     out.muteLabel = root["muteLabel"].asString();
     out.unmuteLabel = root["unmuteLabel"].asString();
     out.endLabel = root["endLabel"].asString();
     out.buttons = root["buttons"].asString();
     out.museName = root["museName"].asString();
     out.museNameSource = root["museNameSource"].asString();
+    out.avatarUrl = root["avatarUrl"].asString();
+    out.avatarSource = root["avatarSource"].asString();
+    out.avatarDiag = root["avatarDiag"].asString();
+    out.chatSource = root["chatSource"].asString();
+    out.audioDiag = root["audioDiag"].asString();
+    out.outputMutedKnown = root["outputMutedKnown"].asBool(false);
+    out.outputMuted = root["outputMuted"].asBool(false);
+    out.outputMuteLabel = root["outputMuteLabel"].asString();
+    out.pageError = root["pageError"].asString();
+    const Json& chat = root["chat"];
+    if (chat.isArray()) {
+        for (const Json& m : chat.array) {
+            if (!m.isObject()) continue;
+            ChatMessage msg{m["role"].asString(),
+                            m["text"].asString()};
+            if (msg.role != "user" && msg.role != "muse")
+                msg.role.clear();
+            if (!msg.text.empty()) out.chatMessages.push_back(msg);
+        }
+    }
     return true;
+}
+
+std::string buildBrowserAvatarFetchJs(const std::string& url) {
+    // a24: decode + rasterize in the page (any format the
+    // browser can display), center-crop to 128x128, return raw
+    // RGBA as base64. No credentials are read or sent by the
+    // app; fetch() runs in the page's own context like the
+    // image load the page already did. The URL is embedded via
+    // jsonEscape and never logged by the caller.
+    std::string js = "(function(){var URL_=" + jsonEscape(url) + ";";
+    js += R"JS(
+var SIZE=128;
+function fail(e){ return JSON.stringify({ok:false,
+  error:String(e&&e.message||e).slice(0,80)}); }
+function render(source,w,h){
+  var side=Math.min(w,h);
+  if(!side) throw new Error('empty-image');
+  var cv=document.createElement('canvas');
+  cv.width=SIZE; cv.height=SIZE;
+  var ctx=cv.getContext('2d');
+  ctx.drawImage(source,(w-side)/2,(h-side)/2,side,side,
+                0,0,SIZE,SIZE);
+  // Throws on a CORS-tainted canvas: reported, not hidden.
+  var data=ctx.getImageData(0,0,SIZE,SIZE).data;
+  var bin='';
+  for(var i=0;i<data.length;i+=8192)
+    bin+=String.fromCharCode.apply(null,
+      data.subarray(i,Math.min(i+8192,data.length)));
+  return JSON.stringify({ok:true,w:SIZE,h:SIZE,rgba:btoa(bin)});
+}
+function viaFetch(){
+  return fetch(URL_,{credentials:'include'}).then(function(r){
+    if(!r.ok) throw new Error('http-'+r.status);
+    return r.blob();
+  }).then(function(b){
+    if(window.createImageBitmap)
+      return createImageBitmap(b).then(function(bm){
+        return render(bm,bm.width,bm.height);
+      });
+    return viaImg(URL.createObjectURL(b),false);
+  });
+}
+function viaImg(src,cors){
+  return new Promise(function(resolve,reject){
+    var im=new Image();
+    if(cors) im.crossOrigin='anonymous';
+    im.onload=function(){
+      try{ resolve(render(im,im.naturalWidth,im.naturalHeight)); }
+      catch(e){ reject(e); }
+    };
+    im.onerror=function(){ reject(new Error('img-load-failed')); };
+    im.src=src;
+  });
+}
+var work=viaFetch().catch(function(e1){
+  return viaImg(URL_,true).catch(function(e2){
+    return viaImg(URL_,false).catch(function(e3){
+      throw new Error('fetch:'+(e1.message||e1)+
+        ' cors:'+(e2.message||e2)+' plain:'+(e3.message||e3));
+    });
+  });
+});
+var timeout=new Promise(function(resolve){
+  setTimeout(function(){ resolve(fail('timeout')); },5000);
+});
+return Promise.race([work.then(function(v){return v;},fail),
+                     timeout]);
+})()
+)JS";
+    return js;
+}
+
+bool avatarFetchDue(const std::string& wantedUrl,
+                    const std::string& fetchedUrl,
+                    const std::string& triedUrl, int attempts,
+                    int secondsSinceLastTry) {
+    if (wantedUrl.empty()) return false;
+    if (wantedUrl == fetchedUrl) return false;  // already have it
+    if (wantedUrl != triedUrl) return true;     // new candidate
+    // Same candidate failed before: a few spaced retries (the
+    // image may still have been loading), then stop until the
+    // URL changes so a CORS-blocked avatar cannot spin.
+    if (attempts >= 3) return false;
+    return secondsSinceLastTry >= 20;
 }
 
 int browserPollIntervalSeconds(const BrowserConfig& cfg,
@@ -443,6 +1251,76 @@ MuteAction muteGateAction(const MuteGate& gate, bool inCall,
     if (attempts >= cap) return MuteAction::None;
     return gate.desiredMuted ? MuteAction::ClickMute
                              : MuteAction::ClickUnmute;
+}
+
+void CallGate::want(bool inCall) {
+    // a44: flipping away from a desire whose click was
+    // already dispatched (this request or an earlier one
+    // that has not visibly landed yet) arms the guard.
+    bool oppositeDispatched =
+        (desiredKnown && desiredInCall != inCall && attempts > 0) ||
+        (lastDispatchedKnown && lastDispatchedInCall != inCall);
+    desiredKnown = true;
+    desiredInCall = inCall;
+    attempts = 0;
+    transitionGuard = oppositeDispatched;
+    // ~15 page-state readings: the start click settles in
+    // about a second and the call UI follows within a few
+    // polls on device; if the opposite state never shows,
+    // the click did not land and the gate must not stick.
+    guardPollsLeft = oppositeDispatched ? 15 : 0;
+}
+
+void CallGate::noteDispatched(bool inCall) {
+    ++attempts;
+    lastDispatchedKnown = true;
+    lastDispatchedInCall = inCall;
+}
+
+void CallGate::noteNotFound(bool inCall) {
+    if (lastDispatchedKnown && lastDispatchedInCall == inCall)
+        lastDispatchedKnown = false;
+    if (desiredKnown && desiredInCall != inCall) {
+        // The opposite click never happened, so a matching
+        // page reading is genuine, not stale.
+        transitionGuard = false;
+        guardPollsLeft = 0;
+    }
+}
+
+void CallGate::onPageState(bool inCall) {
+    if (!desiredKnown) return;
+    if (inCall != desiredInCall) {
+        // The opposite state is real now; enforcement clicks
+        // towards the desire from here, no guard needed.
+        transitionGuard = false;
+        guardPollsLeft = 0;
+        return;
+    }
+    if (transitionGuard) {
+        if (--guardPollsLeft > 0) return;  // may be stale
+        transitionGuard = false;  // click never landed
+    }
+    desiredKnown = false;
+    attempts = 0;
+    lastDispatchedKnown = false;
+}
+
+bool CallGate::transitionPending(bool pageInCall) const {
+    return desiredKnown && attempts < 6 &&
+           (desiredInCall != pageInCall || transitionGuard);
+}
+
+CallAction callGateAction(const CallGate& gate, bool inCall,
+                          bool loginLikely) {
+    if (!gate.desiredKnown || loginLikely) return CallAction::None;
+    if (inCall == gate.desiredInCall) return CallAction::None;
+    // Retry cap: a click that keeps not taking (button lookup
+    // wrong, UI changed) must not click forever; the
+    // not-found / clicked log lines then show what to fix.
+    if (gate.attempts >= 6) return CallAction::None;
+    return gate.desiredInCall ? CallAction::ClickStart
+                              : CallAction::ClickEnd;
 }
 
 int browserReconnectDelaySeconds(int consecutiveFailures) {
@@ -737,7 +1615,7 @@ bool httpRequest(int port, const std::string& method,
                       "Connection: close\r\nContent-Length: 0\r\n\r\n";
     if (!sendAll(s, req)) {
         int e = lastSocketError();
-        std::printf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
+        logPrintf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
                     "send failed err=%d\n",
                     method.c_str(), port, path.c_str(), e);
         std::fflush(stdout);
@@ -776,7 +1654,7 @@ bool httpRequest(int port, const std::string& method,
             reason = "CDP HTTP TIMEOUT";
         else if (recvError)
             reason = "CDP HTTP RESET";
-        std::printf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
+        logPrintf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
                     "failed: %s (recv err=%d, %zu bytes received, "
                     "closed=%d)\n",
                     method.c_str(), port, path.c_str(), reason,
@@ -786,7 +1664,7 @@ bool httpRequest(int port, const std::string& method,
         return false;
     }
     if (status != 200 && status != 201) {
-        std::printf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
+        logPrintf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
                     "-> HTTP %d\n",
                     method.c_str(), port, path.c_str(), status);
         std::fflush(stdout);
@@ -1064,7 +1942,7 @@ struct CdpClient {
         bool ok = call("Page.navigate",
                        "{\"url\":" + jsonEscape(url) + "}", root,
                        error);
-        std::printf("[muse-voice][adapter:browser] Page.navigate %s: %s\n",
+        logPrintf("[muse-voice][adapter:browser] Page.navigate %s: %s\n",
                     url.c_str(), ok ? "ok" : error.c_str());
         std::fflush(stdout);
         return ok;
@@ -1097,7 +1975,7 @@ struct CdpClient {
                 if (parseJson(created, t))
                     wsUrl = t["webSocketDebuggerUrl"].asString();
             }
-            std::printf("[muse-voice][adapter:browser] /json/new on "
+            logPrintf("[muse-voice][adapter:browser] /json/new on "
                         "port %d: %s\n",
                         port, wsUrl.empty() ? "failed" : "tab created");
             std::fflush(stdout);
@@ -1131,7 +2009,7 @@ struct CdpClient {
         sessionId.clear();
         if (!ws.connect(port, wsPathArg)) {
             error = "CDP WS FAILED";
-            std::printf("[muse-voice][adapter:browser] browser-level WS "
+            logPrintf("[muse-voice][adapter:browser] browser-level WS "
                         "connect to 127.0.0.1:%d%s failed (if the "
                         "browser shows an Allow prompt for remote "
                         "debugging, approve it)\n",
@@ -1176,7 +2054,7 @@ struct CdpClient {
                 return false;
             }
             targetId = created["result"]["targetId"].asString();
-            std::printf("[muse-voice][adapter:browser] "
+            logPrintf("[muse-voice][adapter:browser] "
                         "Target.createTarget: %s\n",
                         targetId.empty() ? "failed" : "tab created");
             std::fflush(stdout);
@@ -1201,7 +2079,7 @@ struct CdpClient {
             return false;
         }
         if (blank) navigateTo(url);
-        std::printf("[muse-voice][adapter:browser] attached via "
+        logPrintf("[muse-voice][adapter:browser] attached via "
                     "browser-level WS on port %d (session %s)\n",
                     port, sessionId.c_str());
         std::fflush(stdout);
@@ -1320,7 +2198,7 @@ bool BrowserAdapter::relaunchBrowser() {
     // recovery profile if the normal one stays unreachable).
     relaunchRequested_ = true;
     cv_.notify_all();
-    std::printf("[muse-voice][adapter:browser] manual relaunch "
+    logPrintf("[muse-voice][adapter:browser] manual relaunch "
                 "requested from settings UI\n");
     std::fflush(stdout);
     return true;
@@ -1349,10 +2227,11 @@ std::string BrowserAdapter::statusLine() const {
 
 std::string BrowserAdapter::subtitleOverride() const {
     BrowserStatus s = status();
-    if (!s.caption.empty() && s.inCall) {
-        std::string cap = asciiUpperTruncate(s.caption, 42);
-        if (!cap.empty()) return cap;
-    }
+    // a39: the wrist-panel centre line is state only
+    // (待機中 / 思考中 / あなたが発言中 ...). It used to show
+    // the live caption (longest aria-live text on the page),
+    // which surfaced unrelated sentences. Captions still feed
+    // the chat-log popup. Only connection problems override.
     if (s.loginLikely) return "LOGIN WAIT: SIGN IN IN BROWSER";
     if (!s.connected)
         return "BROWSER: " + asciiUpperTruncate(s.summary(), 34);
@@ -1370,7 +2249,7 @@ void BrowserAdapter::workerMain() {
     st.debugPort = browser.debugPort;
     if (!browser.found())
         st.error = browser.label() + " NOT FOUND";
-    std::printf("[muse-voice][adapter:browser] kind=%s resolved=%s "
+    logPrintf("[muse-voice][adapter:browser] kind=%s resolved=%s "
                 "exe=%s profile=%s port=%d\n",
                 cfg_.kind.c_str(), browser.label().c_str(),
                 browser.found() ? browser.executable.c_str() : "(none)",
@@ -1401,15 +2280,42 @@ void BrowserAdapter::workerMain() {
     // a13 PTT mute gate + enforcement bookkeeping.
     MuteGate gate;
     int muteAttempts = 0;
+    // a39: call-audio output unmute repair (see probe).
+    int outputAttempts = 0;
+    auto lastOutputEnforce = std::chrono::steady_clock::now() -
+                             std::chrono::seconds(10);
     auto lastMuteEnforce = std::chrono::steady_clock::now() -
                            std::chrono::seconds(10);
     bool prevInCall = false;
     std::string lastButtonsLog;
+    // a38: desired call state, enforced with retries (see
+    // CallGate), same policy as the embedded adapter.
+    CallGate callGate;
+    bool callGaveUpLogged = false;
+    // a44: publish desired/pending call state for UI sync.
+    auto syncCallStatus = [&]() {
+        st.desiredInCallKnown = callGate.desiredKnown;
+        st.desiredInCall = callGate.desiredInCall;
+        st.callTransitionPending =
+            callGate.transitionPending(st.inCall);
+    };
+    auto lastCallEnforce = std::chrono::steady_clock::now() -
+                           std::chrono::seconds(10);
+    std::string lastAudioDiagLog;
+    // a24 avatar fetch bookkeeping. URLs stay worker-private
+    // (may be signed); only source/status reach the log and UI.
+    std::string avatarWantedUrl, avatarFetchedUrl, avatarTriedUrl;
+    std::string avatarWantedSource;
+    int avatarAttempts = 0;
+    auto lastAvatarTry = std::chrono::steady_clock::now() -
+                         std::chrono::seconds(3600);
+    std::string lastAvatarDiagLog;
+    std::string lastChatDiagLog;  // a25
 
     auto applyPageState = [&](const BrowserPageState& page,
                               const std::string& detail) {
         if (page.loginLikely != st.loginLikely) {
-            std::printf("[muse-voice][adapter:browser] %s\n",
+            logPrintf("[muse-voice][adapter:browser] %s\n",
                         page.loginLikely
                             ? "login wait: sign in in the browser "
                               "window (polling slowed, input "
@@ -1424,12 +2330,34 @@ void BrowserAdapter::workerMain() {
         st.inCall = page.inCall;
         st.mutedKnown = page.mutedKnown;
         st.muted = page.muted;
+        st.outputMutedKnown = page.outputMutedKnown;
+        st.outputMuted = page.outputMuted;
         st.caption = page.caption;
         st.pageTitle = page.title;
         st.buttonsDiag = page.buttons;
+        // a25: chat transcript for the popup. Text itself is
+        // never logged; only count/source diagnostics.
+        st.chatMessages = page.chatMessages;
+        st.chatDiag =
+            page.chatMessages.empty()
+                ? (cfg_.detectChat
+                       ? "CHAT: NONE (CAPTION ONLY)"
+                       : "CHAT: OFF (browser_detect_chat=false)")
+                : "CHAT: " +
+                      std::to_string(page.chatMessages.size()) +
+                      " MSG (" +
+                      (page.chatSource.empty() ? "dom"
+                                               : page.chatSource) +
+                      ")";
+        if (st.chatDiag != lastChatDiagLog) {
+            lastChatDiagLog = st.chatDiag;
+            logPrintf("[muse-voice][adapter:browser] %s\n",
+                        st.chatDiag.c_str());
+            std::fflush(stdout);
+        }
         if (!page.museName.empty() &&
             page.museName != st.museName) {
-            std::printf("[muse-voice][adapter:browser] connected "
+            logPrintf("[muse-voice][adapter:browser] connected "
                         "Muse name: %s (via %s)\n",
                         page.museName.c_str(),
                         page.museNameSource.c_str());
@@ -1439,29 +2367,86 @@ void BrowserAdapter::workerMain() {
             st.museName = page.museName;
             st.museNameSource = page.museNameSource;
         }
-        if (page.detail.rfind("clicked:", 0) == 0)
+        // a24: avatar candidate from the probe. A changed URL
+        // (different Muse, new avatar) re-arms the fetch; the
+        // already-fetched image stays up until the new one
+        // lands, and a page with no candidate keeps the generic
+        // mark. Login wait never reaches here with a candidate.
+        if (!page.loginLikely && cfg_.detectAvatar) {
+            if (!page.avatarUrl.empty() &&
+                page.avatarUrl != avatarWantedUrl) {
+                avatarWantedUrl = page.avatarUrl;
+                avatarWantedSource = page.avatarSource;
+                avatarAttempts = 0;
+                logPrintf("[muse-voice][adapter:browser] avatar "
+                            "candidate via %s (%s); fetching\n",
+                            page.avatarSource.c_str(),
+                            page.avatarDiag.c_str());
+                std::fflush(stdout);
+            } else if (page.avatarUrl.empty() &&
+                       avatarWantedUrl.empty() && !st.avatar) {
+                st.avatarDiag = "AVATAR: NOT FOUND (" +
+                                page.avatarDiag + ")";
+                if (st.avatarDiag != lastAvatarDiagLog) {
+                    lastAvatarDiagLog = st.avatarDiag;
+                    logPrintf("[muse-voice][adapter:browser] %s; "
+                                "generic mark shown (set "
+                                "browser_avatar_selector if the "
+                                "page shows one)\n",
+                                st.avatarDiag.c_str());
+                    std::fflush(stdout);
+                }
+            }
+        }
+        if (page.detail.rfind("clicked:", 0) == 0) {
             st.lastClicked = page.detail.substr(8);
+            logPrintf("[muse-voice][adapter:browser] %s "
+                        "(inCall=%d)\n",
+                        page.detail.c_str(),
+                        page.inCall ? 1 : 0);
+            std::fflush(stdout);
+        }
+        if (page.detail == "not-found:start")
+            callGate.noteNotFound(true);
+        else if (page.detail == "not-found:end")
+            callGate.noteNotFound(false);
+        callGate.onPageState(page.inCall);
+        syncCallStatus();
+        if (page.inCall && !page.audioDiag.empty() &&
+            page.audioDiag != lastAudioDiagLog) {
+            lastAudioDiagLog = page.audioDiag;
+            logPrintf("[muse-voice][adapter:browser] audio: %s\n",
+                        page.audioDiag.c_str());
+            std::fflush(stdout);
+        }
         // a13: call UI appearing/disappearing drives the gate even
         // when the user clicked in the browser window directly.
         if (page.inCall && !prevInCall) {
             gate.onCallAppeared(cfg_.pttMode == "mute",
                                 cfg_.startMuted);
             muteAttempts = 0;
-            std::printf("[muse-voice][adapter:browser] call UI "
-                        "appeared: end='%s' mute='%s' "
+            outputAttempts = 0;
+            logPrintf("[muse-voice][adapter:browser] call UI "
+                        "appeared: start='%s' end='%s' "
+                        "mute='%s' "
                         "unmute='%s' muted=%d known=%d "
-                        "desiredMuted=%d\n",
+                        "desiredMuted=%d outputMuted=%s\n",
+                        page.startLabel.c_str(),
                         page.endLabel.c_str(),
                         page.muteLabel.c_str(),
                         page.unmuteLabel.c_str(),
                         page.muted ? 1 : 0,
                         page.mutedKnown ? 1 : 0,
                         gate.desiredKnown && gate.desiredMuted
-                            ? 1 : 0);
+                            ? 1 : 0,
+                        page.outputMutedKnown
+                            ? (page.outputMuted ? "1" : "0")
+                            : "?");
             std::fflush(stdout);
         } else if (!page.inCall && prevInCall) {
             gate.onCallEnded();
             muteAttempts = 0;
+            outputAttempts = 0;
         }
         prevInCall = page.inCall;
         // Log the visible button labels whenever they change
@@ -1470,16 +2455,16 @@ void BrowserAdapter::workerMain() {
         if (page.inCall && !page.buttons.empty() &&
             page.buttons != lastButtonsLog) {
             lastButtonsLog = page.buttons;
-            std::printf("[muse-voice][adapter:browser] buttons: %s\n",
+            logPrintf("[muse-voice][adapter:browser] buttons: %s\n",
                         page.buttons.c_str());
             std::fflush(stdout);
         }
         if (page.detail.rfind("not-found:", 0) == 0)
-            std::printf("[muse-voice][adapter:browser] %s; visible "
+            logPrintf("[muse-voice][adapter:browser] %s; visible "
                         "buttons: %s\n",
                         page.detail.c_str(),
                         page.buttons.empty()
-                            ? "(none / not in call)"
+                            ? "(none)"
                             : page.buttons.c_str()),
                 std::fflush(stdout);
         st.desiredMutedKnown = gate.desiredKnown;
@@ -1492,7 +2477,7 @@ void BrowserAdapter::workerMain() {
         st.launchAttempts = 0;
         st.nextRetrySeconds = 0;
         if (!detail.empty())
-            std::printf("[muse-voice][adapter:browser] %s (inCall=%d "
+            logPrintf("[muse-voice][adapter:browser] %s (inCall=%d "
                         "muted=%d login=%d)\n",
                         detail.c_str(), page.inCall ? 1 : 0,
                         page.muted ? 1 : 0, page.loginLikely ? 1 : 0);
@@ -1530,7 +2515,7 @@ void BrowserAdapter::workerMain() {
             setStatus(st);
             cdp.ws.close();
             nextConnectTry = std::chrono::steady_clock::now();
-            std::printf("[muse-voice][adapter:browser] action %s failed: "
+            logPrintf("[muse-voice][adapter:browser] action %s failed: "
                         "%s\n",
                         action.c_str(), error.c_str());
             std::fflush(stdout);
@@ -1544,6 +2529,49 @@ void BrowserAdapter::workerMain() {
         st.error = "BAD PAGE STATE";
         setStatus(st);
         return false;
+    };
+
+    // a24: fetch the wanted avatar's pixels through the page.
+    // Failure keeps the generic mark (or the previous avatar)
+    // and is retried per avatarFetchDue; it never disturbs the
+    // call controls.
+    auto runAvatarFetch = [&]() {
+        avatarTriedUrl = avatarWantedUrl;
+        ++avatarAttempts;
+        lastAvatarTry = std::chrono::steady_clock::now();
+        std::string value, error;
+        if (!cdp.evaluate(buildBrowserAvatarFetchJs(avatarWantedUrl),
+                          value, error)) {
+            st.avatarDiag = "AVATAR: FETCH ERROR (CDP)";
+            logPrintf("[muse-voice][adapter:browser] avatar "
+                        "fetch evaluate failed: %s\n",
+                        error.c_str());
+            std::fflush(stdout);
+            setStatus(st);
+            return;
+        }
+        AvatarImage img;
+        std::string why;
+        if (parseAvatarFetchResult(value, img, &why)) {
+            avatarFetchedUrl = avatarWantedUrl;
+            st.avatar = std::make_shared<const AvatarImage>(
+                std::move(img));
+            st.avatarSource = avatarWantedSource;
+            st.avatarDiag = "AVATAR: OK (" + avatarWantedSource +
+                            ")";
+            logPrintf("[muse-voice][adapter:browser] avatar "
+                        "fetched via %s (%dx%d); icon updated\n",
+                        avatarWantedSource.c_str(),
+                        st.avatar->width, st.avatar->height);
+        } else {
+            st.avatarDiag = "AVATAR: FETCH FAILED (" + why + ")";
+            logPrintf("[muse-voice][adapter:browser] avatar "
+                        "fetch failed: %s (attempt %d); generic "
+                        "mark shown\n",
+                        why.c_str(), avatarAttempts);
+        }
+        std::fflush(stdout);
+        setStatus(st);
     };
 
     while (!stop_) {
@@ -1577,7 +2605,7 @@ void BrowserAdapter::workerMain() {
             if (!usingRecoveryProfile && launchAttempts >= 1 &&
                 st.error == "PORT CLOSED") {
                 usingRecoveryProfile = true;
-                std::printf(
+                logPrintf(
                     "[muse-voice][adapter:browser] manual relaunch "
                     "with port still closed: switching to "
                     "recovery profile %s on port %d (sign-in "
@@ -1654,7 +2682,7 @@ void BrowserAdapter::workerMain() {
                 // tab per retry (a11 on-device report).
                 int wsPort = recordedPort > 0 ? recordedPort
                                               : target.debugPort;
-                std::printf(
+                logPrintf(
                     "[muse-voice][adapter:browser] HTTP discovery "
                     "failed (%s); trying browser-level WS from "
                     "DevToolsActivePort (port %d, path %s)\n",
@@ -1665,7 +2693,7 @@ void BrowserAdapter::workerMain() {
                                            cfg_.url, wsError)) {
                     connectedPort = wsPort;
                 } else {
-                    std::printf(
+                    logPrintf(
                         "[muse-voice][adapter:browser] browser-level "
                         "WS also failed: %s\n",
                         wsError.c_str());
@@ -1687,7 +2715,7 @@ void BrowserAdapter::workerMain() {
                     if (cdp.attach(candidates[i], cfg_.url,
                                    altError)) {
                         connectedPort = candidates[i];
-                        std::printf(
+                        logPrintf(
                             "[muse-voice][adapter:browser] adopted "
                             "existing browser on port %d "
                             "(configured %d)\n",
@@ -1716,7 +2744,7 @@ void BrowserAdapter::workerMain() {
                 st.launchAttempts = 0;
                 st.nextRetrySeconds = 0;
                 setStatus(st);
-                std::printf("[muse-voice][adapter:browser] connected "
+                logPrintf("[muse-voice][adapter:browser] connected "
                             "to %s on port %d\n",
                             browser.label().c_str(),
                             connectedPort);
@@ -1777,7 +2805,7 @@ void BrowserAdapter::workerMain() {
                     launchAttempts >= 2 &&
                     error == "PORT CLOSED") {
                     usingRecoveryProfile = true;
-                    std::printf(
+                    logPrintf(
                         "[muse-voice][adapter:browser] port %d stays "
                         "closed after %d launches: profile is "
                         "likely held by a browser started without "
@@ -1870,7 +2898,7 @@ void BrowserAdapter::workerMain() {
                                 std::to_string(connectFailures) +
                                 ")";
                 }
-                std::printf(
+                logPrintf(
                     "[muse-voice][adapter:browser] connect failed: "
                     "%s (try %d, launches %d, next in %ds) %s\n",
                     error.c_str(), connectFailures, launchAttempts,
@@ -1892,7 +2920,7 @@ void BrowserAdapter::workerMain() {
             // Login wait: never click anything on the sign-in page.
             // The in-page script guards this too; dropping here
             // also avoids a pointless CDP round-trip per press.
-            std::printf("[muse-voice][adapter:browser] event %s ignored: "
+            logPrintf("[muse-voice][adapter:browser] event %s ignored: "
                         "waiting for login in the browser window\n",
                         toString(ev));
             std::fflush(stdout);
@@ -1909,7 +2937,7 @@ void BrowserAdapter::workerMain() {
                 muteAttempts = 0;
             st.desiredMutedKnown = gate.desiredKnown;
             st.desiredMuted = gate.desiredMuted;
-            std::printf("[muse-voice][adapter:browser] event %s "
+            logPrintf("[muse-voice][adapter:browser] event %s "
                         "(inCall=%d muted=%d known=%d "
                         "desiredMuted=%s)\n",
                         toString(ev), st.inCall ? 1 : 0,
@@ -1918,20 +2946,28 @@ void BrowserAdapter::workerMain() {
                             ? (gate.desiredMuted ? "1" : "0")
                             : "-");
             std::fflush(stdout);
+            // a38: record the desired call state; enforcement
+            // below converges the page to it with retries (a
+            // single dropped/failed click used to leave the
+            // call running with the app toggle already flipped).
             switch (ev) {
                 case AdapterEvent::ConversationStarted:
                     // a13: no unmute here. In PTT mode the gate
                     // wants muted and enforcement applies it once
                     // the call UI exists; a12 unmuted an already
                     // open call, defeating push-to-talk.
-                    if (!st.inCall) runAction("start");
+                    callGate.want(true);
+                    callGaveUpLogged = false;
                     break;
                 case AdapterEvent::ConversationStopped:
-                    if (st.inCall) runAction("end");
+                    callGate.want(false);
+                    callGaveUpLogged = false;
                     break;
                 case AdapterEvent::TalkStarted:
-                    if (cfg_.pttMode == "mute" && !st.inCall)
-                        runAction("start");
+                    if (cfg_.pttMode == "mute" && !st.inCall) {
+                        callGate.want(true);
+                        callGaveUpLogged = false;
+                    }
                     break;
                 case AdapterEvent::TalkStopped:
                 case AdapterEvent::MuteOn:
@@ -1941,8 +2977,10 @@ void BrowserAdapter::workerMain() {
                     // that did not register.
                     break;
             }
+            syncCallStatus();
+            setStatus(st);
         } else if (haveEvent) {
-            std::printf("[muse-voice][adapter:browser] event %s dropped: "
+            logPrintf("[muse-voice][adapter:browser] event %s dropped: "
                         "browser not connected (%s)\n",
                         toString(ev), st.error.c_str());
             std::fflush(stdout);
@@ -1962,6 +3000,56 @@ void BrowserAdapter::workerMain() {
             runAction("state");
         }
 
+        // a24: avatar fetch, once a candidate is known and the
+        // connection is up (never during login wait).
+        if (cdp.ws.isOpen() && !st.loginLikely &&
+            avatarFetchDue(
+                avatarWantedUrl, avatarFetchedUrl, avatarTriedUrl,
+                avatarAttempts,
+                (int)std::chrono::duration_cast<std::chrono::seconds>(
+                    now - lastAvatarTry)
+                    .count()))
+            runAvatarFetch();
+
+        // a38 call-gate enforcement (see CallGate).
+        if (cdp.ws.isOpen() && !st.loginLikely) {
+            CallAction cact =
+                callGateAction(callGate, st.inCall, st.loginLikely);
+            if (cact != CallAction::None &&
+                now - lastCallEnforce >
+                    std::chrono::milliseconds(700)) {
+                lastCallEnforce = now;
+                callGate.noteDispatched(
+                    cact == CallAction::ClickStart);
+                syncCallStatus();
+                logPrintf("[muse-voice][adapter:browser] "
+                            "enforcing call %s (attempt %d, page "
+                            "inCall=%d)\n",
+                            cact == CallAction::ClickEnd ? "end"
+                                                         : "start",
+                            callGate.attempts,
+                            st.inCall ? 1 : 0);
+                std::fflush(stdout);
+                runAction(cact == CallAction::ClickEnd ? "end"
+                                                       : "start");
+            } else if (cact == CallAction::None &&
+                       callGate.desiredKnown &&
+                       st.inCall != callGate.desiredInCall &&
+                       callGate.attempts >= 6 &&
+                       !callGaveUpLogged) {
+                callGaveUpLogged = true;
+                syncCallStatus();
+                setStatus(st);
+                logPrintf("[muse-voice][adapter:browser] call %s "
+                            "gave up after %d attempts (page "
+                            "inCall=%d)\n",
+                            callGate.desiredInCall ? "start" : "end",
+                            callGate.attempts,
+                            st.inCall ? 1 : 0);
+                std::fflush(stdout);
+            }
+        }
+
         // a13 mute enforcement: converge the page mic to the gate.
         // Runs after events and polls; spaced so the page can
         // settle between clicks, capped by muteGateAction.
@@ -1974,7 +3062,7 @@ void BrowserAdapter::workerMain() {
                     std::chrono::milliseconds(700)) {
                 lastMuteEnforce = now;
                 ++muteAttempts;
-                std::printf("[muse-voice][adapter:browser] enforcing "
+                logPrintf("[muse-voice][adapter:browser] enforcing "
                             "%s (attempt %d, page muted=%d "
                             "known=%d)\n",
                             act == MuteAction::ClickMute ? "mute"
@@ -2002,6 +3090,22 @@ void BrowserAdapter::workerMain() {
                 st.desiredMutedKnown = gate.desiredKnown;
                 st.desiredMuted = gate.desiredMuted;
                 setStatus(st);
+            }
+            // a39: if the call-audio output reads muted,
+            // unmute it (a38 could leave it muted; see probe
+            // isOutputMute). Capped like mic enforcement.
+            if (st.outputMutedKnown && st.outputMuted &&
+                outputAttempts < 3 &&
+                now - lastOutputEnforce >
+                    std::chrono::milliseconds(700)) {
+                lastOutputEnforce = now;
+                ++outputAttempts;
+                logPrintf("[muse-voice][adapter:browser] "
+                            "enforcing output unmute (attempt "
+                            "%d)\n",
+                            outputAttempts);
+                std::fflush(stdout);
+                runAction("output-unmute");
             }
         }
     }

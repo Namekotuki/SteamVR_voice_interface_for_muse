@@ -52,20 +52,49 @@ inline const char* manifestRelPath(bool legacyInputMode) {
 
 struct ResolvedConfigPath {
     std::string path;  // config file to load and save
+    // a35: non-empty when a legacy config (next to the exe or
+    // in the CWD) was copied into the per-user data folder on
+    // this start; the original file is left in place but no
+    // longer used.
+    std::string migratedFrom;
+    // a35: non-empty when a legacy config was found but could
+    // not be copied into the data folder; path then still
+    // points at the legacy file so no settings are lost, and
+    // migration is retried on the next start.
+    std::string migrationError;
 };
 
-// Picks the config file for a normal (no --config) start:
-// the project-name file next to the exe, else in the CWD, else
-// the exe-adjacent path (created on first save). No migration
-// from pre-a20 config names.
+// Picks the config file for a normal (no --config) start.
+// a35: the config lives in the per-user data folder
+// (appDataBaseDir()), next to the browser / embedded
+// profiles, instead of next to the exe -- the install folder
+// may be read-only, is replaced wholesale by updates, and
+// differs per extracted version, while settings should
+// survive all of that. On the first a35+ start, a legacy
+// config next to the exe (else in the CWD) is copied into
+// the data folder (original kept, no longer used); if the
+// copy fails the legacy file keeps being used. With no
+// config anywhere, the data-folder path is returned and the
+// file is created on first save. An empty appDataDir (data
+// folder unavailable) falls back to the legacy locations.
+// No migration from pre-a20 config names.
 ResolvedConfigPath resolveConfigPath(const std::string& exeDir,
-                                     const std::string& cwdDir);
+                                     const std::string& cwdDir,
+                                     const std::string& appDataDir);
 
-// Per-user data folder holding the dedicated browser / embedded
-// profiles:
+// Per-user data folder holding the config file and the
+// dedicated browser / embedded profiles:
 //   Windows: %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse
 //   Linux:   $XDG_DATA_HOME/steamvr-voice-interface-for-muse or
 //            ~/.local/share/steamvr-voice-interface-for-muse
+// Local (not Roaming / LocalLow): the profiles are large,
+// machine-bound data (login state, caches), and the config
+// holds machine-specific values (panel offset/size, hand,
+// browser kind), so neither should roam to another PC;
+// LocalLow is for low-integrity processes, which this app
+// is not. Returns "" when the folder cannot be determined.
+// The returned path is UTF-8 (on Windows it is read through
+// the wide API, so non-ASCII user names survive).
 std::string appDataBaseDir();
 
 }  // namespace muse_voice

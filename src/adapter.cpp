@@ -1,4 +1,5 @@
 #include "muse_voice/adapter.hpp"
+#include "muse_voice/log.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -12,7 +13,7 @@ namespace muse_voice {
 
 void LoggingAdapter::onEvent(AdapterEvent ev) {
     history_.push_back(ev);
-    std::printf("[muse-voice][adapter:logging] %s\n", toString(ev));
+    logPrintf("[muse-voice][adapter:logging] %s\n", toString(ev));
     std::fflush(stdout);
 }
 
@@ -109,13 +110,13 @@ static void sendHotkey(const Hotkey& hk, bool down) {
 
 void HotkeyAdapter::tap(const Hotkey& hk, const char* what) {
     if (!hk.valid()) return;
-    std::printf("[muse-voice][adapter:hotkey] %s -> tap %s\n", what,
+    logPrintf("[muse-voice][adapter:hotkey] %s -> tap %s\n", what,
                 toString(hk).c_str());
 #ifdef _WIN32
     sendHotkey(hk, true);
     sendHotkey(hk, false);
 #else
-    std::printf("[muse-voice][adapter:hotkey] (non-Windows: hotkey "
+    logPrintf("[muse-voice][adapter:hotkey] (non-Windows: hotkey "
                 "not sent)\n");
 #endif
     std::fflush(stdout);
@@ -123,12 +124,12 @@ void HotkeyAdapter::tap(const Hotkey& hk, const char* what) {
 
 void HotkeyAdapter::setHeld(const Hotkey& hk, bool down, const char* what) {
     if (!hk.valid()) return;
-    std::printf("[muse-voice][adapter:hotkey] %s -> %s %s\n", what,
+    logPrintf("[muse-voice][adapter:hotkey] %s -> %s %s\n", what,
                 down ? "hold" : "release", toString(hk).c_str());
 #ifdef _WIN32
     sendHotkey(hk, down);
 #else
-    std::printf("[muse-voice][adapter:hotkey] (non-Windows: hotkey "
+    logPrintf("[muse-voice][adapter:hotkey] (non-Windows: hotkey "
                 "not sent)\n");
 #endif
     std::fflush(stdout);

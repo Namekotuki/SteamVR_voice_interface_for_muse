@@ -20,11 +20,13 @@
 #include <objbase.h>
 #include <WebView2.h>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <functional>
 #include <utility>
 #include "muse_voice/embedded_adapter.hpp"
+#include "muse_voice/log.hpp"
 #include "muse_voice/naming.hpp"
 #include <filesystem>
 
@@ -62,22 +64,32 @@ std::string exeDir() {
                       : p.substr(0, slash).c_str());
 }
 
-std::string defaultProfileDir() {
+// a32: keep the profile path wide end to end. The previous
+// path went through getenv("LOCALAPPDATA") (ANSI codepage
+// bytes) and was then reinterpreted as UTF-8 by widen(), so a
+// Windows user name with non-ASCII characters produced a
+// mangled profile folder and environment creation could fail
+// or use a broken profile -- one blank-window candidate.
+std::wstring defaultProfileDirW() {
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf,
+                                      MAX_PATH);
+    std::wstring base =
+        (n > 0 && n < MAX_PATH) ? std::wstring(buf, n) : L".";
     // Project-name data folder (see naming.hpp). Pre-a20
     // profiles are not migrated.
-    return (std::filesystem::path(appDataBaseDir()) /
-            "embedded-profile")
-        .string();
+    return base +
+           L"\\SteamVRVoiceInterfaceForMuse\\embedded-profile";
 }
 
-void ensureDir(const std::string& path) {
-    std::string cur;
+void ensureDirW(const std::wstring& path) {
+    std::wstring cur;
     for (size_t i = 0; i < path.size(); ++i) {
         cur += path[i];
-        if (path[i] == '\\' || path[i] == '/')
-            CreateDirectoryW(widen(cur).c_str(), nullptr);
+        if (path[i] == L'\\' || path[i] == L'/')
+            CreateDirectoryW(cur.c_str(), nullptr);
     }
-    CreateDirectoryW(widen(path).c_str(), nullptr);
+    CreateDirectoryW(path.c_str(), nullptr);
 }
 
 template <typename T>
@@ -132,10 +144,36 @@ Callback<I, HRESULT(A...)>* makeCallback(const IID& iid, F&& fn) {
 // without a click in the embedded window (the call itself is
 // started from the controller, which the page cannot see as a
 // user gesture).
+//
+// a33 root-cause fix: until a32, get_Language and
+// get_TargetCompatibleBrowserVersion both returned an empty
+// string. The WebView2 loader parses
+// TargetCompatibleBrowserVersion and rejects environment
+// creation with E_INVALIDARG (0x80070057) when it is null or
+// unparseable -- so CreateCoreWebView2EnvironmentWithOptions
+// failed on every attempt since a14, no environment/controller
+// was ever created, and the embedded window stayed blank white
+// (real-device log a32: runtime detected, then
+// "CreateCoreWebView2EnvironmentWithOptions hr=80070057"
+// repeating through auto-recovery). The official
+// WebView2EnvironmentOptions.h (unusable here: it needs WRL)
+// defaults TargetCompatibleBrowserVersion to the runtime
+// version matching the SDK and returns nullptr for unset
+// strings; mirror that exactly.
 struct EnvOptions : public ICoreWebView2EnvironmentOptions {
     std::atomic<long> refs{1};
     std::wstring args =
         L"--autoplay-policy=no-user-gesture-required";
+    std::wstring language;  // empty = unset (nullptr)
+    std::wstring targetVersion =
+        widen(embeddedWebView2TargetVersion());
+    bool allowSso = false;
+    explicit EnvOptions(bool disableGpu) {
+        // a32: blank white window with the browser process
+        // alive is a known GPU-compositing failure mode; the
+        // sign-in/voice page does not need GPU acceleration.
+        if (disableGpu) args += L" --disable-gpu";
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
                                              void** ppv) override {
         if (!ppv) return E_POINTER;
@@ -145,6 +183,8 @@ struct EnvOptions : public ICoreWebView2EnvironmentOptions {
             AddRef();
             return S_OK;
         }
+        // ICoreWebView2EnvironmentOptions2..8 are optional; the
+        // loader falls back to defaults when they are absent.
         *ppv = nullptr;
         return E_NOINTERFACE;
     }
@@ -154,8 +194,11 @@ struct EnvOptions : public ICoreWebView2EnvironmentOptions {
         if (r == 0) delete this;
         return (ULONG)r;
     }
+    // Unset strings must come back as nullptr, not "" (see
+    // above: "" is what made the loader reject the options).
     static HRESULT copyOut(const std::wstring& v, LPWSTR* out) {
         if (!out) return E_POINTER;
+        if (v.empty()) { *out = nullptr; return S_OK; }
         *out = (LPWSTR)CoTaskMemAlloc((v.size() + 1) * sizeof(wchar_t));
         if (!*out) return E_OUTOFMEMORY;
         memcpy(*out, v.c_str(), (v.size() + 1) * sizeof(wchar_t));
@@ -166,19 +209,27 @@ struct EnvOptions : public ICoreWebView2EnvironmentOptions {
     HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(
         LPCWSTR v) override { args = v ? v : L""; return S_OK; }
     HRESULT STDMETHODCALLTYPE get_Language(LPWSTR* v) override {
-        return copyOut(L"", v);
+        return copyOut(language, v);
     }
-    HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR) override {
+    HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR v) override {
+        language = v ? v : L"";
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(
-        LPWSTR* v) override { return copyOut(L"", v); }
+        LPWSTR* v) override { return copyOut(targetVersion, v); }
     HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(
-        LPCWSTR) override { return S_OK; }
+        LPCWSTR v) override {
+        targetVersion = v ? v : L"";
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(
-        BOOL* v) override { if (v) *v = FALSE; return S_OK; }
+        BOOL* v) override {
+        if (!v) return E_POINTER;
+        *v = allowSso ? TRUE : FALSE;
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(
-        BOOL) override { return S_OK; }
+        BOOL v) override { allowSso = v != FALSE; return S_OK; }
 };
 
 using CreateEnvFn = HRESULT(WINAPI*)(
@@ -198,15 +249,53 @@ struct EmbeddedAdapter::Impl {
     ICoreWebView2* webview = nullptr;
     bool creating = false;
     bool createFailed = false;
+    // a33: if environment creation with our options object is
+    // rejected, retry once with options=nullptr (loader
+    // defaults) and stay on that path for the session, instead
+    // of auto-recovery repeating the same failing call forever.
+    bool envOptionsRejected = false;
+    int envAttemptGen = 0;  // stale env-handler guard
     bool scriptInFlight = false;   // ExecuteScript outstanding
     bool awaitingResult = false;   // polling window.__museVoiceResult
     std::string pendingAction;
+    // a31: script-slot watchdog (see embedded_adapter.hpp).
+    // Generation guards against a stale ExecuteScript callback
+    // clearing a newer script's slot after a timeout abandon.
+    int scriptGeneration = 0;
+    std::chrono::steady_clock::time_point scriptStartedAt =
+        std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point awaitingSince =
+        std::chrono::steady_clock::now();
+    // a31: bounded auto-recovery after environment/controller/
+    // process failure, instead of staying dead until the user
+    // finds the relaunch button.
+    int recoveryAttempts = 0;
+    std::chrono::steady_clock::time_point nextRecoveryAt =
+        std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point lastDiagLog =
+        std::chrono::steady_clock::now() - std::chrono::seconds(60);
     BrowserStatus st;
     MuteGate gate;
     int muteAttempts = 0;
+    // a39: call-audio output unmute repair (see probe).
+    int outputAttempts = 0;
+    std::chrono::steady_clock::time_point lastOutputEnforce =
+        std::chrono::steady_clock::now() -
+        std::chrono::seconds(10);
+    // a38: desired call state, enforced with retries (see
+    // CallGate). lastCallEnforce spaces the clicks;
+    // callQueuedLogged keeps the slot-busy note to one line
+    // per request.
+    CallGate callGate;
+    bool callQueuedLogged = false;
+    std::chrono::steady_clock::time_point lastCallEnforce =
+        std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    std::string lastAudioDiagLog;
+    ICoreWebView2_8* webview8 = nullptr;  // IsMuted / audio diag
     bool prevInCall = false;
     std::string lastButtonsLog;
     std::string lastCaption;
+    std::string lastChatDiagLog;  // a25
     bool speaking = false;
     std::chrono::steady_clock::time_point lastPoll =
         std::chrono::steady_clock::now() - std::chrono::seconds(10);
@@ -214,10 +303,123 @@ struct EmbeddedAdapter::Impl {
         std::chrono::steady_clock::now() - std::chrono::seconds(10);
     std::chrono::steady_clock::time_point lastCaptionChange =
         std::chrono::steady_clock::now();
+    // a24 avatar fetch bookkeeping (URLs worker-private).
+    std::string avatarWantedUrl, avatarFetchedUrl, avatarTriedUrl;
+    std::string avatarWantedSource;
+    int avatarAttempts = 0;
+    std::chrono::steady_clock::time_point lastAvatarTry =
+        std::chrono::steady_clock::now() - std::chrono::seconds(3600);
+    std::string lastAvatarDiagLog;
+    // a32: navigation / white-screen tracking. pageUsable
+    // becomes true once a page-state poll has succeeded; only
+    // before that may the watchdog retry navigation or show
+    // the in-window error page (never hijack a sign-in the
+    // user is typing into, or a call).
+    bool pageUsable = false;
+    bool navPending = false;
+    bool showingErrorPage = false;
+    bool errorPageDue = false;  // deferred to tick()
+    bool awaitingPageState = false;
+    int navAttempts = 0;
+    // a44: timed-out / error page auto-reload. Bounded
+    // attempts with backoff between healthy page readings;
+    // never during a call or sign-in. autoReloadOwnsRetry
+    // keeps the older navigation retry from double-reloading
+    // alongside it.
+    int autoReloadAttempts = 0;
+    bool autoReloadPending = false;
+    bool autoReloadOwnsRetry = false;
+    bool autoReloadGaveUpLogged = false;
+    std::string autoReloadReason;
+    std::chrono::steady_clock::time_point nextAutoReloadAt{};
+    int consecutiveScriptTimeouts = 0;
+    std::chrono::steady_clock::time_point navStartedAt =
+        std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point navCompletedAt =
+        std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point nextNavRetryAt =
+        std::chrono::steady_clock::now() +
+        std::chrono::seconds(3600);
+    std::chrono::steady_clock::time_point lastBoundsCheck =
+        std::chrono::steady_clock::now() -
+        std::chrono::seconds(60);
+    std::string lastNavError;
+    // a42: Browser-tab hosting. hostParent != nullptr means
+    // the controller is reparented into the desktop settings
+    // window at hostRect (its client coordinates); when the
+    // tab is not showing, the page is parked offscreen at the
+    // same size with IsVisible still TRUE, so the call/audio
+    // are never suspended by a tab switch. hostParent ==
+    // nullptr is the pre-a42 separate window.
+    HWND hostParent = nullptr;
+    RECT hostRect{0, 0, 960, 608};
+    bool hostVisible = false;
+    uint64_t appliedHostSeq = 0;
+    bool hostApplyFailed = false;  // fell back to separate
 
     explicit Impl(EmbeddedAdapter* adapter) : a(adapter) {
         st.browserName = "WEBVIEW2";
         st.error = "STARTING";
+    }
+
+    // a44: publish desired/pending call state for UI sync.
+    void syncCallGateStatus() {
+        st.desiredInCallKnown = callGate.desiredKnown;
+        st.desiredInCall = callGate.desiredInCall;
+        st.callTransitionPending =
+            callGate.transitionPending(st.inCall);
+    }
+
+    void resetAutoReload() {
+        autoReloadAttempts = 0;
+        autoReloadPending = false;
+        autoReloadOwnsRetry = false;
+        autoReloadGaveUpLogged = false;
+        consecutiveScriptTimeouts = 0;
+    }
+
+    // a44: schedule one bounded auto-reload for a timed-out /
+    // error / unusable page. Repeated detections while one
+    // is already pending do not stack or push the time out.
+    void scheduleAutoReload(const std::string& reason) {
+        if (autoReloadPending) return;
+        if (!embeddedAutoReloadAllowed(autoReloadAttempts,
+                                       st.inCall,
+                                       st.loginLikely)) {
+            if (!st.inCall && !st.loginLikely &&
+                !autoReloadGaveUpLogged) {
+                autoReloadGaveUpLogged = true;
+                log("page still unusable (%s) after %d auto "
+                    "reloads; giving up (manual reload in the "
+                    "browser tab still works)",
+                    reason.c_str(), autoReloadAttempts);
+            }
+            return;
+        }
+        double delay =
+            embeddedAutoReloadDelaySeconds(autoReloadAttempts);
+        autoReloadPending = true;
+        autoReloadOwnsRetry = true;
+        autoReloadReason = reason;
+        nextAutoReloadAt = std::chrono::steady_clock::now() +
+                           std::chrono::milliseconds(
+                               (int)(delay * 1000.0));
+        // Supersede the navigation retry: one owner only.
+        nextNavRetryAt = std::chrono::steady_clock::now() +
+                         std::chrono::hours(24);
+        log("page timed out / unusable detected (%s); auto "
+            "reload in %ds (attempt %d/%d)",
+            reason.c_str(), (int)delay, autoReloadAttempts + 1,
+            embeddedAutoReloadMaxAttempts());
+    }
+
+    // a44: two script timeouts in a row with no usable page
+    // reading between them is the timed-out-page shape from
+    // the a43 log, even if no error text is visible.
+    void noteScriptTimeout() {
+        ++consecutiveScriptTimeouts;
+        if (consecutiveScriptTimeouts >= 2 && !pageUsable)
+            scheduleAutoReload("script-timeout");
     }
 
     void log(const char* fmt, ...) {
@@ -226,7 +428,7 @@ struct EmbeddedAdapter::Impl {
         va_start(ap, fmt);
         vsnprintf(buf, sizeof(buf), fmt, ap);
         va_end(ap);
-        std::printf("[muse-voice][adapter:embedded] %s\n", buf);
+        logPrintf("[muse-voice][adapter:embedded] %s\n", buf);
         std::fflush(stdout);
     }
 
@@ -237,13 +439,172 @@ struct EmbeddedAdapter::Impl {
         st.detail = detail;
         a->setStatus(st);
         log("error: %s (%s)", error.c_str(), detail.c_str());
+        // a31: retry creation a few times with a cooldown. A
+        // transient profile lock (previous instance still
+        // shutting down) or a crashed browser process should
+        // heal on its own; the relaunch button remains as the
+        // manual path and resets the budget.
+        if (recoveryAttempts < 3) {
+            nextRecoveryAt = std::chrono::steady_clock::now() +
+                             std::chrono::seconds(3);
+            log("auto-recovery %d/3 in ~3s (or press relaunch)",
+                recoveryAttempts + 1);
+        }
+    }
+
+    // Abandon the script slot (timeout / navigation / process
+    // failure). Bumping the generation makes any late
+    // ExecuteScript callback a no-op.
+    void abandonScriptSlot(const char* why) {
+        if (scriptInFlight || awaitingResult)
+            log("script slot abandoned (%s): action=%s "
+                "inFlight=%d awaiting=%d",
+                why, pendingAction.c_str(),
+                scriptInFlight ? 1 : 0, awaitingResult ? 1 : 0);
+        ++scriptGeneration;
+        scriptInFlight = false;
+        awaitingResult = false;
+        pendingAction.clear();
+    }
+
+    // a32: (re)apply bounds + visibility and log what the
+    // controller actually reports. A controller created (or
+    // left) while its window was hidden, or with stale/empty
+    // bounds, renders as a blank white window even though the
+    // browser process and page are fine; nothing previously
+    // re-applied IsVisible when the window was shown again.
+    // Desired controller bounds for the current host mode.
+    RECT desiredBounds() {
+        if (hostParent) {
+            if (hostVisible) return hostRect;
+            long w = hostRect.right - hostRect.left;
+            long h = hostRect.bottom - hostRect.top;
+            if (w <= 0) w = 960;
+            if (h <= 0) h = 608;
+            return RECT{-10000, -10000, -10000 + w, -10000 + h};
+        }
+        RECT rc{};
+        if (hwnd) GetClientRect(hwnd, &rc);
+        return rc;
+    }
+
+    // a42: (re)parent the controller per the latest host
+    // request and apply bounds/visibility. Falls back to the
+    // separate window (with a log line) if WebView2 refuses
+    // the desktop settings window as parent.
+    void applyHost(const char* why) {
+        if (!controller) return;
+        HWND parent = hostParent ? hostParent : hwnd;
+        if (!parent) return;
+        HRESULT hr = controller->put_ParentWindow(parent);
+        if (FAILED(hr) && hostParent) {
+            log("host: put_ParentWindow(desktop settings) "
+                "hr=%08lx (%s); falling back to separate "
+                "window",
+                (unsigned long)hr, why);
+            hostParent = nullptr;
+            hostApplyFailed = true;
+            parent = hwnd;
+            hr = controller->put_ParentWindow(parent);
+        } else if (SUCCEEDED(hr)) {
+            hostApplyFailed = false;
+        }
+        if (hostParent) {
+            if (hwnd) ShowWindow(hwnd, SW_HIDE);
+        } else if (hostVisible && hwnd) {
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+        } else if (hwnd) {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+        RECT rc = desiredBounds();
+        controller->put_Bounds(rc);
+        // IsVisible stays TRUE in every mode: hiding is done
+        // by parking offscreen / hiding the separate window,
+        // never by suspending the page (call audio).
+        controller->put_IsVisible(TRUE);
+        controller->NotifyParentWindowPositionChanged();
+        log("host: %s parent=%s visible=%d bounds=%ld,%ld-%ld,%ld "
+            "hr=%08lx",
+            why, hostParent ? "desktop-settings-tab" : "separate",
+            hostVisible ? 1 : 0, rc.left, rc.top, rc.right,
+            rc.bottom, (unsigned long)hr);
+    }
+
+    // Pull the latest host request from the adapter (main
+    // thread writes it via setHostWindow every frame; only
+    // distinct requests bump the sequence).
+    void applyHostRequest() {
+        EmbeddedAdapter::HostRequest req;
+        uint64_t seq;
+        {
+            std::lock_guard<std::mutex> lock(a->mutex_);
+            req = a->hostRequest_;
+            seq = a->hostSeq_;
+        }
+        if (seq == appliedHostSeq) return;
+        appliedHostSeq = seq;
+        hostParent = (HWND)(uintptr_t)req.parentHwnd;
+        hostRect = RECT{req.x, req.y, req.x + req.w, req.y + req.h};
+        hostVisible = req.visible;
+        if (controller)
+            applyHost("host-request");
+        else
+            log("host: request stored until controller ready "
+                "(parent=%s visible=%d)",
+                hostParent ? "desktop-settings-tab" : "separate",
+                hostVisible ? 1 : 0);
+    }
+
+    void refreshController(const char* why, bool forceLog) {
+        if (!controller || !hwnd) return;
+        RECT rc = desiredBounds();
+        RECT b{};
+        controller->get_Bounds(&b);
+        BOOL vis = FALSE;
+        controller->get_IsVisible(&vis);
+        HWND parent = nullptr;
+        controller->get_ParentWindow(&parent);
+        HWND wantParent = hostParent ? hostParent : hwnd;
+        bool mismatch = b.left != rc.left || b.top != rc.top ||
+                        b.right != rc.right ||
+                        b.bottom != rc.bottom || !vis ||
+                        parent != wantParent;
+        if (mismatch || forceLog)
+            log("controller refresh (%s): host=%s "
+                "desired=%ld,%ld-%ld,%ld "
+                "bounds=%ld,%ld-%ld,%ld visible=%d "
+                "windowVisible=%d%s",
+                why, hostParent ? "tab" : "separate", rc.left,
+                rc.top, rc.right, rc.bottom, b.left, b.top,
+                b.right, b.bottom, vis ? 1 : 0,
+                IsWindowVisible(hwnd) ? 1 : 0,
+                mismatch ? " (fixing)" : "");
+        if (parent != wantParent) {
+            applyHost(why);
+            return;
+        }
+        controller->put_Bounds(rc);
+        controller->put_IsVisible(TRUE);
+        controller->NotifyParentWindowPositionChanged();
     }
 
     void showWindow() {
         if (!hwnd) return;
+        if (hostParent) {
+            // Hosted in the Browser tab: the shell switches
+            // the tab / shows the desktop settings window;
+            // just make sure the controller placement is fresh.
+            refreshController("show-window-hosted", true);
+            return;
+        }
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
+        refreshController("show-window", true);
     }
+
+    // a32: navigateTo/onNavFailure/showErrorPage are defined
+    // below (in-class definitions see the whole class).
 
     bool loadLoader() {
         if (loader) return createEnv != nullptr;
@@ -283,46 +644,108 @@ struct EmbeddedAdapter::Impl {
             createFailed = true;
             return;
         }
+        // a31: a previous controller failure may leave an
+        // environment behind; do not leak/stack a second one.
+        if (env && !webview) releaseCom(env);
         creating = true;
         createFailed = false;
-        std::string profile = a->embedded_.profileDir.empty()
-                                  ? defaultProfileDir()
-                                  : a->embedded_.profileDir;
-        ensureDir(profile);
-        log("creating environment, profile=%s", profile.c_str());
-        auto* options = new EnvOptions();
+        std::wstring profile =
+            a->embedded_.profileDir.empty()
+                ? defaultProfileDirW()
+                : widen(a->embedded_.profileDir);
+        ensureDirW(profile);
+        attemptCreateEnvironment(profile, !envOptionsRejected);
+    }
+
+    // One CreateCoreWebView2EnvironmentWithOptions attempt.
+    // withOptions=false passes options=nullptr (loader
+    // defaults: no autoplay argument, GPU rendering on) as the
+    // a33 fallback when the options object is rejected.
+    void attemptCreateEnvironment(const std::wstring& profile,
+                                  bool withOptions) {
+        int gen = ++envAttemptGen;
+        EnvOptions* options =
+            withOptions ? new EnvOptions(a->embedded_.disableGpu)
+                        : nullptr;
+        log("creating environment: browserExecutableFolder=null "
+            "userDataFolder=%s options=%s args=%s language=%s "
+            "targetCompatibleBrowserVersion=%s disableGpu=%d",
+            narrow(profile.c_str()).c_str(),
+            withOptions ? "custom" : "null (loader defaults)",
+            options ? narrow(options->args.c_str()).c_str() : "-",
+            options && !options->language.empty()
+                ? narrow(options->language.c_str()).c_str()
+                : "(unset)",
+            options
+                ? narrow(options->targetVersion.c_str()).c_str()
+                : "-",
+            a->embedded_.disableGpu ? 1 : 0);
         auto* handler = makeCallback<
             ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
             HRESULT, ICoreWebView2Environment*>(
             IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
-            [this](HRESULT hr, ICoreWebView2Environment* e) {
+            [this, profile, withOptions, gen](
+                HRESULT hr, ICoreWebView2Environment* e) {
+                if (gen != envAttemptGen) {
+                    log("stale environment handler ignored "
+                        "(hr=%08lx)", (unsigned long)hr);
+                    return S_OK;
+                }
                 if (FAILED(hr) || !e) {
-                    creating = false;
-                    createFailed = true;
-                    char buf[64];
-                    snprintf(buf, sizeof(buf),
-                             "ENV CREATE FAILED %08lx",
-                             (unsigned long)hr);
-                    fail(buf, "RELAUNCH = RETRY");
+                    onEnvCreateFailed(hr, profile, withOptions);
                     return S_OK;
                 }
                 env = e;
                 env->AddRef();
+                log("environment created hr=%08lx; creating "
+                    "controller (window client=%ldx%ld "
+                    "visible=%d)",
+                    (unsigned long)hr,
+                    [&] {
+                        RECT rc{};
+                        if (hwnd) GetClientRect(hwnd, &rc);
+                        return rc.right - rc.left;
+                    }(),
+                    [&] {
+                        RECT rc{};
+                        if (hwnd) GetClientRect(hwnd, &rc);
+                        return rc.bottom - rc.top;
+                    }(),
+                    hwnd && IsWindowVisible(hwnd) ? 1 : 0);
                 createController();
                 return S_OK;
             });
-        HRESULT hr = createEnv(nullptr, widen(profile).c_str(),
-                               options, handler);
-        options->Release();
+        HRESULT hr = createEnv(nullptr, profile.c_str(), options,
+                               handler);
+        log("CreateCoreWebView2EnvironmentWithOptions hr=%08lx "
+            "(options=%s)",
+            (unsigned long)hr, withOptions ? "custom" : "null");
+        if (options) options->Release();
         handler->Release();
-        if (FAILED(hr)) {
-            creating = false;
-            createFailed = true;
-            char buf[64];
-            snprintf(buf, sizeof(buf), "ENV CREATE FAILED %08lx",
-                     (unsigned long)hr);
-            fail(buf, "RELAUNCH = RETRY");
+        if (FAILED(hr)) onEnvCreateFailed(hr, profile, withOptions);
+    }
+
+    void onEnvCreateFailed(HRESULT hr, const std::wstring& profile,
+                           bool withOptions) {
+        if (withOptions && !envOptionsRejected) {
+            // a33: do not let auto-recovery repeat the identical
+            // rejected call; fall back to loader defaults once
+            // and stay there for the session.
+            envOptionsRejected = true;
+            log("environment creation with custom options failed "
+                "hr=%08lx; retrying with options=null (loader "
+                "defaults; autoplay argument and --disable-gpu "
+                "will not apply)",
+                (unsigned long)hr);
+            attemptCreateEnvironment(profile, false);
+            return;
         }
+        creating = false;
+        createFailed = true;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "ENV CREATE FAILED %08lx",
+                 (unsigned long)hr);
+        fail(buf, "RELAUNCH = RETRY");
     }
 
     void createController() {
@@ -347,12 +770,95 @@ struct EmbeddedAdapter::Impl {
                 return S_OK;
             });
         HRESULT hr = env->CreateCoreWebView2Controller(hwnd, handler);
+        log("CreateCoreWebView2Controller hr=%08lx",
+            (unsigned long)hr);
         handler->Release();
         if (FAILED(hr)) {
             creating = false;
             createFailed = true;
             fail("CONTROLLER FAILED", "RELAUNCH = RETRY");
         }
+    }
+
+
+    // a36: write the configured microphone permission into
+    // the profile up front (allow/deny modes). On device the
+    // call UI unmuted but no audio was picked up: with the
+    // old prompt default the WebView2 prompt sits in the
+    // desktop window while the user is in VR, and a
+    // dismissed/denied prompt is saved in the profile --
+    // after that getUserMedia fails silently and
+    // PermissionRequested may not even fire again, so merely
+    // answering the event is not enough to recover. Setting
+    // the state here overrides any saved answer. prompt mode
+    // leaves the profile alone (the runtime prompts).
+    void applyMicPermissionState() {
+        std::string mode = a->embedded_.micPermission;
+        for (char& c : mode)
+            c = (char)std::tolower((unsigned char)c);
+        if (mode != "allow" && mode != "deny") {
+            log("mic permission mode=%s (runtime prompt; "
+                "profile state left as-is)",
+                mode.c_str());
+            return;
+        }
+        std::string origin = embeddedOriginOf(a->browser_.url);
+        if (origin.empty()) {
+            log("mic permission: no origin in url=%s; "
+                "cannot preset profile state",
+                a->browser_.url.c_str());
+            return;
+        }
+        ICoreWebView2_13* wv13 = nullptr;
+        if (FAILED(webview->QueryInterface(
+                IID_ICoreWebView2_13, (void**)&wv13)) ||
+            !wv13) {
+            log("mic permission: ICoreWebView2_13 unavailable; "
+                "relying on PermissionRequested only");
+            return;
+        }
+        ICoreWebView2Profile* profile = nullptr;
+        HRESULT hr = wv13->get_Profile(&profile);
+        wv13->Release();
+        if (FAILED(hr) || !profile) {
+            log("mic permission: get_Profile hr=%08lx",
+                (unsigned long)hr);
+            return;
+        }
+        ICoreWebView2Profile4* profile4 = nullptr;
+        hr = profile->QueryInterface(
+            IID_ICoreWebView2Profile4, (void**)&profile4);
+        profile->Release();
+        if (FAILED(hr) || !profile4) {
+            log("mic permission: ICoreWebView2Profile4 "
+                "unavailable hr=%08lx; relying on "
+                "PermissionRequested only",
+                (unsigned long)hr);
+            return;
+        }
+        COREWEBVIEW2_PERMISSION_STATE state =
+            mode == "allow"
+                ? COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                : COREWEBVIEW2_PERMISSION_STATE_DENY;
+        auto* done = makeCallback<
+            ICoreWebView2SetPermissionStateCompletedHandler,
+            HRESULT>(
+            IID_ICoreWebView2SetPermissionStateCompletedHandler,
+            [this, mode, origin](HRESULT errorCode) {
+                log("mic permission profile state set: "
+                    "mode=%s origin=%s hr=%08lx",
+                    mode.c_str(), origin.c_str(),
+                    (unsigned long)errorCode);
+                return S_OK;
+            });
+        hr = profile4->SetPermissionState(
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+            widen(origin).c_str(), state, done);
+        log("mic permission preset: mode=%s origin=%s "
+            "SetPermissionState hr=%08lx",
+            mode.c_str(), origin.c_str(), (unsigned long)hr);
+        done->Release();
+        profile4->Release();
     }
 
     void onControllerReady() {
@@ -362,8 +868,10 @@ struct EmbeddedAdapter::Impl {
             fail("NO WEBVIEW", "RELAUNCH = RETRY");
             return;
         }
-        resizeToWindow();
-        controller->put_IsVisible(TRUE);
+        // a42: honour a Browser-tab host request that arrived
+        // before the controller existed.
+        applyHostRequest();
+        applyHost("controller-ready");
 
         ICoreWebView2Settings* settings = nullptr;
         if (SUCCEEDED(webview->get_Settings(&settings)) && settings) {
@@ -371,6 +879,71 @@ struct EmbeddedAdapter::Impl {
             settings->put_AreDefaultContextMenusEnabled(TRUE);
             settings->put_IsStatusBarEnabled(FALSE);
             settings->Release();
+        }
+
+        // a38: audio output. On device the Muse's voice was
+        // not audible in the embedded browser. The autoplay
+        // argument is already passed (see EnvOptions), so make
+        // sure the WebView2 itself is not muted (IsMuted is a
+        // per-webview switch nothing previously touched or
+        // logged) and log document-audio state changes: if
+        // the log says audio is playing but nothing is heard,
+        // the sound is routed to another Windows output
+        // device, which WebView2 cannot select.
+        if (SUCCEEDED(webview->QueryInterface(
+                IID_ICoreWebView2_8, (void**)&webview8)) &&
+            webview8) {
+            BOOL wasMuted = FALSE;
+            webview8->get_IsMuted(&wasMuted);
+            HRESULT muteHr = webview8->put_IsMuted(
+                a->embedded_.muteAudio ? TRUE : FALSE);
+            BOOL isMuted = FALSE, playing = FALSE;
+            webview8->get_IsMuted(&isMuted);
+            webview8->get_IsDocumentPlayingAudio(&playing);
+            log("audio output: webviewMuted was=%d now=%d "
+                "(embedded_mute_audio=%d, put_IsMuted hr=%08lx) "
+                "documentPlayingAudio=%d",
+                wasMuted ? 1 : 0, isMuted ? 1 : 0,
+                a->embedded_.muteAudio ? 1 : 0,
+                (unsigned long)muteHr, playing ? 1 : 0);
+            EventRegistrationToken audioToken{};
+            auto* playingChanged = makeCallback<
+                ICoreWebView2IsDocumentPlayingAudioChangedEventHandler,
+                ICoreWebView2*, IUnknown*>(
+                IID_ICoreWebView2IsDocumentPlayingAudioChangedEventHandler,
+                [this](ICoreWebView2*, IUnknown*) {
+                    BOOL nowPlaying = FALSE, nowMuted = FALSE;
+                    if (webview8) {
+                        webview8->get_IsDocumentPlayingAudio(
+                            &nowPlaying);
+                        webview8->get_IsMuted(&nowMuted);
+                    }
+                    log("audio output: documentPlayingAudio=%d "
+                        "webviewMuted=%d",
+                        nowPlaying ? 1 : 0, nowMuted ? 1 : 0);
+                    return S_OK;
+                });
+            webview8->add_IsDocumentPlayingAudioChanged(
+                playingChanged, &audioToken);
+            playingChanged->Release();
+            auto* mutedChanged = makeCallback<
+                ICoreWebView2IsMutedChangedEventHandler,
+                ICoreWebView2*, IUnknown*>(
+                IID_ICoreWebView2IsMutedChangedEventHandler,
+                [this](ICoreWebView2*, IUnknown*) {
+                    BOOL nowMuted = FALSE;
+                    if (webview8)
+                        webview8->get_IsMuted(&nowMuted);
+                    log("audio output: webviewMuted changed to "
+                        "%d", nowMuted ? 1 : 0);
+                    return S_OK;
+                });
+            webview8->add_IsMutedChanged(mutedChanged,
+                                         &audioToken);
+            mutedChanged->Release();
+        } else {
+            log("audio output: ICoreWebView2_8 unavailable; "
+                "cannot check/force webview mute state");
         }
 
         EventRegistrationToken token{};
@@ -383,33 +956,85 @@ struct EmbeddedAdapter::Impl {
                 COREWEBVIEW2_PERMISSION_KIND kind =
                     COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
                 LPWSTR uri = nullptr;
+                BOOL userInitiated = FALSE;
+                COREWEBVIEW2_PERMISSION_STATE stateBefore =
+                    COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
                 args->get_PermissionKind(&kind);
                 args->get_Uri(&uri);
+                args->get_IsUserInitiated(&userInitiated);
+                args->get_State(&stateBefore);
                 std::string uriStr = narrow(uri);
                 if (uri) CoTaskMemFree(uri);
                 EmbeddedPermission decision =
                     embeddedPermissionDecision(
                         (int)kind, uriStr, a->browser_.url,
                         a->embedded_.micPermission);
-                log("permission kind=%d uri=%s decision=%s",
-                    (int)kind, uriStr.c_str(),
+                // a36: log enough to tell from muse-voice.log
+                // whether the mic request arrived at all, and
+                // what was decided. URI is sanitized (origin
+                // only matters here; no tokens).
+                log("permission requested kind=%d%s uri=%s "
+                    "userInitiated=%d stateBefore=%d mode=%s "
+                    "decision=%s",
+                    (int)kind,
+                    kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                        ? " (microphone)"
+                        : "",
+                    embeddedSanitizeUrlForLog(uriStr).c_str(),
+                    userInitiated ? 1 : 0, (int)stateBefore,
+                    a->embedded_.micPermission.c_str(),
                     decision == EmbeddedPermission::Allow
                         ? "allow"
                         : decision == EmbeddedPermission::Deny
                               ? "deny"
                               : "prompt");
-                if (decision == EmbeddedPermission::Allow)
-                    args->put_State(
-                        COREWEBVIEW2_PERMISSION_STATE_ALLOW);
-                else if (decision == EmbeddedPermission::Deny)
-                    args->put_State(
-                        COREWEBVIEW2_PERMISSION_STATE_DENY);
+                if (decision != EmbeddedPermission::Default) {
+                    HRESULT hr = args->put_State(
+                        decision == EmbeddedPermission::Allow
+                            ? COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                            : COREWEBVIEW2_PERMISSION_STATE_DENY);
+                    // Mark handled + save in profile when the
+                    // runtime supports it, so the decision
+                    // persists and no prompt is shown.
+                    ICoreWebView2PermissionRequestedEventArgs2*
+                        args2 = nullptr;
+                    if (SUCCEEDED(args->QueryInterface(
+                            IID_ICoreWebView2PermissionRequestedEventArgs2,
+                            (void**)&args2)) &&
+                        args2) {
+                        args2->put_Handled(TRUE);
+                        args2->Release();
+                    }
+                    ICoreWebView2PermissionRequestedEventArgs3*
+                        args3 = nullptr;
+                    if (SUCCEEDED(args->QueryInterface(
+                            IID_ICoreWebView2PermissionRequestedEventArgs3,
+                            (void**)&args3)) &&
+                        args3) {
+                        args3->put_SavesInProfile(TRUE);
+                        args3->Release();
+                    }
+                    log("permission applied decision=%s "
+                        "put_State hr=%08lx",
+                        decision == EmbeddedPermission::Allow
+                            ? "allow"
+                            : "deny",
+                        (unsigned long)hr);
+                }
                 // Default: leave state alone; WebView2 prompts
                 // in the embedded window.
                 return S_OK;
             });
-        webview->add_PermissionRequested(perm, &token);
+        HRESULT permHr =
+            webview->add_PermissionRequested(perm, &token);
+        log("add_PermissionRequested hr=%08lx micPermission=%s",
+            (unsigned long)permHr,
+            a->embedded_.micPermission.c_str());
         perm->Release();
+        // a36: preset the profile mic state (allow/deny) so a
+        // previously saved deny cannot silently block
+        // getUserMedia without any event firing.
+        applyMicPermissionState();
 
         auto* nav = makeCallback<
             ICoreWebView2NavigationCompletedEventHandler,
@@ -419,13 +1044,88 @@ struct EmbeddedAdapter::Impl {
                    ICoreWebView2NavigationCompletedEventArgs* args) {
                 BOOL ok = FALSE;
                 args->get_IsSuccess(&ok);
-                log("navigation completed success=%d", ok ? 1 : 0);
-                lastPoll = std::chrono::steady_clock::now() -
-                           std::chrono::seconds(10);
+                COREWEBVIEW2_WEB_ERROR_STATUS webErr =
+                    COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                args->get_WebErrorStatus(&webErr);
+                UINT64 navId = 0;
+                args->get_NavigationId(&navId);
+                int httpStatus = 0;
+                ICoreWebView2NavigationCompletedEventArgs2* args2 =
+                    nullptr;
+                if (SUCCEEDED(args->QueryInterface(
+                        IID_ICoreWebView2NavigationCompletedEventArgs2,
+                        (void**)&args2)) &&
+                    args2) {
+                    args2->get_HttpStatusCode(&httpStatus);
+                    args2->Release();
+                }
+                LPWSTR src = nullptr;
+                if (webview) webview->get_Source(&src);
+                std::string srcStr =
+                    embeddedSanitizeUrlForLog(narrow(src));
+                if (src) CoTaskMemFree(src);
+                log("navigation completed id=%llu success=%d "
+                    "webError=%s http=%d source=%s",
+                    (unsigned long long)navId, ok ? 1 : 0,
+                    embeddedWebErrorName((int)webErr).c_str(),
+                    httpStatus, srcStr.c_str());
+                navPending = false;
+                navCompletedAt = std::chrono::steady_clock::now();
+                lastPoll = navCompletedAt - std::chrono::seconds(10);
+                if (showingErrorPage) return S_OK;
+                if (ok && httpStatus < 400) {
+                    if (!pageUsable) awaitingPageState = true;
+                } else {
+                    onNavFailure(
+                        embeddedWebErrorName((int)webErr) +
+                        (httpStatus
+                             ? " HTTP " + std::to_string(httpStatus)
+                             : ""));
+                }
                 return S_OK;
             });
         webview->add_NavigationCompleted(nav, &token);
         nav->Release();
+
+        // a31: a navigation wipes window.__museVoiceResult
+        // with the old document. Without this, a script kicked
+        // off just before a sign-in redirect left the host
+        // polling an empty slot forever (watchdog in tick()
+        // is the backstop for navigations we do not see).
+        auto* navStart = makeCallback<
+            ICoreWebView2NavigationStartingEventHandler,
+            ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*>(
+            IID_ICoreWebView2NavigationStartingEventHandler,
+            [this](ICoreWebView2*,
+                   ICoreWebView2NavigationStartingEventArgs* args) {
+                LPWSTR uri = nullptr;
+                args->get_Uri(&uri);
+                std::string uriStr = narrow(uri);
+                if (uri) CoTaskMemFree(uri);
+                BOOL userInit = FALSE, redirected = FALSE;
+                args->get_IsUserInitiated(&userInit);
+                args->get_IsRedirected(&redirected);
+                UINT64 navId = 0;
+                args->get_NavigationId(&navId);
+                log("navigation starting id=%llu uri=%s "
+                    "userInitiated=%d redirected=%d",
+                    (unsigned long long)navId,
+                    embeddedSanitizeUrlForLog(uriStr).c_str(),
+                    userInit ? 1 : 0, redirected ? 1 : 0);
+                if (showingErrorPage &&
+                    uriStr.rfind("about:", 0) != 0) {
+                    // Retry link on the error page.
+                    showingErrorPage = false;
+                    navAttempts = 0;
+                    navPending = true;
+                    navStartedAt =
+                        std::chrono::steady_clock::now();
+                }
+                abandonScriptSlot("navigation");
+                return S_OK;
+            });
+        webview->add_NavigationStarting(navStart, &token);
+        navStart->Release();
 
         auto* procFail = makeCallback<
             ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*,
@@ -435,34 +1135,172 @@ struct EmbeddedAdapter::Impl {
                    ICoreWebView2ProcessFailedEventArgs* args) {
                 COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
                 args->get_ProcessFailedKind(&kind);
-                log("process failed kind=%d", (int)kind);
-                st.detail = "WEBVIEW PROCESS FAILED: RELAUNCH";
-                a->setStatus(st);
+                log("process failed kind=%d; tearing down for "
+                    "recovery", (int)kind);
+                // a31: previously this only set a detail line:
+                // webview stayed non-null, so relaunch (which
+                // recreates only when webview is null) could
+                // never recover and the embedded browser was
+                // dead until app restart. Tear down fully;
+                // tick() recreates within the recovery budget.
+                abandonScriptSlot("process-failed");
+                pageUsable = false;
+                navPending = false;
+                showingErrorPage = false;
+                awaitingPageState = false;
+                navAttempts = 0;
+                if (controller) controller->Close();
+                releaseCom(webview8);
+                releaseCom(webview);
+                releaseCom(controller);
+                releaseCom(env);
+                creating = false;
+                createFailed = true;
+                fail("WEBVIEW PROCESS FAILED",
+                     "RECOVERING (RELAUNCH = RETRY NOW)");
                 return S_OK;
             });
         webview->add_ProcessFailed(procFail, &token);
         procFail->Release();
 
+        recoveryAttempts = 0;  // a31: healthy again
         st.connected = true;
         st.pageFound = true;
         st.error.clear();
         st.detail = "EMBEDDED WINDOW: SIGN IN IF ASKED";
         a->setStatus(st);
-        log("ready, navigating to %s", a->browser_.url.c_str());
-        webview->Navigate(widen(a->browser_.url).c_str());
+        log("controller ready");
+        refreshController("controller-ready", true);
+        navAttempts = 0;
+        navigateTo(a->browser_.url, "initial");
         if (a->embedded_.showWindow) showWindow();
     }
 
-    void resizeToWindow() {
-        if (!controller || !hwnd) return;
-        RECT rc{};
-        GetClientRect(hwnd, &rc);
-        controller->put_Bounds(rc);
+    void resizeToWindow() { refreshController("resize", false); }
+
+    // a32: single navigation entry point with diagnostics.
+    bool navigateTo(const std::string& url, const char* why) {
+        if (!webview) return false;
+        ++navAttempts;
+        navPending = true;
+        showingErrorPage = false;
+        errorPageDue = false;
+        navStartedAt = std::chrono::steady_clock::now();
+        HRESULT hr = webview->Navigate(widen(url).c_str());
+        log("navigate (%s, attempt %d) -> %s hr=%08lx", why,
+            navAttempts,
+            embeddedSanitizeUrlForLog(url).c_str(),
+            (unsigned long)hr);
+        refreshController("navigate", true);
+        if (FAILED(hr)) {
+            navPending = false;
+            char buf[64];
+            snprintf(buf, sizeof(buf), "NAVIGATE FAILED %08lx",
+                     (unsigned long)hr);
+            onNavFailure(buf);
+            return false;
+        }
+        st.detail = "EMBEDDED: LOADING PAGE...";
+        a->setStatus(st);
+        return true;
+    }
+
+    void onNavFailure(const std::string& reason) {
+        lastNavError = reason;
+        log("navigation failure: %s (attempt %d/%d "
+            "pageUsable=%d inCall=%d login=%d)",
+            reason.c_str(), navAttempts,
+            embeddedNavMaxAttempts(), pageUsable ? 1 : 0,
+            st.inCall ? 1 : 0, st.loginLikely ? 1 : 0);
+        if (pageUsable || st.inCall || st.loginLikely) {
+            // Never hijack a working page / sign-in / call with
+            // retries or the error page; the state poll and the
+            // relaunch button remain the recovery paths.
+            return;
+        }
+        st.connected = false;
+        st.error = "EMBEDDED NAV FAILED";
+        // a44: an HTTP error / timed-out navigation goes
+        // through the bounded auto-reload (backoff, logged,
+        // never in a call) instead of only the fixed 5 s
+        // navigation retry; the state poll may also detect
+        // the error page, and scheduleAutoReload de-dupes.
+        scheduleAutoReload("navigation " + reason);
+        if (autoReloadPending) {
+            st.detail = reason + " (AUTO RELOADING...)";
+        } else if (navAttempts < embeddedNavMaxAttempts() &&
+                   !autoReloadOwnsRetry) {
+            st.detail = reason + " (RETRYING...)";
+            nextNavRetryAt = std::chrono::steady_clock::now() +
+                             std::chrono::seconds(5);
+        } else {
+            st.detail = reason + " (RELAUNCH = RETRY)";
+        }
+        a->setStatus(st);
+        if (navAttempts >= embeddedNavMaxAttempts() &&
+            !autoReloadPending && !autoReloadOwnsRetry)
+            errorPageDue = true;  // shown from tick(), not from
+                                  // inside a navigation event
+    }
+
+    void showErrorPage(const std::string& reason) {
+        if (!webview || showingErrorPage) return;
+        showingErrorPage = true;
+        navPending = false;
+        std::string html =
+            embeddedErrorPageHtml(a->browser_.url, reason);
+        HRESULT hr =
+            webview->NavigateToString(widen(html).c_str());
+        log("showing in-window error page (%s) hr=%08lx",
+            reason.c_str(), (unsigned long)hr);
+        refreshController("error-page", true);
     }
 
     // --- page state / actions (shared JS with the CDP adapter) ---
 
     void applyPageState(const BrowserPageState& page) {
+        // a44: only a reading that actually looks like the
+        // app counts as usable. The a43 timed-out page read
+        // as "no buttons, empty title" and was accepted here,
+        // resetting the retry budget and stranding the user
+        // on the error page until a manual reload.
+        bool usable = embeddedPageLooksUsable(page);
+        if (usable) {
+            consecutiveScriptTimeouts = 0;
+            if (autoReloadAttempts > 0 || autoReloadPending)
+                log("page recovered after %d auto reload(s)",
+                    autoReloadAttempts);
+            resetAutoReload();
+            if (!pageUsable) {
+                pageUsable = true;
+                awaitingPageState = false;
+                navAttempts = 0;
+                lastNavError.clear();
+                log("page state OK: embedded page is usable "
+                    "(title=%.60s)",
+                    page.title.c_str());
+                refreshController("page-usable", true);
+            }
+        } else {
+            if (pageUsable) {
+                pageUsable = false;
+                log("page no longer usable (%s); not counting "
+                    "it as connected",
+                    page.pageError.empty()
+                        ? "no call controls"
+                        : page.pageError.c_str());
+            }
+            awaitingPageState = false;
+            // st.inCall/loginLikely are updated below; the
+            // schedule check uses the fresh page values via
+            // the copies set right after this block, so set
+            // them first for an accurate never-in-call guard.
+            st.inCall = page.inCall;
+            st.loginLikely = page.loginLikely;
+            scheduleAutoReload(page.pageError.empty()
+                                   ? "no-call-controls"
+                                   : page.pageError);
+        }
         if (page.loginLikely != st.loginLikely)
             log("%s", page.loginLikely
                           ? "login wait: sign in in the embedded "
@@ -475,9 +1313,29 @@ struct EmbeddedAdapter::Impl {
         st.inCall = page.inCall;
         st.mutedKnown = page.mutedKnown;
         st.muted = page.muted;
+        st.outputMutedKnown = page.outputMutedKnown;
+        st.outputMuted = page.outputMuted;
         st.caption = page.caption;
         st.pageTitle = page.title;
         st.buttonsDiag = page.buttons;
+        // a25: chat transcript for the popup (shared probe;
+        // text itself is never logged).
+        st.chatMessages = page.chatMessages;
+        st.chatDiag =
+            page.chatMessages.empty()
+                ? (a->browser_.detectChat
+                       ? "CHAT: NONE (CAPTION ONLY)"
+                       : "CHAT: OFF (browser_detect_chat=false)")
+                : "CHAT: " +
+                      std::to_string(page.chatMessages.size()) +
+                      " MSG (" +
+                      (page.chatSource.empty() ? "dom"
+                                               : page.chatSource) +
+                      ")";
+        if (st.chatDiag != lastChatDiagLog) {
+            lastChatDiagLog = st.chatDiag;
+            log("%s", st.chatDiag.c_str());
+        }
         if (!page.museName.empty() &&
             page.museName != st.museName)
             log("connected Muse name: %s (via %s)",
@@ -487,21 +1345,68 @@ struct EmbeddedAdapter::Impl {
             st.museName = page.museName;
             st.museNameSource = page.museNameSource;
         }
-        if (page.detail.rfind("clicked:", 0) == 0)
+        // a24: avatar candidate (see browser_adapter.cpp).
+        if (!page.loginLikely && a->browser_.detectAvatar) {
+            if (!page.avatarUrl.empty() &&
+                page.avatarUrl != avatarWantedUrl) {
+                avatarWantedUrl = page.avatarUrl;
+                avatarWantedSource = page.avatarSource;
+                avatarAttempts = 0;
+                log("avatar candidate via %s (%s); fetching",
+                    page.avatarSource.c_str(),
+                    page.avatarDiag.c_str());
+            } else if (page.avatarUrl.empty() &&
+                       avatarWantedUrl.empty() && !st.avatar) {
+                st.avatarDiag = "AVATAR: NOT FOUND (" +
+                                page.avatarDiag + ")";
+                if (st.avatarDiag != lastAvatarDiagLog) {
+                    lastAvatarDiagLog = st.avatarDiag;
+                    log("%s; generic mark shown (set "
+                        "browser_avatar_selector if the page "
+                        "shows one)",
+                        st.avatarDiag.c_str());
+                }
+            }
+        }
+        if (page.detail.rfind("clicked:", 0) == 0) {
             st.lastClicked = page.detail.substr(8);
+            // a38: clicks were never logged in the embedded
+            // adapter, so the a37 log could not show whether
+            // an end click had even been dispatched.
+            log("%s (inCall=%d)", page.detail.c_str(),
+                page.inCall ? 1 : 0);
+        }
+        if (page.detail == "not-found:start")
+            callGate.noteNotFound(true);
+        else if (page.detail == "not-found:end")
+            callGate.noteNotFound(false);
+        callGate.onPageState(page.inCall);
+        syncCallGateStatus();
+        if (page.inCall && !page.audioDiag.empty() &&
+            page.audioDiag != lastAudioDiagLog) {
+            lastAudioDiagLog = page.audioDiag;
+            log("audio: %s", page.audioDiag.c_str());
+        }
         if (page.inCall && !prevInCall) {
             gate.onCallAppeared(a->browser_.pttMode == "mute",
                                 a->browser_.startMuted);
             muteAttempts = 0;
-            log("call UI appeared: end='%s' mute='%s' "
-                "unmute='%s' muted=%d known=%d desiredMuted=%d",
-                page.endLabel.c_str(), page.muteLabel.c_str(),
+            outputAttempts = 0;
+            log("call UI appeared: start='%s' end='%s' mute='%s' "
+                "unmute='%s' muted=%d known=%d desiredMuted=%d "
+                "outputMuted=%s",
+                page.startLabel.c_str(), page.endLabel.c_str(),
+                page.muteLabel.c_str(),
                 page.unmuteLabel.c_str(), page.muted ? 1 : 0,
                 page.mutedKnown ? 1 : 0,
-                gate.desiredKnown && gate.desiredMuted ? 1 : 0);
+                gate.desiredKnown && gate.desiredMuted ? 1 : 0,
+                page.outputMutedKnown
+                    ? (page.outputMuted ? "1" : "0")
+                    : "?");
         } else if (!page.inCall && prevInCall) {
             gate.onCallEnded();
             muteAttempts = 0;
+            outputAttempts = 0;
         }
         prevInCall = page.inCall;
         if (page.inCall && !page.buttons.empty() &&
@@ -511,15 +1416,25 @@ struct EmbeddedAdapter::Impl {
         }
         if (page.detail.rfind("not-found:", 0) == 0)
             log("%s; visible buttons: %s", page.detail.c_str(),
-                page.buttons.empty() ? "(none / not in call)"
+                page.buttons.empty() ? "(none)"
                                      : page.buttons.c_str());
         st.desiredMutedKnown = gate.desiredKnown;
         st.desiredMuted = gate.desiredMuted;
-        st.error.clear();
+        if (usable) {
+            st.error.clear();
+        } else {
+            st.error = "EMBEDDED PAGE TIMED OUT";
+        }
         if (!page.inCall)
-            st.detail = page.loginLikely
-                            ? "SIGN IN IN THE EMBEDDED WINDOW"
-                            : "EMBEDDED (WEBVIEW2)";
+            st.detail =
+                page.loginLikely
+                    ? "SIGN IN IN THE EMBEDDED WINDOW"
+                    : usable ? "EMBEDDED (WEBVIEW2)"
+                             : (autoReloadPending
+                                    ? "PAGE TIMED OUT: AUTO "
+                                      "RELOADING"
+                                    : "PAGE TIMED OUT: RELOAD "
+                                      "IN BROWSER TAB");
         auto now = std::chrono::steady_clock::now();
         if (page.inCall && !page.caption.empty() &&
             page.caption != lastCaption) {
@@ -544,15 +1459,20 @@ struct EmbeddedAdapter::Impl {
     bool runScript(const std::string& js, bool awaitResult) {
         if (!webview || scriptInFlight) return false;
         scriptInFlight = true;
+        scriptStartedAt = std::chrono::steady_clock::now();
+        int generation = ++scriptGeneration;
         auto* handler = makeCallback<
             ICoreWebView2ExecuteScriptCompletedHandler, HRESULT,
             LPCWSTR>(
             IID_ICoreWebView2ExecuteScriptCompletedHandler,
-            [this, awaitResult](HRESULT hr, LPCWSTR result) {
+            [this, awaitResult, generation](HRESULT hr,
+                                            LPCWSTR result) {
+                if (generation != scriptGeneration)
+                    return S_OK;  // abandoned; stale callback
                 scriptInFlight = false;
                 if (FAILED(hr)) {
-                    log("ExecuteScript failed %08lx",
-                        (unsigned long)hr);
+                    log("ExecuteScript failed %08lx (action=%s)",
+                        (unsigned long)hr, pendingAction.c_str());
                     awaitingResult = false;
                     return S_OK;
                 }
@@ -561,11 +1481,54 @@ struct EmbeddedAdapter::Impl {
                 if (awaitResult) {
                     // Kick-off script returned; the settled page
                     // state is polled from window.__museVoiceResult.
+                    // a31: the wrapper always returns 'pending'.
+                    // Anything else (empty/null = the script did
+                    // not even parse, or a direct value) means
+                    // no result will ever land in the slot, so
+                    // do not start polling it.
+                    if (inner != "pending") {
+                        log("script kick-off failed "
+                            "(action=%s result=%.60s); slot freed",
+                            pendingAction.c_str(), inner.c_str());
+                        awaitingResult = false;
+                        st.detail =
+                            "EMBEDDED: SCRIPT ERROR (RETRYING)";
+                        a->setStatus(st);
+                        return S_OK;
+                    }
                     awaitingResult = true;
+                    awaitingSince =
+                        std::chrono::steady_clock::now();
                     return S_OK;
                 }
                 if (inner.empty()) return S_OK;  // not settled yet
                 awaitingResult = false;
+                if (pendingAction == "avatar") {
+                    // a24: settled avatar fetch result.
+                    AvatarImage img;
+                    std::string why;
+                    if (parseAvatarFetchResult(inner, img, &why)) {
+                        avatarFetchedUrl = avatarWantedUrl;
+                        st.avatar =
+                            std::make_shared<const AvatarImage>(
+                                std::move(img));
+                        st.avatarSource = avatarWantedSource;
+                        st.avatarDiag = "AVATAR: OK (" +
+                                        avatarWantedSource + ")";
+                        log("avatar fetched via %s (%dx%d); icon "
+                            "updated",
+                            avatarWantedSource.c_str(),
+                            st.avatar->width, st.avatar->height);
+                    } else {
+                        st.avatarDiag =
+                            "AVATAR: FETCH FAILED (" + why + ")";
+                        log("avatar fetch failed: %s (attempt %d); "
+                            "generic mark shown",
+                            why.c_str(), avatarAttempts);
+                    }
+                    a->setStatus(st);
+                    return S_OK;
+                }
                 BrowserPageState page;
                 if (parseBrowserPageState(inner, page))
                     applyPageState(page);
@@ -593,6 +1556,18 @@ struct EmbeddedAdapter::Impl {
             buildEmbeddedActionJs(action, a->browser_), true);
     }
 
+    // a24: fetch the wanted avatar's pixels through the page.
+    bool runAvatarFetch() {
+        if (!webview || scriptInFlight || awaitingResult)
+            return false;
+        avatarTriedUrl = avatarWantedUrl;
+        ++avatarAttempts;
+        lastAvatarTry = std::chrono::steady_clock::now();
+        pendingAction = "avatar";
+        return runScript(
+            buildEmbeddedAvatarFetchJs(avatarWantedUrl), true);
+    }
+
     void handleEvent(AdapterEvent ev) {
         if (st.loginLikely) {
             log("event %s ignored: waiting for login",
@@ -614,22 +1589,32 @@ struct EmbeddedAdapter::Impl {
             st.mutedKnown ? 1 : 0,
             gate.desiredKnown ? (gate.desiredMuted ? "1" : "0")
                               : "-");
+        // a38: record the desired call state; tick() enforces
+        // it with retries. The old code fired one runAction()
+        // here and silently dropped it whenever a script was
+        // already in flight (state poll / mute enforcement),
+        // which is how the end button did nothing on device.
         switch (ev) {
             case AdapterEvent::ConversationStarted:
-                if (!st.inCall) runAction("start");
+                callGate.want(true);
+                callQueuedLogged = false;
                 break;
             case AdapterEvent::ConversationStopped:
-                if (st.inCall) runAction("end");
+                callGate.want(false);
+                callQueuedLogged = false;
                 break;
             case AdapterEvent::TalkStarted:
-                if (a->browser_.pttMode == "mute" && !st.inCall)
-                    runAction("start");
+                if (a->browser_.pttMode == "mute" && !st.inCall) {
+                    callGate.want(true);
+                    callQueuedLogged = false;
+                }
                 break;
             case AdapterEvent::TalkStopped:
             case AdapterEvent::MuteOn:
             case AdapterEvent::MuteOff:
                 break;  // gate enforcement in tick()
         }
+        syncCallGateStatus();
         a->setStatus(st);
     }
 
@@ -638,12 +1623,206 @@ struct EmbeddedAdapter::Impl {
             PostQuitMessage(0);
             return;
         }
+        auto tickNow = std::chrono::steady_clock::now();
+        // a42: Browser-tab hosting / separate-window switches
+        // and page reloads, applied on this (STA) thread.
+        applyHostRequest();
+        if (a->reloadRequested_.exchange(false)) {
+            resetAutoReload();  // a44: manual = fresh budget
+            if (st.inCall) {
+                log("reload ignored during call (would drop "
+                    "the voice connection)");
+            } else if (!webview) {
+                if (!creating) createEnvironment();
+            } else if (pageUsable && !showingErrorPage) {
+                abandonScriptSlot("reload");
+                pageUsable = false;
+                awaitingPageState = false;
+                navAttempts = 0;
+                navPending = true;
+                navStartedAt = tickNow;
+                HRESULT hr = webview->Reload();
+                log("reload hr=%08lx", (unsigned long)hr);
+                if (FAILED(hr)) {
+                    navPending = false;
+                    navigateTo(a->browser_.url, "reload-fallback");
+                }
+            } else {
+                abandonScriptSlot("reload-renavigate");
+                navAttempts = 0;
+                navigateTo(a->browser_.url, "reload");
+            }
+        }
         if (a->showRequested_.exchange(false)) {
             showWindow();
-            if (createFailed && !webview) createEnvironment();
-            else if (webview && st.loginLikely) showWindow();
+            recoveryAttempts = 0;  // manual retry: fresh budget
+            if (!webview && !creating) createEnvironment();
+            else if (webview && !pageUsable && !st.inCall &&
+                     !st.loginLikely) {
+                // a31/a32: window exists but the page never
+                // became usable (blank white window); relaunch
+                // means navigate again, not just raise a dead
+                // window. Never during a call or while the
+                // user may be typing a sign-in. (a32: keyed on
+                // pageUsable, not st.connected, which was set
+                // true at controller-ready even when navigation
+                // had failed -- so relaunch previously did
+                // nothing for exactly this failure.)
+                abandonScriptSlot("relaunch-renavigate");
+                resetAutoReload();
+                navAttempts = 0;
+                log("relaunch: navigating again to %s",
+                    a->browser_.url.c_str());
+                navigateTo(a->browser_.url, "relaunch");
+            }
+        }
+        // a31: bounded auto-recovery after creation/process
+        // failure (fail() schedules it).
+        if (!webview && !creating && createFailed &&
+            recoveryAttempts < 3 && tickNow >= nextRecoveryAt) {
+            ++recoveryAttempts;
+            log("auto-recovery attempt %d/3", recoveryAttempts);
+            createEnvironment();
         }
         if (!webview) return;  // events stay queued until ready
+
+        // a32: navigation watchdog + bounded retry + periodic
+        // bounds/visibility verification. A blank white window
+        // must not sit there forever with no explanation.
+        if (tickNow - lastBoundsCheck > std::chrono::seconds(5)) {
+            lastBoundsCheck = tickNow;
+            if ((hostParent && hostVisible) ||
+                (hwnd && IsWindowVisible(hwnd)))
+                refreshController("periodic-check", false);
+        }
+        if (errorPageDue && !pageUsable && !showingErrorPage) {
+            errorPageDue = false;
+            showErrorPage(lastNavError);
+        }
+        // a44: due auto-reload for a timed-out / error page.
+        // Never during a call or sign-in (cancel instead: a
+        // call starting means the page recovered by itself).
+        if (autoReloadPending && tickNow >= nextAutoReloadAt) {
+            if (st.inCall || st.loginLikely || pageUsable) {
+                autoReloadPending = false;
+                autoReloadOwnsRetry = false;
+                log("auto reload cancelled (inCall=%d login=%d "
+                    "pageUsable=%d)",
+                    st.inCall ? 1 : 0, st.loginLikely ? 1 : 0,
+                    pageUsable ? 1 : 0);
+            } else if (!navPending) {
+                autoReloadPending = false;
+                ++autoReloadAttempts;
+                abandonScriptSlot("auto-reload");
+                showingErrorPage = false;
+                log("auto reload attempt %d/%d (%s)",
+                    autoReloadAttempts,
+                    embeddedAutoReloadMaxAttempts(),
+                    autoReloadReason.c_str());
+                navigateTo(a->browser_.url, "auto-reload");
+            }
+            // else: navigation still in flight; recheck next
+            // tick (its completion/failure reschedules).
+        }
+        if (!pageUsable && !showingErrorPage) {
+            double navFor = std::chrono::duration<double>(
+                                tickNow - navStartedAt)
+                                .count();
+            if (embeddedNavTimedOut(
+                    0.0, navFor, navPending)) {
+                log("navigation watchdog: no completion after "
+                    "%.0fs (attempt %d)",
+                    navFor, navAttempts);
+                navPending = false;
+                refreshController("nav-watchdog", true);
+                onNavFailure("NAV TIMEOUT");
+            } else if (awaitingPageState &&
+                       tickNow - navCompletedAt >
+                           std::chrono::seconds(20)) {
+                // Navigation "succeeded" but no page state ever
+                // arrived: the classic white-screen shape
+                // (page/compositor not really rendering).
+                awaitingPageState = false;
+                log("page loaded but no page state after 20s "
+                    "(white screen?); bounds/visibility above, "
+                    "retrying navigation");
+                refreshController("no-page-state", true);
+                onNavFailure("PAGE LOADED, NO STATE");
+            } else if (tickNow >= nextNavRetryAt &&
+                       navAttempts > 0 &&
+                       navAttempts < embeddedNavMaxAttempts() &&
+                       !navPending) {
+                nextNavRetryAt = tickNow + std::chrono::seconds(3600);
+                navigateTo(a->browser_.url, "auto-retry");
+            }
+        }
+
+        // a31: script-slot watchdog. A result wait that never
+        // settles (navigation wiped the slot, script threw
+        // outside its guards, renderer hung) must not block
+        // every later action forever.
+        {
+            double awaited = std::chrono::duration<double>(
+                                 tickNow - awaitingSince)
+                                 .count();
+            double inFlightFor = std::chrono::duration<double>(
+                                     tickNow - scriptStartedAt)
+                                     .count();
+            bool avatar = pendingAction == "avatar";
+            if (awaitingResult && !scriptInFlight &&
+                embeddedScriptTimedOut(0.0, awaited, avatar)) {
+                log("script result timeout after %.1fs "
+                    "(action=%s); freeing slot and retrying",
+                    awaited, pendingAction.c_str());
+                abandonScriptSlot("result-timeout");
+                noteScriptTimeout();
+                st.detail = "EMBEDDED: SCRIPT TIMEOUT (RETRYING)";
+                a->setStatus(st);
+                lastPoll = tickNow - std::chrono::seconds(10);
+            } else if (scriptInFlight &&
+                       embeddedScriptTimedOut(0.0, inFlightFor,
+                                              avatar)) {
+                log("ExecuteScript callback timeout after %.1fs "
+                    "(action=%s); freeing slot",
+                    inFlightFor, pendingAction.c_str());
+                abandonScriptSlot("callback-timeout");
+                noteScriptTimeout();
+                st.detail = "EMBEDDED: SCRIPT TIMEOUT (RETRYING)";
+                a->setStatus(st);
+                lastPoll = tickNow - std::chrono::seconds(10);
+            }
+        }
+        // a31: periodic diagnostic while anything is unhealthy,
+        // so a pasted console log identifies the stuck state.
+        if ((!st.connected || !pageUsable || scriptInFlight ||
+             awaitingResult) &&
+            tickNow - lastDiagLog > std::chrono::seconds(15)) {
+            lastDiagLog = tickNow;
+            RECT rc{};
+            if (hwnd) GetClientRect(hwnd, &rc);
+            RECT b{};
+            BOOL vis = FALSE;
+            if (controller) {
+                controller->get_Bounds(&b);
+                controller->get_IsVisible(&vis);
+            }
+            log("diag: connected=%d login=%d inCall=%d "
+                "pageUsable=%d navPending=%d navAttempts=%d "
+                "errorPage=%d client=%ldx%ld bounds=%ld,%ld-%ld,%ld "
+                "visible=%d scriptInFlight=%d awaiting=%d "
+                "host=%s hostVisible=%d "
+                "action=%s error=%s detail=%s",
+                st.connected ? 1 : 0, st.loginLikely ? 1 : 0,
+                st.inCall ? 1 : 0, pageUsable ? 1 : 0,
+                navPending ? 1 : 0, navAttempts,
+                showingErrorPage ? 1 : 0, rc.right - rc.left,
+                rc.bottom - rc.top, b.left, b.top, b.right,
+                b.bottom, vis ? 1 : 0, scriptInFlight ? 1 : 0,
+                awaitingResult ? 1 : 0,
+                hostParent ? "tab" : "separate",
+                hostVisible ? 1 : 0, pendingAction.c_str(),
+                st.error.c_str(), st.detail.c_str());
+        }
 
         // Drain controller events (cap per tick; the rest next).
         for (int i = 0; i < 16; ++i) {
@@ -658,6 +1837,55 @@ struct EmbeddedAdapter::Impl {
         }
 
         auto now = std::chrono::steady_clock::now();
+        // a38 call-gate enforcement: converge the page to the
+        // desired call state. Queued while the script slot is
+        // busy (the a37 dropped-end-press), retried when the
+        // click did not take, capped by callGateAction.
+        {
+            CallAction cact = callGateAction(callGate, st.inCall,
+                                             st.loginLikely);
+            if (cact != CallAction::None) {
+                if (scriptInFlight || awaitingResult) {
+                    if (!callQueuedLogged) {
+                        callQueuedLogged = true;
+                        log("call %s queued: script slot busy "
+                            "(action=%s), will retry",
+                            cact == CallAction::ClickEnd ? "end"
+                                                         : "start",
+                            pendingAction.c_str());
+                    }
+                } else if (now - lastCallEnforce >
+                           std::chrono::milliseconds(700)) {
+                    lastCallEnforce = now;
+                    callGate.noteDispatched(
+                        cact == CallAction::ClickStart);
+                    syncCallGateStatus();
+                    a->setStatus(st);
+                    log("enforcing call %s (attempt %d, page "
+                        "inCall=%d)",
+                        cact == CallAction::ClickEnd ? "end"
+                                                     : "start",
+                        callGate.attempts, st.inCall ? 1 : 0);
+                    runAction(cact == CallAction::ClickEnd
+                                  ? "end"
+                                  : "start");
+                    return;
+                }
+            } else if (callGate.desiredKnown &&
+                       st.inCall != callGate.desiredInCall &&
+                       !st.loginLikely &&
+                       callGate.attempts >= 6 &&
+                       !callQueuedLogged) {
+                callQueuedLogged = true;
+                syncCallGateStatus();
+                a->setStatus(st);
+                log("call %s gave up after %d attempts (page "
+                    "inCall=%d); see not-found/clicked lines "
+                    "above",
+                    callGate.desiredInCall ? "start" : "end",
+                    callGate.attempts, st.inCall ? 1 : 0);
+            }
+        }
         if (awaitingResult && !scriptInFlight) {
             runScript("window.__museVoiceResult||''", false);
             return;
@@ -668,6 +1896,21 @@ struct EmbeddedAdapter::Impl {
                     a->browser_, st.loginLikely))) {
             lastPoll = now;
             runAction("state");
+            return;
+        }
+        // a39: unmute a muted call-audio output first (a38
+        // could leave it muted, silencing the voice while
+        // chimes stayed audible; see probe isOutputMute).
+        if (!st.loginLikely && st.inCall && !scriptInFlight &&
+            !awaitingResult && st.outputMutedKnown &&
+            st.outputMuted && outputAttempts < 3 &&
+            now - lastOutputEnforce >
+                std::chrono::milliseconds(700)) {
+            lastOutputEnforce = now;
+            ++outputAttempts;
+            log("enforcing output unmute (attempt %d)",
+                outputAttempts);
+            runAction("output-unmute");
             return;
         }
         // a13 mute gate enforcement, identical policy to CDP.
@@ -706,10 +1949,23 @@ struct EmbeddedAdapter::Impl {
                 a->setStatus(st);
             }
         }
+        // a24: avatar fetch (after mute enforcement above, so
+        // mic control always wins the script slot; never during
+        // login wait).
+        if (!st.loginLikely && !scriptInFlight &&
+            !awaitingResult &&
+            avatarFetchDue(
+                avatarWantedUrl, avatarFetchedUrl, avatarTriedUrl,
+                avatarAttempts,
+                (int)std::chrono::duration_cast<std::chrono::seconds>(
+                    now - lastAvatarTry)
+                    .count()))
+            runAvatarFetch();
     }
 
     void shutdown() {
         if (controller) controller->Close();
+        releaseCom(webview8);
         releaseCom(webview);
         releaseCom(controller);
         releaseCom(env);
@@ -727,7 +1983,14 @@ LRESULT CALLBACK embeddedWndProc(HWND hwnd, UINT msg, WPARAM wp,
         hwnd, GWLP_USERDATA);
     switch (msg) {
         case WM_SIZE:
-            if (impl) impl->resizeToWindow();
+        case WM_MOVE:
+        case WM_SHOWWINDOW:
+        case WM_ACTIVATE:
+            // a32: showing/moving/activating re-applies bounds
+            // and IsVisible (blank-window fix); logs only when
+            // something actually mismatched.
+            if (impl) impl->refreshController("window-event",
+                                              false);
             return 0;
         case WM_CLOSE:
             // Hide, never destroy: the page (and call) keeps

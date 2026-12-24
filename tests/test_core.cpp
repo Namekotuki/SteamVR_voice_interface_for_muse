@@ -6,13 +6,17 @@
 #include <string>
 #include <vector>
 #include "muse_voice/adapter.hpp"
+#include "muse_voice/avatar.hpp"
 #include "muse_voice/branding.hpp"
 #include "muse_voice/browser_adapter.hpp"
 #include "muse_voice/browser_launch.hpp"
+#include "muse_voice/chat_log.hpp"
 #include "muse_voice/config.hpp"
 #include "muse_voice/json.hpp"
+#include "muse_voice/log.hpp"
 #include "muse_voice/dashboard.hpp"
 #include "muse_voice/embedded_adapter.hpp"
+#include "muse_voice/i18n.hpp"
 #include "muse_voice/legacy_input.hpp"
 #include "muse_voice/naming.hpp"
 #include "muse_voice/panel.hpp"
@@ -20,6 +24,7 @@
 #include <cmath>
 #include "muse_voice/state.hpp"
 #include "muse_voice/updater.hpp"
+#include "../src/jp_font.hpp"
 #include <filesystem>
 #include <fstream>
 
@@ -61,7 +66,10 @@ static void testStateMachine() {
     CHECK(s.status() == Status::Muted);
     CHECK(!s.apply(UiEvent::TalkPressed, out));
     CHECK(s.apply(UiEvent::ToggleMute, out));
-    CHECK(out == AdapterEvent::MuteOff);
+    // a23: clearing the mute latch re-asserts the closed talk
+    // gate (TalkStopped), it does not open the mic (MuteOff).
+    CHECK(out == AdapterEvent::TalkStopped);
+    CHECK(!s.talkHeld());
 
     // Muting mid-talk releases talk.
     CHECK(s.apply(UiEvent::TalkPressed, out));
@@ -83,6 +91,128 @@ static void testStateMachine() {
     CHECK(out == AdapterEvent::ConversationStarted);
 
     CHECK(!s.subtitle().empty());
+}
+
+static void testTalkToggleMode() {
+    // a23: parsing / codes / default.
+    CHECK(parseTalkMode("toggle") == TalkMode::Toggle);
+    CHECK(parseTalkMode("hold") == TalkMode::Hold);
+    CHECK(parseTalkMode("") == TalkMode::Hold);
+    CHECK(parseTalkMode("banana") == TalkMode::Hold);
+    CHECK(std::string(talkModeCode(TalkMode::Toggle)) == "toggle");
+    CHECK(std::string(talkModeCode(TalkMode::Hold)) == "hold");
+    CHECK(defaultConfig().talkMode == TalkMode::Hold);
+
+    ConversationState s;
+    AdapterEvent out;
+    CHECK(s.talkMode() == TalkMode::Hold);
+    CHECK(!s.setTalkMode(TalkMode::Hold, out));  // same: no-op
+    CHECK(!s.setTalkMode(TalkMode::Toggle, out));
+    CHECK(s.talkMode() == TalkMode::Toggle);
+
+    // Press flips on, release is ignored, next press flips off.
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(out == AdapterEvent::TalkStarted);
+    CHECK(s.talkHeld() && s.conversationActive());
+    CHECK(s.status() == Status::Listening);
+    CHECK(!s.apply(UiEvent::TalkReleased, out));
+    CHECK(s.talkHeld());
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(out == AdapterEvent::TalkStopped);
+    CHECK(!s.talkHeld());
+    CHECK(s.status() == Status::InCall);
+    CHECK(!s.apply(UiEvent::TalkReleased, out));
+
+    // Explicit mute wins: muting while toggled on cancels talk,
+    // talk presses are blocked while muted, and unmuting does
+    // not reopen the mic -- the next talk press starts cleanly.
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(s.apply(UiEvent::ToggleMute, out));
+    CHECK(out == AdapterEvent::MuteOn);
+    CHECK(s.muted() && !s.talkHeld());
+    CHECK(s.status() == Status::Muted);
+    CHECK(!s.apply(UiEvent::TalkPressed, out));
+    CHECK(s.apply(UiEvent::ToggleMute, out));
+    CHECK(out == AdapterEvent::TalkStopped);  // gate stays closed
+    CHECK(!s.muted() && !s.talkHeld());
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(out == AdapterEvent::TalkStarted);
+
+    // Switching toggle->hold while on closes the gate.
+    CHECK(s.setTalkMode(TalkMode::Hold, out));
+    CHECK(out == AdapterEvent::TalkStopped);
+    CHECK(!s.talkHeld());
+    // Switching hold->toggle while held keeps the gate open;
+    // the next press closes it.
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(!s.setTalkMode(TalkMode::Toggle, out));
+    CHECK(s.talkHeld());
+    CHECK(!s.apply(UiEvent::TalkReleased, out));
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(out == AdapterEvent::TalkStopped);
+
+    // Reset keeps the mode (a setting, not session state).
+    CHECK(!s.apply(UiEvent::Reset, out));
+    CHECK(s.talkMode() == TalkMode::Toggle);
+    CHECK(!s.conversationActive());
+
+    // Config round-trip: talk_mode saves and reloads.
+    const char* path = "muse_voice_test_talk_mode.cfg";
+    std::remove(path);
+    Config c = defaultConfig();
+    c.talkMode = TalkMode::Toggle;
+    CHECK(saveSettingsToConfig(path, c));
+    Config loaded;
+    std::string err;
+    CHECK(loadConfig(path, loaded, err));
+    CHECK(loaded.talkMode == TalkMode::Toggle);
+    std::remove(path);
+    {
+        FILE* f = std::fopen(path, "w");
+        std::fputs("talk_mode = toggle\n", f);
+        std::fclose(f);
+    }
+    CHECK(loadConfig(path, loaded, err));
+    CHECK(loaded.talkMode == TalkMode::Toggle);
+    std::remove(path);
+
+    // a39: centre line is state only, fixed vocabulary.
+    CHECK(subtitleText(Language::Japanese, Status::Idle, false,
+                       "MUSE") == "待機中");
+    CHECK(subtitleText(Language::Japanese, Status::InCall, true,
+                       "MUSE") == "MUSEが思考中");
+    CHECK(subtitleText(Language::Japanese, Status::Listening, true,
+                       "MUSE") == "あなたが発言中");
+    CHECK(subtitleText(Language::Japanese, Status::Speaking, true,
+                       "MUSE") == "MUSEが発言中");
+    CHECK(subtitleText(Language::Japanese, Status::Muted, true,
+                       "MUSE") == "ミュート中");
+    CHECK(subtitleText(Language::English, Status::Idle, false,
+                       "MUSE") == "STANDBY");
+    CHECK(subtitleText(Language::English, Status::Listening, true,
+                       "MUSE") == "YOU ARE SPEAKING");
+    // Talk mode no longer changes the centre wording.
+    CHECK(subtitleText(Language::Japanese, Status::Idle, false,
+                       "MUSE", TalkMode::Toggle) ==
+          subtitleText(Language::Japanese, Status::Idle, false,
+                       "MUSE", TalkMode::Hold));
+
+    // a23: raised default wrist offset; a saved offset still wins.
+    Config d = defaultConfig();
+    CHECK(std::fabs(d.offsetY - 0.09f) < 1e-6f);
+    CHECK(std::fabs(defaultWristOffset(d).position.y - 0.09f) < 1e-6f);
+    {
+        FILE* f = std::fopen(path, "w");
+        std::fputs("wrist_offset_pos_x = 0.000000\n"
+                   "wrist_offset_pos_y = 0.040000\n"
+                   "wrist_offset_pos_z = 0.020000\n",
+                   f);
+        std::fclose(f);
+    }
+    CHECK(loadConfig(path, loaded, err));
+    CHECK(loaded.hasSavedOffset);
+    CHECK(std::fabs(loaded.savedOffset.position.y - 0.04f) < 1e-6f);
+    std::remove(path);
 }
 
 static void testHotkeyParsing() {
@@ -136,11 +266,14 @@ static void testPanelHitTestAndRender() {
     };
     auto t = center(Panel::talkRect());
     auto c = center(Panel::conversationRect());
-    auto m = center(Panel::muteRect());
     CHECK(Panel::hitTest(t.first, t.second) == PanelButton::Talk);
     CHECK(Panel::hitTest(c.first, c.second) ==
           PanelButton::ToggleConversation);
-    CHECK(Panel::hitTest(m.first, m.second) == PanelButton::ToggleMute);
+    // a43: no mute button on the wrist panel; the talk button
+    // widened into its old spot (right side hits Talk now).
+    CHECK(Panel::hitTest(550, 304) == PanelButton::Talk);
+    CHECK(Panel::talkRect().x + Panel::talkRect().w ==
+          Panel::resetRect().x + Panel::resetRect().w);
     CHECK(Panel::hitTest(4, 4) == PanelButton::None);
     // Grip bar + WRIST button, clear of the talk/side buttons.
     auto g = center(Panel::grabRect());
@@ -169,6 +302,15 @@ static void testPanelHitTestAndRender() {
     }
     CHECK(opaque > Panel::kWidth * Panel::kHeight * 9 / 10);
     CHECK(nonBlack > 10000);
+    // a22: generic Muse mark, top-left -- amber dot above the
+    // center dip and a teal "M" stroke on the left leg.
+    auto panelPx = [&](int x, int y) {
+        return p.data() + (y * Panel::kWidth + x) * 4;
+    };
+    const uint8_t* dot = panelPx(88, 61);
+    CHECK(dot[0] > 200 && dot[1] > 130 && dot[1] < 220 && dot[2] < 100);
+    const uint8_t* leg = panelPx(61, 100);
+    CHECK(leg[0] < 100 && leg[1] > 170 && leg[2] > 150);
 
     // Different states render differently (status pill / talk button).
     Panel p2;
@@ -430,6 +572,33 @@ static void testDashboardPanel() {
         DashboardButton::PanelSizeDown,      DashboardButton::PanelSizeUp,
         DashboardButton::ResetPlacement,     DashboardButton::ToggleWristPanel,
         DashboardButton::ToggleAutoLaunch,   DashboardButton::ToggleGlobalInput,
+        DashboardButton::LanguageEnglish,    DashboardButton::LanguageJapanese,
+        DashboardButton::TalkHold,           DashboardButton::TalkToggle,
+        DashboardButton::ToggleChatLog,
+        DashboardButton::ChatLogSecondsDown,
+        DashboardButton::ChatLogSecondsUp,
+        DashboardButton::ToggleChatKeepExpanded,
+        DashboardButton::ChatFontSmall,
+        DashboardButton::ChatFontMedium,
+        DashboardButton::ChatFontLarge,
+        DashboardButton::OpenBindingUi,
+        DashboardButton::ToggleOwnLaser,
+        DashboardButton::LaserPitchDown,
+        DashboardButton::LaserPitchUp,
+        DashboardButton::LaserYawDown,
+        DashboardButton::LaserYawUp,
+        DashboardButton::LaserAngleReset,
+        // a42: tab bar + tab-specific actions.
+        DashboardButton::TabCall, DashboardButton::TabDisplay,
+        DashboardButton::TabInput, DashboardButton::TabBrowser,
+        DashboardButton::TabOther, DashboardButton::OpenBrowserTab,
+        DashboardButton::BrowserReload,
+        DashboardButton::BrowserSeparateWindow,
+        DashboardButton::OpenDesktopSettings,
+        DashboardButton::OpenConfigFolder,
+        DashboardButton::BrowserAuto, DashboardButton::BrowserChromium,
+        DashboardButton::BrowserChrome, DashboardButton::BrowserEdge,
+        DashboardButton::RelaunchBrowser, DashboardButton::UpdateAction,
     };
     for (DashboardButton b : all) {
         Panel::Rect r = DashboardPanel::rectFor(b);
@@ -438,11 +607,39 @@ static void testDashboardPanel() {
               r.x + r.w <= DashboardPanel::kWidth &&
               r.y + r.h <= DashboardPanel::kHeight);
         auto c = center(r);
-        CHECK(DashboardPanel::hitTest(c.first, c.second) == b);
+        // a42: hit on its owning tab; tab-bar buttons hit
+        // from every tab, other buttons never leak across tabs.
+        CHECK(DashboardPanel::hitTest(c.first, c.second,
+                                      DashboardPanel::tabFor(b)) == b);
+        bool isTabButton = b >= DashboardButton::TabCall &&
+                           b <= DashboardButton::TabOther;
+        for (SettingsTab t :
+             {SettingsTab::Call, SettingsTab::Display,
+              SettingsTab::Input, SettingsTab::Browser,
+              SettingsTab::Other}) {
+            DashboardButton hit =
+                DashboardPanel::hitTest(c.first, c.second, t);
+            if (isTabButton)
+                CHECK(hit == b);
+            else if (t != DashboardPanel::tabFor(b))
+                CHECK(hit != b);
+        }
     }
     CHECK(DashboardPanel::hitTest(4, 4) == DashboardButton::None);
     CHECK(DashboardPanel::hitTest(-1, 100) == DashboardButton::None);
     CHECK(DashboardPanel::hitTest(700, 400) == DashboardButton::None);
+    // a42: language only on Display, browser page area inside
+    // the canvas and below the tab bar.
+    CHECK(DashboardPanel::tabFor(DashboardButton::LanguageEnglish) ==
+          SettingsTab::Display);
+    CHECK(DashboardPanel::tabFor(DashboardButton::LanguageJapanese) ==
+          SettingsTab::Display);
+    {
+        Panel::Rect br = DashboardPanel::browserRect();
+        CHECK(br.x >= 0 && br.y > 148 && br.w > 0 && br.h > 0 &&
+              br.x + br.w <= DashboardPanel::kWidth &&
+              br.y + br.h <= DashboardPanel::kHeight);
+    }
 
     // a19: config-file-only connections have no button anywhere
     // on the panel: zero rect, and no pixel hit-tests to them.
@@ -477,6 +674,7 @@ static void testDashboardPanel() {
     v2.adapter = "browser";
     CHECK(dash.render(v2));
     DashboardView v3 = v2;
+    v3.tab = SettingsTab::Input;  // a42: diagnostics tab
     v3.input.talkActive = true;
     v3.input.lastEvent = "PUSH_TO_TALK PRESSED";
     CHECK(dash.render(v3));
@@ -484,10 +682,12 @@ static void testDashboardPanel() {
     // a4: version label (header + bottom-right corner), global-input
     // state and last-event age are all visible changes.
     DashboardView v4 = v3;
+    v4.tab = SettingsTab::Call;
     v4.version = "a4";
     CHECK(dash.render(v4));
     CHECK(!dash.render(v4));
     DashboardView v5 = v4;
+    v5.tab = SettingsTab::Input;
     v5.input.globalInputKnown = true;
     v5.input.globalInputOn = true;
     v5.input.lastEventAgeSec = 12;
@@ -514,6 +714,37 @@ static void testDashboardPanel() {
     CHECK(hover.button() == DashboardButton::None);
     CHECK(!hover.clear());
 
+    // a42: every tab renders, and switching tabs is a visual
+    // change; the Browser placeholder differs from hosted.
+    {
+        DashboardPanel tabs;
+        DashboardView tv;
+        tv.language = Language::Japanese;
+        for (SettingsTab t :
+             {SettingsTab::Call, SettingsTab::Display,
+              SettingsTab::Input, SettingsTab::Browser,
+              SettingsTab::Other}) {
+            tv.tab = t;
+            CHECK(tabs.render(tv));
+            CHECK(!tabs.render(tv));
+        }
+        // a43: Display tab chat preview + font selector react
+        // to the text size.
+        tv.tab = SettingsTab::Display;
+        tv.chatLogFontSize = ChatLogFontSize::Small;
+        CHECK(tabs.render(tv));
+        tv.chatLogFontSize = ChatLogFontSize::Medium;
+        CHECK(tabs.render(tv));
+        tv.chatLogFontSize = ChatLogFontSize::Large;
+        CHECK(tabs.render(tv));
+        CHECK(!tabs.render(tv));
+        tv.tab = SettingsTab::Browser;
+        tv.browserHostedHere = true;
+        CHECK(tabs.render(tv));
+        tv.browserSeparateWindow = true;
+        CHECK(tabs.render(tv));
+    }
+
     // Thumbnail renders mostly opaque.
     std::vector<uint8_t> thumb(DashboardPanel::kThumbSize *
                                DashboardPanel::kThumbSize * 4, 0);
@@ -528,6 +759,10 @@ static void testDashboardPanel() {
     CHECK(clampPanelWidth(0.01f) == kPanelWidthMin);
     CHECK(clampPanelWidth(9.0f) == kPanelWidthMax);
     CHECK(clampPanelWidth(0.32f) == 0.32f);
+    // a43: default wrist-panel width is 0.20 m everywhere.
+    CHECK(kPanelWidthDefault == 0.20f);
+    CHECK(defaultConfig().panelWidthMeters == kPanelWidthDefault);
+    CHECK(DashboardView().panelWidthMeters == kPanelWidthDefault);
 }
 
 static void testSettingsPersistence() {
@@ -667,12 +902,132 @@ static void testLegacyInput() {
         CHECK(rayIntersectsPanel(pointer, edge, 0.32f, 0.20f, 1.7f));
     }
 
+    // a31: laser latch. Aiming flicker must not drop laser-mouse
+    // mode instantly (on-device: laser showed for an instant
+    // only); SteamVR's mouse-inside report holds it even when
+    // the computed ray misses; it still releases after the
+    // grace period once the laser truly leaves.
+    {
+        LaserLatch latch(2.0);
+        CHECK(!latch.update(0.0, false, false));
+        CHECK(latch.update(1.0, true, false));    // aiming hit
+        CHECK(latch.update(1.1, false, false));   // flicker out
+        CHECK(latch.update(2.9, false, false));   // within grace
+        CHECK(!latch.update(3.2, false, false));  // grace expired
+        // Mouse-inside (SteamVR authoritative) holds it.
+        CHECK(latch.update(4.0, false, true));
+        CHECK(latch.update(100.0, false, true));
+        CHECK(latch.update(101.0, false, false));  // grace again
+        CHECK(!latch.update(103.0, false, false));
+        latch.update(200.0, true, false);
+        latch.reset();
+        CHECK(!latch.update(200.1, false, false));
+    }
+
+    // a40: own-laser ray hit gives panel uv + distance, and the
+    // click gate ignores a press that started off-panel (held
+    // for the game) while always reporting the release.
+    {
+        Transform panel;
+        panel.position = {0, 0, -1};
+        Transform pointer;
+        RayPanelHit hit;
+        CHECK(rayHitPanel(pointer, panel, 0.32f, 0.20f, 1.0f, hit));
+        CHECK(std::fabs(hit.u - 0.5f) < 1e-4f);
+        CHECK(std::fabs(hit.v - 0.5f) < 1e-4f);
+        CHECK(std::fabs(hit.distance - 1.0f) < 1e-4f);
+        // Pointer left of centre / above centre: u<0.5, v<0.5.
+        Transform off;
+        off.position = {-0.08f, 0.05f, 0};
+        CHECK(rayHitPanel(off, panel, 0.32f, 0.20f, 1.0f, hit));
+        CHECK(hit.u < 0.5f && hit.v < 0.5f);
+        CHECK(!rayHitPanel(off, panel, 0.32f, 0.20f, 0.1f, hit));
+
+        PointerClickGate gate;
+        CHECK(!gate.update(true, false).pressed);
+        CHECK(gate.update(true, true).pressed);    // press on panel
+        CHECK(!gate.update(true, true).pressed);   // held
+        CHECK(gate.update(false, false).released); // release off panel
+        // Press starts off-panel, ray moves on while held: no click.
+        CHECK(!gate.update(false, true).pressed);
+        CHECK(!gate.update(true, true).pressed);
+        CHECK(gate.update(true, false).released);
+        // Next press on-panel clicks again.
+        CHECK(gate.update(true, true).pressed);
+        gate.reset();
+        CHECK(gate.update(true, true).pressed);
+    }
+
+    // a40: own_laser defaults on and round-trips via settings.
+    {
+        Config c = defaultConfig();
+        CHECK(c.ownLaser);
+        c.ownLaser = false;
+        const char* path = "muse_voice_test_own_laser.cfg";
+        std::remove(path);
+        CHECK(saveSettingsToConfig(path, c));
+        Config loaded;
+        std::string err;
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(!loaded.ownLaser);
+        std::remove(path);
+    }
+
+    // a41: laser angle defaults match SteamVR's laser (pitched
+    // down 40 degrees from the controller axis), clamps, and
+    // round-trips via settings. Pitch positive = ray up, yaw
+    // positive = ray right.
+    {
+        Config c = defaultConfig();
+        CHECK(c.laserPitchDegrees == kLaserPitchDefaultDegrees);
+        CHECK(c.laserPitchDegrees == -40.0f);
+        CHECK(c.laserYawDegrees == 0.0f);
+        CHECK(clampLaserPitch(-100.0f) == kLaserPitchMinDegrees);
+        CHECK(clampLaserPitch(100.0f) == kLaserPitchMaxDegrees);
+        CHECK(clampLaserYaw(-100.0f) == kLaserYawMinDegrees);
+        CHECK(clampLaserYaw(100.0f) == kLaserYawMaxDegrees);
+        Transform pointer;  // identity: forward -Z
+        Vec3 down = laserPointerPose(pointer, -40.0f, 0.0f)
+                        .rotation.rotate({0, 0, -1});
+        CHECK(down.y < -0.6f && down.z < -0.7f);  // pitched down
+        Vec3 up = laserPointerPose(pointer, 20.0f, 0.0f)
+                      .rotation.rotate({0, 0, -1});
+        CHECK(up.y > 0.3f);
+        Vec3 right = laserPointerPose(pointer, 0.0f, 20.0f)
+                         .rotation.rotate({0, 0, -1});
+        CHECK(right.x > 0.3f);
+        Vec3 left = laserPointerPose(pointer, 0.0f, -20.0f)
+                        .rotation.rotate({0, 0, -1});
+        CHECK(left.x < -0.3f);
+        c.laserPitchDegrees = -34.0f;
+        c.laserYawDegrees = 6.0f;
+        const char* path = "muse_voice_test_laser_angle.cfg";
+        std::remove(path);
+        CHECK(saveSettingsToConfig(path, c));
+        Config loaded;
+        std::string err;
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(std::fabs(loaded.laserPitchDegrees + 34.0f) < 1e-4f);
+        CHECK(std::fabs(loaded.laserYawDegrees - 6.0f) < 1e-4f);
+        std::remove(path);
+        // a41: talk mode selector is full-size now (it used to
+        // be small buttons inside the bindings box).
+        Panel::Rect th =
+            DashboardPanel::rectFor(DashboardButton::TalkHold);
+        Panel::Rect tt =
+            DashboardPanel::rectFor(DashboardButton::TalkToggle);
+        CHECK(th.w >= 200 && th.h >= 44 && tt.w >= 200 &&
+              tt.h >= 44 && th.y == tt.y);
+    }
+
     // Dashboard mode buttons hit-test.
     auto r = DashboardPanel::rectFor(DashboardButton::InputLegacy);
-    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2) ==
+    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
+                                  SettingsTab::Input) ==
           DashboardButton::InputLegacy);
     r = DashboardPanel::rectFor(DashboardButton::InputActionSet);
-    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2) ==
+    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
+                                  SettingsTab::Input) ==
           DashboardButton::InputActionSet);
 }
 
@@ -929,7 +1284,8 @@ static void testBrowserAdapter() {
     Panel::Rect rr =
         DashboardPanel::rectFor(DashboardButton::RelaunchBrowser);
     CHECK(rr.w > 0 && rr.h > 0);
-    CHECK(DashboardPanel::hitTest(rr.x + rr.w / 2, rr.y + rr.h / 2) ==
+    CHECK(DashboardPanel::hitTest(rr.x + rr.w / 2, rr.y + rr.h / 2,
+                                  SettingsTab::Browser) ==
           DashboardButton::RelaunchBrowser);
     v.browserStatus = "ERROR: PORT CLOSED";
     v.browserDetail = "PORT 9333 CLOSED: NO DEBUG PORT?";
@@ -990,6 +1346,113 @@ static void testBrowserAdapter() {
         CHECK(gate2.desiredKnown && gate2.desiredMuted);
     }
 
+    // a38 call gate: a start/end press is a desired state,
+    // enforced with retries instead of one droppable click
+    // (on device the end press did nothing when a script was
+    // already in flight, and the app toggle had flipped).
+    {
+        CallGate cg;
+        CHECK(callGateAction(cg, true, false) == CallAction::None);
+        cg.want(false);  // end pressed while in call
+        CHECK(callGateAction(cg, true, false) ==
+              CallAction::ClickEnd);
+        // Click dispatched but page still in call: retry.
+        cg.attempts = 1;
+        CHECK(callGateAction(cg, true, false) ==
+              CallAction::ClickEnd);
+        // Cap: give up instead of clicking forever.
+        cg.attempts = 6;
+        CHECK(callGateAction(cg, true, false) == CallAction::None);
+        // Page reaches the desired state: gate clears, so a
+        // later manual start in the window is not fought.
+        cg.onPageState(false);
+        CHECK(!cg.desiredKnown && cg.attempts == 0);
+        CHECK(callGateAction(cg, true, false) == CallAction::None);
+        cg.want(true);
+        CHECK(callGateAction(cg, false, false) ==
+              CallAction::ClickStart);
+        // Never click on the sign-in page.
+        CHECK(callGateAction(cg, false, true) == CallAction::None);
+        cg.onPageState(true);
+        CHECK(!cg.desiredKnown);
+    }
+
+    // a44: rapid start/end flip (a43 log). Start click
+    // dispatched, user presses end before the call UI
+    // appears; the start click's own result still reads
+    // inCall=0. That stale matching reading must not clear
+    // the end desire -- the call then opens and enforcement
+    // must end it, instead of the UI showing "ended" over a
+    // live call.
+    {
+        CallGate cg;
+        cg.want(true);
+        cg.noteDispatched(true);  // start click dispatched
+        cg.want(false);           // user flips to end
+        CHECK(cg.transitionGuard);
+        CHECK(cg.transitionPending(false));
+        cg.onPageState(false);    // stale pre-call reading
+        CHECK(cg.desiredKnown && !cg.desiredInCall);
+        CHECK(callGateAction(cg, false, false) ==
+              CallAction::None);  // wait, do not click yet
+        cg.onPageState(true);     // call actually opened
+        CHECK(!cg.transitionGuard);
+        CHECK(callGateAction(cg, true, false) ==
+              CallAction::ClickEnd);
+        cg.noteDispatched(false);
+        cg.onPageState(false);    // ended for real
+        CHECK(!cg.desiredKnown);
+        CHECK(!cg.transitionPending(false));
+    }
+    // a44: mirror image (end click dispatched, flip to start).
+    {
+        CallGate cg;
+        cg.want(false);
+        cg.noteDispatched(false);
+        cg.want(true);
+        cg.onPageState(true);     // stale in-call reading
+        CHECK(cg.desiredKnown && cg.desiredInCall);
+        cg.onPageState(false);    // call actually ended
+        CHECK(callGateAction(cg, false, false) ==
+              CallAction::ClickStart);
+        cg.noteDispatched(true);
+        cg.onPageState(true);
+        CHECK(!cg.desiredKnown);
+    }
+    // a44: opposite click found no button -> nothing lands,
+    // guard lifts and a matching reading clears the gate.
+    {
+        CallGate cg;
+        cg.want(true);
+        cg.noteDispatched(true);
+        cg.want(false);
+        cg.noteNotFound(true);
+        CHECK(!cg.transitionGuard);
+        cg.onPageState(false);
+        CHECK(!cg.desiredKnown);
+    }
+    // a44: guard expires if the opposite state never shows
+    // (click evidently never landed); gate must not stick.
+    {
+        CallGate cg;
+        cg.want(true);
+        cg.noteDispatched(true);
+        cg.want(false);
+        for (int i = 0; i < 20 && cg.desiredKnown; ++i)
+            cg.onPageState(false);
+        CHECK(!cg.desiredKnown);
+    }
+    // a44: display sync to page truth (no adapter event).
+    {
+        ConversationState cs;
+        CHECK(!cs.conversationActive());
+        CHECK(cs.syncConversationActive(true));
+        CHECK(cs.conversationActive());
+        CHECK(!cs.syncConversationActive(true));
+        CHECK(cs.syncConversationActive(false));
+        CHECK(!cs.conversationActive());
+    }
+
     // a13 probe JS: combined labels, toggle-state reading, button
     // diagnostics, and a settle wait after clicks so the reported
     // mute state is the post-click one.
@@ -998,6 +1461,17 @@ static void testBrowserAdapter() {
         std::string muteJs = buildBrowserActionJs("mute", dc);
         CHECK(muteJs.find("aria-pressed") != std::string::npos);
         CHECK(muteJs.find("buttonLabels") != std::string::npos);
+        // a38: audio output diagnostics + repair in the probe.
+        CHECK(muteJs.find("audioDiag") != std::string::npos);
+        CHECK(muteJs.find("installAudioHook") !=
+              std::string::npos);
+        CHECK(muteJs.find("+unmuted") != std::string::npos);
+        // a39: output-mute exclusion + repair + track diag.
+        CHECK(muteJs.find("isOutputMute") != std::string::npos);
+        CHECK(muteJs.find("通話音声") != std::string::npos);
+        CHECK(muteJs.find("output-unmute") != std::string::npos);
+        CHECK(muteJs.find("getAudioTracks") !=
+              std::string::npos);
         CHECK(muteJs.find("setTimeout") != std::string::npos);
         CHECK(muteJs.find("マイクをオフ") != std::string::npos);
         CHECK(muteJs.find("ミュートを解除") != std::string::npos);
@@ -1008,11 +1482,140 @@ static void testBrowserAdapter() {
             "\"inCall\":true,\"mutedKnown\":true,\"muted\":true,"
             "\"muteLabel\":\"mute\",\"unmuteLabel\":\"\","
             "\"endLabel\":\"end call\","
-            "\"buttons\":\"mute | end call\"}",
+            "\"buttons\":\"mute | end call\","
+            "\"outputMutedKnown\":true,"
+            "\"outputMuted\":true,"
+            "\"outputMuteLabel\":\"x\"}",
             dp));
         CHECK(dp.muteLabel == "mute" && dp.endLabel == "end call");
         CHECK(dp.buttons == "mute | end call");
+        CHECK(dp.outputMutedKnown && dp.outputMuted);
+        // a44: page-error code round-trips; probe JS has the
+        // detector and only flags control-less pages.
+        CHECK(muteJs.find("function pageError") !=
+              std::string::npos);
+        BrowserPageState pe;
+        CHECK(parseBrowserPageState(
+            "{\"ok\":true,\"detail\":\"state\","
+            "\"inCall\":false,\"pageError\":\"timed-out\"}",
+            pe));
+        CHECK(pe.pageError == "timed-out");
     }
+
+    // a34: on device the probe adopted a chat message card
+    // (body text mentioning ミュート) as the mute button,
+    // reported a call that was not happening, and mute
+    // enforcement kept clicking the card. Detection is now
+    // gated to control-shaped elements with scored matching,
+    // and the real start control (labelled just 通話) is in
+    // the default patterns.
+    {
+        BrowserConfig dc;
+        CHECK(dc.startPatterns.find("通話") != std::string::npos);
+        // Generic words that matched unrelated UI are gone.
+        CHECK(dc.endPatterns.find(",終了,") == std::string::npos);
+        CHECK(dc.unmutePatterns.find(",解除,") ==
+              std::string::npos);
+        std::string js = buildBrowserActionJs("state", dc);
+        CHECK(js.find("controlLike") != std::string::npos);
+        CHECK(js.find("matchScore") != std::string::npos);
+        CHECK(js.find("labelSources") != std::string::npos);
+        CHECK(js.find("startLabel") != std::string::npos);
+        // Candidate diagnostics are always reported (a
+        // not-found:start used to list no buttons at all).
+        CHECK(js.find("buttons:buttonLabels()") !=
+              std::string::npos);
+        BrowserPageState dp;
+        CHECK(parseBrowserPageState(
+            "{\"ok\":true,\"inCall\":false,"
+            "\"startLabel\":\"通話\","
+            "\"buttons\":\"通話 | 検索\"}",
+            dp));
+        CHECK(dp.startLabel == "通話");
+        CHECK(!dp.inCall);
+    }
+
+    // a36: with the right-hand task list visible the probe
+    // still opened the task detail -- a short task row whose
+    // title mentions ミュート/通話 passed the a34 shape
+    // checks. Task/activity/sidebar/navigation ancestors now
+    // disqualify a candidate, plain links are not call
+    // controls, wide right-panel rows are rejected, and only
+    // exact/prefix label matches (score >= 80) are clicked.
+    {
+        BrowserConfig dc;
+        std::string js = buildBrowserActionJs("state", dc);
+        CHECK(js.find("ancestorHint") != std::string::npos);
+        CHECK(js.find("task-ancestor") != std::string::npos);
+        CHECK(js.find("describeEl") != std::string::npos);
+        CHECK(js.find("bestScore<80") != std::string::npos);
+        // Containment-only Japanese matches are capped by
+        // label length, and explicit patterns cover the real
+        // labels that used to rely on containment.
+        CHECK(dc.mutePatterns.find("マイクをミュート") !=
+              std::string::npos);
+        CHECK(dc.unmutePatterns.find("ミュートを外す") !=
+              std::string::npos);
+    }
+
+    // a37: a36 excluded the real start control too (on
+    // device: not-found:start with an empty candidate list,
+    // task list shown or hidden). A rescue tier accepts an
+    // exact/prefix/suffix match on an unmistakable small
+    // button even inside excluded chrome, ancestor walking
+    // is depth-limited, and rejected pattern matches are
+    // reported with their reason.
+    {
+        BrowserConfig dc;
+        std::string js = buildBrowserActionJs("start", dc);
+        CHECK(js.find("strongControl") != std::string::npos);
+        CHECK(js.find("controlRejectReason") !=
+              std::string::npos);
+        CHECK(js.find("rejected:") != std::string::npos);
+        CHECK(js.find("depth<12") != std::string::npos);
+    }
+}
+
+static void testLogFile() {
+    // a34: log file output (UTF-8 + BOM, one previous
+    // generation kept) so on-device reports can attach the
+    // file instead of a mojibake console copy-paste.
+    CHECK(rotatedLogPath("muse-voice.log") ==
+          "muse-voice.prev.log");
+    CHECK(rotatedLogPath("/tmp/x/muse-voice.log") ==
+          "/tmp/x/muse-voice.prev.log");
+    CHECK(rotatedLogPath("log.txt") == "log.txt.prev");
+    const char* path = "muse_voice_test.log";
+    std::remove(path);
+    std::remove("muse_voice_test.prev.log");
+    CHECK(initLogFileAt(path));
+    CHECK(logFilePath() == path);
+    logPrintf("[muse-voice] テスト 通話 ミュート\n");
+    closeLogFile();
+    CHECK(logFilePath().empty());
+    auto readAll = [](const char* p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in),
+                           std::istreambuf_iterator<char>());
+    };
+    std::string first = readAll(path);
+    CHECK(first.size() > 3);
+    CHECK((unsigned char)first[0] == 0xEF &&
+          (unsigned char)first[1] == 0xBB &&
+          (unsigned char)first[2] == 0xBF);
+    CHECK(first.find("テスト 通話 ミュート") !=
+          std::string::npos);
+    // Re-init rotates the previous run aside and starts fresh.
+    CHECK(initLogFileAt(path));
+    logPrintf("[muse-voice] second run\n");
+    closeLogFile();
+    CHECK(readAll("muse_voice_test.prev.log").find("テスト") !=
+          std::string::npos);
+    std::string second = readAll(path);
+    CHECK(second.find("second run") != std::string::npos);
+    CHECK(second.find("テスト") == std::string::npos);
+    std::remove(path);
+    std::remove("muse_voice_test.prev.log");
 }
 
 static void testBrowserLaunch() {
@@ -1131,7 +1734,96 @@ static void testEmbeddedAdapter() {
     CHECK(unwrapExecuteScriptResult("  {\"ok\":true}") ==
           "{\"ok\":true}");
     CHECK(unwrapExecuteScriptResult("\"pending\"") == "pending");
+
+    // a31: embedded script-slot watchdog budgets. A result wait
+    // that never settles (navigation wiped the slot, script
+    // parse failure) must be abandoned so later actions are
+    // not silently dropped forever.
+    CHECK(embeddedScriptTimeoutSeconds(false) == 3.0);
+    CHECK(embeddedScriptTimeoutSeconds(true) == 8.0);
+    CHECK(!embeddedScriptTimedOut(10.0, 12.9, false));
+    CHECK(embeddedScriptTimedOut(10.0, 13.1, false));
+    CHECK(!embeddedScriptTimedOut(10.0, 17.9, true));
+    CHECK(embeddedScriptTimedOut(10.0, 18.1, true));
     CHECK(unwrapExecuteScriptResult("not json").empty());
+
+    // a32: white-screen diagnosis/recovery helpers.
+    CHECK(embeddedSanitizeUrlForLog(
+              "https://muse.ai/login?token=secret#x") ==
+          "https://muse.ai/login");
+    CHECK(embeddedSanitizeUrlForLog(
+              "https://user:pass@muse.ai/") ==
+          "https://muse.ai/");
+    CHECK(embeddedSanitizeUrlForLog("about:blank") ==
+          "about:blank");
+    CHECK(embeddedWebErrorName(0) == "UNKNOWN");
+    CHECK(embeddedWebErrorName(12) == "CANNOT_CONNECT");
+    CHECK(embeddedWebErrorName(13) == "HOST_NAME_NOT_RESOLVED");
+    CHECK(embeddedWebErrorName(99) == "UNKNOWN(99)");
+    CHECK(embeddedNavTimeoutSeconds() == 20.0);
+    CHECK(embeddedNavMaxAttempts() == 3);
+    CHECK(!embeddedNavTimedOut(0.0, 19.9, true));
+    CHECK(embeddedNavTimedOut(0.0, 20.1, true));
+    CHECK(!embeddedNavTimedOut(0.0, 100.0, false));
+    // a44: timed-out page detection + bounded auto-reload.
+    {
+        BrowserPageState page;
+        // The a43 shape: no buttons, no labels, empty title.
+        CHECK(!embeddedPageLooksUsable(page));
+        page.pageError = "timed-out";
+        CHECK(!embeddedPageLooksUsable(page));
+        page.pageError.clear();
+        page.startLabel = "call";
+        CHECK(embeddedPageLooksUsable(page));
+        page.startLabel.clear();
+        page.buttons = "call";
+        CHECK(embeddedPageLooksUsable(page));
+        page.buttons.clear();
+        page.loginLikely = true;
+        CHECK(embeddedPageLooksUsable(page));
+        page.loginLikely = false;
+        page.inCall = true;
+        CHECK(embeddedPageLooksUsable(page));
+        // An error code wins even if something looks present.
+        page.pageError = "http-error";
+        CHECK(!embeddedPageLooksUsable(page));
+        CHECK(embeddedAutoReloadMaxAttempts() == 3);
+        CHECK(embeddedAutoReloadDelaySeconds(0) == 5.0);
+        CHECK(embeddedAutoReloadDelaySeconds(1) == 10.0);
+        CHECK(embeddedAutoReloadDelaySeconds(2) == 20.0);
+        CHECK(embeddedAutoReloadAllowed(0, false, false));
+        CHECK(embeddedAutoReloadAllowed(2, false, false));
+        CHECK(!embeddedAutoReloadAllowed(3, false, false));
+        CHECK(!embeddedAutoReloadAllowed(0, true, false));
+        CHECK(!embeddedAutoReloadAllowed(0, false, true));
+    }
+    {
+        std::string html = embeddedErrorPageHtml(
+            "https://muse.ai/?a=<b>", "CANNOT_CONNECT");
+        CHECK(html.find("Retry") != std::string::npos);
+        CHECK(html.find("CANNOT_CONNECT") != std::string::npos);
+        // URL is escaped, never injected raw.
+        CHECK(html.find("<b>") == std::string::npos);
+        CHECK(html.find("&lt;b&gt;") != std::string::npos);
+    }
+    // a32: software rendering is the embedded default.
+    CHECK(EmbeddedConfig{}.disableGpu);
+
+    // a33: TargetCompatibleBrowserVersion must be a parseable
+    // dotted version. Returning "" (a14-a32) made the WebView2
+    // loader reject environment creation with E_INVALIDARG
+    // (0x80070057) on every attempt, so the embedded window
+    // stayed blank white.
+    CHECK(embeddedWebView2VersionValid(
+        embeddedWebView2TargetVersion()));
+    CHECK(embeddedWebView2VersionValid("159.0.4402.50"));
+    CHECK(embeddedWebView2VersionValid("89.0.765"));
+    CHECK(!embeddedWebView2VersionValid(""));
+    CHECK(!embeddedWebView2VersionValid("abc"));
+    CHECK(!embeddedWebView2VersionValid("1..2"));
+    CHECK(!embeddedWebView2VersionValid("1."));
+    CHECK(!embeddedWebView2VersionValid(".1"));
+    CHECK(!embeddedWebView2VersionValid("1.0-beta"));
 
     // The embedded wrapper must route the shared probe JS result
     // (a Promise after clicks) into window.__museVoiceResult, since
@@ -1144,7 +1836,19 @@ static void testEmbeddedAdapter() {
           std::string::npos);
 
     // Mic permission: only microphone (kind 1), only the Muse
-    // origin, only when opted in. Everything else prompts.
+    // origin, only in allow mode (the a36 default -- prompt
+    // left the request unanswered in VR and a saved deny
+    // then blocked getUserMedia silently). Everything else
+    // prompts.
+    {
+        EmbeddedConfig ec;
+        CHECK(ec.micPermission == "allow");
+        CHECK(embeddedOriginOf("https://muse.ai/path?x=1") ==
+              "https://muse.ai");
+        CHECK(embeddedOriginOf("https://MUSE.AI") ==
+              "https://muse.ai");
+        CHECK(embeddedOriginOf("not a url").empty());
+    }
     using EP = EmbeddedPermission;
     CHECK(embeddedPermissionDecision(1, "https://muse.ai/x",
                                      "https://muse.ai",
@@ -1170,7 +1874,9 @@ static void testEmbeddedAdapter() {
                      "adapter = embedded\n"
                      "embedded_show_window = false\n"
                      "embedded_mic_permission = allow\n"
-                     "embedded_profile_dir = D:\\muse-voice-profile\n");
+                     "embedded_profile_dir = D:\\muse-voice-profile\n"
+                     "embedded_disable_gpu = false\n"
+                     "embedded_mute_audio = true\n");
         std::fclose(f);
     }
     Config cfg;
@@ -1180,6 +1886,9 @@ static void testEmbeddedAdapter() {
     CHECK(!cfg.embedded.showWindow);
     CHECK(cfg.embedded.micPermission == "allow");
     CHECK(cfg.embedded.profileDir == "D:\\muse-voice-profile");
+    CHECK(!cfg.embedded.disableGpu);
+    CHECK(cfg.embedded.muteAudio);
+    CHECK(!EmbeddedConfig{}.muteAudio);
     std::remove(path);
 
     // Dashboard offers EMBEDDED and hit-tests it.
@@ -1487,9 +2196,11 @@ static void testUpdater() {
     // Dashboard UPDATE button hit-tests and renders.
     Panel::Rect r = DashboardPanel::rectFor(DashboardButton::UpdateAction);
     CHECK(r.w > 0 && r.h > 0);
-    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2) ==
+    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
+                                  SettingsTab::Other) ==
           DashboardButton::UpdateAction);
     DashboardView v;
+    v.tab = SettingsTab::Other;  // a42
     v.updateStatus = "UPDATE: a16 AVAILABLE (NOW a15)";
     v.updateButtonLabel = "DOWNLOAD";
     v.updateAttention = true;
@@ -1535,31 +2246,84 @@ static void testNaming() {
                            std::istreambuf_iterator<char>());
     };
 
-    // No config anywhere: project-name file next to the exe.
+    // a35: the config lives in the per-user data folder.
+    // No config anywhere: data-folder path (created on first
+    // save; resolving alone creates nothing).
     fs::create_directories(base + "/exe");
     fs::create_directories(base + "/cwd");
+    const std::string appData = base + "/appdata";
     ResolvedConfigPath r =
-        resolveConfigPath(base + "/exe", base + "/cwd");
-    CHECK(r.path == base + "/exe/" + configFileName());
-
-    // A pre-a20 config name is ignored (no migration): the
-    // exe-adjacent project-name path is still chosen and no
-    // file is created by resolving.
-    writeFile(base + "/exe/old-name.cfg", "adapter = embedded\n");
-    r = resolveConfigPath(base + "/exe", base + "/cwd");
-    CHECK(r.path == base + "/exe/" + configFileName());
+        resolveConfigPath(base + "/exe", base + "/cwd", appData);
+    CHECK(r.path == appData + "/" + configFileName());
+    CHECK(r.migratedFrom.empty());
+    CHECK(r.migrationError.empty());
     CHECK(!fs::exists(r.path));
 
-    // Config in the CWD is found when the exe folder has none.
-    writeFile(base + "/cwd/" + configFileName(), "hand = right\n");
-    r = resolveConfigPath(base + "/exe", base + "/cwd");
-    CHECK(r.path == base + "/cwd/" + configFileName());
+    // A pre-a20 config name is ignored (no migration).
+    writeFile(base + "/exe/old-name.cfg", "adapter = embedded\n");
+    r = resolveConfigPath(base + "/exe", base + "/cwd", appData);
+    CHECK(r.path == appData + "/" + configFileName());
+    CHECK(!fs::exists(r.path));
 
-    // Exe-adjacent config wins over the CWD one.
+    // Legacy config in the CWD migrates into the data folder
+    // (copy; the original is kept).
+    writeFile(base + "/cwd/" + configFileName(), "hand = right\n");
+    r = resolveConfigPath(base + "/exe", base + "/cwd", appData);
+    CHECK(r.path == appData + "/" + configFileName());
+    CHECK(r.migratedFrom == base + "/cwd/" + configFileName());
+    CHECK(readFile(r.path) == "hand = right\n");
+    CHECK(readFile(base + "/cwd/" + configFileName()) ==
+          "hand = right\n");
+
+    // Once migrated, the data-folder config wins and no
+    // further migration happens, even if a legacy file
+    // appears next to the exe.
     writeFile(base + "/exe/" + configFileName(), "adapter = browser\n");
-    r = resolveConfigPath(base + "/exe", base + "/cwd");
-    CHECK(r.path == base + "/exe/" + configFileName());
+    r = resolveConfigPath(base + "/exe", base + "/cwd", appData);
+    CHECK(r.path == appData + "/" + configFileName());
+    CHECK(r.migratedFrom.empty());
+    CHECK(readFile(r.path) == "hand = right\n");
+
+    // Exe-adjacent legacy config wins over the CWD one as the
+    // migration source.
+    fs::remove_all(appData, ec);
+    r = resolveConfigPath(base + "/exe", base + "/cwd", appData);
+    CHECK(r.migratedFrom == base + "/exe/" + configFileName());
     CHECK(readFile(r.path) == "adapter = browser\n");
+
+    // Migration failure (data folder path blocked by a file):
+    // keep using the legacy file so settings are not lost.
+    fs::remove_all(appData, ec);
+    writeFile(appData, "not a directory\n");
+    r = resolveConfigPath(base + "/exe", base + "/cwd", appData);
+    CHECK(r.path == base + "/exe/" + configFileName());
+    CHECK(!r.migrationError.empty());
+    CHECK(r.migratedFrom.empty());
+    fs::remove(appData, ec);
+
+    // Data folder unavailable (""): legacy locations, as
+    // before a35.
+    r = resolveConfigPath(base + "/exe", base + "/cwd", "");
+    CHECK(r.path == base + "/exe/" + configFileName());
+    fs::remove(base + "/exe/" + configFileName(), ec);
+    r = resolveConfigPath(base + "/exe", base + "/cwd", "");
+    CHECK(r.path == base + "/cwd/" + configFileName());
+    fs::remove(base + "/cwd/" + configFileName(), ec);
+    r = resolveConfigPath(base + "/exe", base + "/cwd", "");
+    CHECK(r.path == base + "/exe/" + configFileName());
+
+    // Saving creates the data folder on first save.
+    {
+        Config scfg = defaultConfig();
+        scfg.hand = "right";
+        const std::string nested =
+            base + "/fresh-appdata/" + configFileName();
+        CHECK(saveSettingsToConfig(nested, scfg));
+        Config loaded;
+        std::string lerr;
+        CHECK(loadConfig(nested, loaded, lerr));
+        CHECK(loaded.hand == "right");
+    }
 
     // Apply never overwrites the config file.
     writeFile(base + "/install/" + configFileName(),
@@ -1711,8 +2475,875 @@ static void testBranding() {
     CHECK(!dash.render(dv));
 }
 
+static void testI18n() {
+    // a21: language parsing + codes.
+    CHECK(parseLanguage("ja") == Language::Japanese);
+    CHECK(parseLanguage("japanese") == Language::Japanese);
+    CHECK(parseLanguage("en") == Language::English);
+    CHECK(parseLanguage("") == Language::English);
+    CHECK(parseLanguage("fr") == Language::English);
+    CHECK(std::string(languageCode(Language::Japanese)) == "ja");
+    CHECK(std::string(languageCode(Language::English)) == "en");
+    // String tables differ and are non-empty.
+    CHECK(std::string(uiStrings(Language::English).start) ==
+          "START CALL");
+    // a38: 通話を開始／通話を終了 wording (not 会話を...).
+    CHECK(std::string(uiStrings(Language::Japanese).start) ==
+          "通話を開始");
+    CHECK(std::string(uiStrings(Language::Japanese).end) ==
+          "通話を終了");
+    CHECK(std::string(uiStrings(Language::Japanese).start) != "START CALL");
+    CHECK(std::string(statusText(Language::English, Status::Idle)) ==
+          "IDLE");
+    CHECK(std::string(statusText(Language::Japanese, Status::Idle)) !=
+          "IDLE");
+    CHECK(subtitleText(Language::Japanese, Status::Speaking, true,
+                       "MUSE")
+              .find("MUSE") != std::string::npos);
+    // Known dynamic lines localize; unknown pass through.
+    CHECK(localizeLine(Language::Japanese, "CONNECTED - READY") !=
+          "CONNECTED - READY");
+    CHECK(localizeLine(Language::Japanese, "CHECK UPDATE") !=
+          "CHECK UPDATE");
+    CHECK(localizeLine(Language::Japanese, "SOME ERROR DETAIL") ==
+          "SOME ERROR DETAIL");
+    CHECK(localizeLine(Language::English, "CONNECTED - READY") ==
+          "CONNECTED - READY");
+    // a29: natural Japanese settings wording (no literal
+    // calques like the old hand / global-input labels).
+    const UiStrings& ja = uiStrings(Language::Japanese);
+    CHECK(std::string(ja.sectionHand) == "パネルを表示する手");
+    CHECK(std::string(ja.sectionBrowserKind).find("切り替えると") !=
+          std::string::npos);
+    // a40: the global-input button shares its row with the
+    // binding-UI button, so the label is the short on/off form
+    // (still グローバル入力 per a30).
+    CHECK(std::string(ja.enableGlobalInput) ==
+          "グローバル入力：オフ");
+    CHECK(std::string(ja.openBindingUi) == "割り当てを開く");
+    CHECK(std::string(ja.ownLaserOn) == "独自レーザー：オン");
+    // a41: talk mode / laser angle wording.
+    CHECK(std::string(ja.talkModeLabel) == "話し方：");
+    CHECK(std::string(ja.talkHold) == "長押し");
+    CHECK(std::string(ja.talkToggle) == "トグル");
+    CHECK(std::string(ja.sectionLaserAngle) == "レーザーの角度：上下");
+    CHECK(std::string(ja.chatKeepExpandedOn).find("全文表示中") == 0);
+    // a30: user-specified wording.
+    CHECK(std::string(ja.chatLogOn) == "ログ：オン");
+    CHECK(std::string(ja.chatLogOff) == "ログ：オフ");
+    CHECK(std::string(ja.embedded) == "内蔵ブラウザー");
+    CHECK(std::string(ja.chatKeepExpandedOn) ==
+          "全文表示中はログを消さない：ON");
+    CHECK(std::string(ja.chatKeepExpandedOff) ==
+          "全文表示中はログを消さない：OFF");
+    CHECK(std::string(ja.globalInputPrefix) == "グローバル入力：");
+    CHECK(std::string(ja.globalInputOn) ==
+          "グローバル入力：オン");
+    CHECK(localizeLine(Language::Japanese, "UPDATE: NOT CHECKED") ==
+          "アプリの更新：未確認");
+    CHECK(localizeLine(Language::Japanese, "CHECK UPDATE") ==
+          "更新を確認する");
+    // Config round-trip: language = ja saves and reloads.
+    const char* path = "muse_voice_test_language.cfg";
+    std::remove(path);
+    Config c = defaultConfig();
+    CHECK(c.language == Language::English);
+    c.language = Language::Japanese;
+    CHECK(saveSettingsToConfig(path, c));
+    Config loaded;
+    std::string err;
+    CHECK(loadConfig(path, loaded, err));
+    CHECK(loaded.language == Language::Japanese);
+    std::remove(path);
+    // Rendering Japanese changes pixels (glyphs really drawn),
+    // and the frame gate still holds for identical views.
+    Panel panel;
+    PanelView pv;
+    pv.subtitle = subtitleText(Language::English, Status::Idle, false,
+                               "MUSE");
+    CHECK(panel.render(pv));
+    std::vector<uint8_t> enFrame(panel.data(),
+                                 panel.data() +
+                                     Panel::kWidth * Panel::kHeight * 4);
+    pv.language = Language::Japanese;
+    pv.subtitle = subtitleText(Language::Japanese, Status::Idle, false,
+                               "MUSE");
+    CHECK(panel.render(pv));
+    CHECK(std::memcmp(enFrame.data(), panel.data(), enFrame.size()) != 0);
+    CHECK(!panel.render(pv));
+    DashboardPanel dash;
+    DashboardView dv;
+    CHECK(dash.render(dv));
+    dv.language = Language::Japanese;
+    CHECK(dash.render(dv));
+    CHECK(!dash.render(dv));
+}
+
+static void testAvatar() {
+    // a24: base64 + fetch-result parsing (page renders pixels,
+    // app never decodes PNG/JPEG itself).
+    std::vector<uint8_t> bytes;
+    CHECK(decodeBase64("aGVsbG8=", bytes));
+    CHECK(std::string(bytes.begin(), bytes.end()) == "hello");
+    CHECK(decodeBase64("aGVsbG8", bytes));  // padding optional
+    CHECK(!decodeBase64("aGVs!G8=", bytes));
+    CHECK(!decodeBase64("a===", bytes) || bytes.size() <= 1);
+    // 2x2 red/green/blue/white image, base64 by hand via the
+    // known encoding of the raw bytes.
+    AvatarImage img;
+    std::string why;
+    // 8x8 solid teal (0,128,128,255) repeated: build the JSON
+    // with a tiny local base64 encoder to avoid a giant literal.
+    {
+        std::vector<uint8_t> raw;
+        for (int i = 0; i < 64; ++i) {
+            raw.insert(raw.end(), {0, 128, 128, 255});
+        }
+        static const char* tbl =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+            "0123456789+/";
+        std::string b64;
+        for (size_t i = 0; i < raw.size(); i += 3) {
+            uint32_t v = raw[i] << 16;
+            int n = 1;
+            if (i + 1 < raw.size()) { v |= raw[i + 1] << 8; ++n; }
+            if (i + 2 < raw.size()) { v |= raw[i + 2]; ++n; }
+            b64 += tbl[(v >> 18) & 63];
+            b64 += tbl[(v >> 12) & 63];
+            b64 += n > 1 ? tbl[(v >> 6) & 63] : '=';
+            b64 += n > 2 ? tbl[v & 63] : '=';
+        }
+        CHECK(parseAvatarFetchResult(
+            "{\"ok\":true,\"w\":8,\"h\":8,\"rgba\":\"" + b64 + "\"}",
+            img, &why));
+        CHECK(img.valid() && img.width == 8 && img.height == 8);
+        CHECK(img.rgba[1] == 128 && img.rgba[3] == 255);
+    }
+    CHECK(!parseAvatarFetchResult(
+        "{\"ok\":false,\"error\":\"timeout\"}", img, &why));
+    CHECK(why == "timeout");
+    CHECK(!parseAvatarFetchResult("not json", img, &why));
+    CHECK(!parseAvatarFetchResult(
+        "{\"ok\":true,\"w\":9999,\"h\":8,\"rgba\":\"\"}", img, &why));
+    CHECK(!parseAvatarFetchResult(
+        "{\"ok\":true,\"w\":8,\"h\":8,\"rgba\":\"aGVsbG8=\"}", img,
+        &why));  // size mismatch
+
+    // Fetch policy: new URL fetches, same URL retries a few
+    // spaced times then stops, fetched URL never refetches.
+    CHECK(avatarFetchDue("u1", "", "", 0, 0));
+    CHECK(!avatarFetchDue("", "", "", 0, 999));
+    CHECK(!avatarFetchDue("u1", "u1", "u1", 1, 999));
+    CHECK(!avatarFetchDue("u1", "", "u1", 1, 5));
+    CHECK(avatarFetchDue("u1", "", "u1", 1, 20));
+    CHECK(!avatarFetchDue("u1", "", "u1", 3, 999));
+    CHECK(avatarFetchDue("u2", "u1", "u1", 3, 0));  // changed
+
+    // Probe JS carries avatar detection + selector; fetch JS
+    // embeds the URL and renders via canvas.
+    BrowserConfig bc;
+    bc.avatarSelector = "#muse-avatar";
+    std::string js = buildBrowserActionJs("state", bc);
+    CHECK(js.find("#muse-avatar") != std::string::npos);
+    CHECK(js.find("avatarCandidate") != std::string::npos);
+    CHECK(js.find("avatarUrl") != std::string::npos);
+    // a31: heuristic scans are guarded so a throw cannot break
+    // core state reporting, and the avatar scan is cached
+    // instead of re-walking layout on every poll.
+    CHECK(js.find("try{ av=avatarCandidate(); }") !=
+          std::string::npos);
+    CHECK(js.find("try{ ch=inCall?chatMessages()") !=
+          std::string::npos);
+    CHECK(js.find("__museVoiceAvatarCache") != std::string::npos);
+    bc.detectAvatar = false;
+    CHECK(buildBrowserActionJs("state", bc)
+              .find("detectAvatar:false") != std::string::npos);
+    std::string fetchJs =
+        buildBrowserAvatarFetchJs("https://example.com/a.png");
+    CHECK(fetchJs.find("https://example.com/a.png") !=
+          std::string::npos);
+    CHECK(fetchJs.find("getImageData") != std::string::npos);
+    CHECK(buildEmbeddedAvatarFetchJs("https://example.com/a.png")
+              .find("__museVoiceResult") != std::string::npos);
+    BrowserPageState page;
+    CHECK(parseBrowserPageState(
+        "{\"ok\":true,\"avatarUrl\":\"https://example.com/a.png\","
+        "\"avatarSource\":\"img\",\"avatarDiag\":\"imgs=3 best=90\"}",
+        page));
+    CHECK(page.avatarSource == "img");
+    CHECK(page.avatarDiag == "imgs=3 best=90");
+
+    // Config keys round-trip.
+    const char* path = "muse_voice_test_avatar.cfg";
+    {
+        FILE* f = std::fopen(path, "w");
+        std::fputs("browser_avatar_selector = #who img\n"
+                   "browser_detect_avatar = false\n",
+                   f);
+        std::fclose(f);
+    }
+    Config cfg;
+    std::string err;
+    CHECK(loadConfig(path, cfg, err));
+    CHECK(cfg.browser.avatarSelector == "#who img");
+    CHECK(!cfg.browser.detectAvatar);
+    CHECK(defaultConfig().browser.detectAvatar);
+    std::remove(path);
+
+    // Rendering: avatar replaces the generic mark in panel,
+    // dashboard and thumbnail; removing it restores the mark.
+    // (Abstract preview image only -- no character design.)
+    Panel panel;
+    PanelView pv;
+    pv.subtitle = "HOLD TALK OR PRESS START";
+    CHECK(panel.render(pv));
+    std::vector<uint8_t> generic(panel.data(),
+                                 panel.data() + Panel::kWidth *
+                                                    Panel::kHeight * 4);
+    pv.avatar = makePreviewAvatarImage();
+    CHECK(panel.render(pv));
+    CHECK(std::memcmp(generic.data(), panel.data(),
+                      generic.size()) != 0);
+    CHECK(!panel.render(pv));  // frame gate still holds
+    // Center of the icon is avatar-colored, not the mark's
+    // dark inner disc / amber dot.
+    const uint8_t* center =
+        panel.data() + (88 * Panel::kWidth + 88) * 4;
+    CHECK(center[3] > 200);
+    CHECK(center[2] > 100);  // preview gradient is blue-ish
+    pv.avatar = nullptr;
+    CHECK(panel.render(pv));
+    CHECK(std::memcmp(generic.data(), panel.data(),
+                      generic.size()) == 0);
+
+    DashboardPanel dash;
+    DashboardView dv;
+    CHECK(dash.render(dv));
+    dv.avatar = makePreviewAvatarImage();
+    CHECK(dash.render(dv));
+    CHECK(!dash.render(dv));
+
+    std::vector<uint8_t> thumbGeneric(
+        DashboardPanel::kThumbSize * DashboardPanel::kThumbSize * 4);
+    std::vector<uint8_t> thumbAvatar(thumbGeneric.size());
+    DashboardPanel::renderThumbnail(thumbGeneric.data());
+    DashboardPanel::renderThumbnail(thumbAvatar.data(),
+                                    makePreviewAvatarImage());
+    CHECK(std::memcmp(thumbGeneric.data(), thumbAvatar.data(),
+                      thumbGeneric.size()) != 0);
+}
+
+static void testChatLog() {
+    // a25: seconds clamp + preset stepping.
+    CHECK(clampChatLogSeconds(0) == kChatLogSecondsMin);
+    CHECK(clampChatLogSeconds(999) == kChatLogSecondsMax);
+    CHECK(clampChatLogSeconds(8) == 8);
+    CHECK(chatLogSecondsStep(8, 1) == 10);
+    CHECK(chatLogSecondsStep(8, -1) == 5);
+    CHECK(chatLogSecondsStep(60, 1) == 60);
+    CHECK(chatLogSecondsStep(3, -1) == 3);
+    CHECK(chatLogSecondsStep(7, 1) == 8);
+    CHECK(chatLogSecondsStep(7, -1) == 5);
+
+    // Baseline: existing history does not pop up.
+    ChatLogPopups pop;
+    pop.setEnabled(true);
+    pop.setSeconds(8);
+    CHECK(!pop.update({{"user", "old"}, {"muse", "history"}}, 0));
+    CHECK(pop.entries().empty());
+    // A new message pops; identical snapshot is a no-op.
+    CHECK(pop.update({{"user", "old"}, {"muse", "history"},
+                      {"user", "hello"}},
+                     1));
+    CHECK(pop.entries().size() == 1);
+    CHECK(pop.entries()[0].role == "user");
+    CHECK(!pop.update({{"user", "old"}, {"muse", "history"},
+                       {"user", "hello"}},
+                      2));
+    // Streaming: the last message growing refreshes its popup
+    // in place and pushes the expiry out.
+    CHECK(pop.update({{"user", "old"}, {"muse", "history"},
+                      {"user", "hello"}, {"muse", "Hi"}},
+                     3));
+    CHECK(pop.entries().size() == 2);
+    CHECK(pop.update({{"user", "old"}, {"muse", "history"},
+                      {"user", "hello"}, {"muse", "Hi there"}},
+                     6));
+    CHECK(pop.entries().size() == 2);
+    CHECK(pop.entries()[1].text == "Hi there");
+    CHECK(pop.entries()[1].updatedAt == 6);
+    // Expiry is per entry, seconds after its last update.
+    CHECK(!pop.expire(8.9));       // user entry: 1+8=9 not yet
+    CHECK(pop.expire(9.0));        // user entry expires
+    CHECK(pop.entries().size() == 1);
+    CHECK(!pop.expire(13.9));      // muse entry: 6+8=14
+    CHECK(pop.expire(14.0));
+    CHECK(pop.entries().empty());
+    CHECK(!pop.visible());
+
+    // Disabled: no popups, and re-enabling does not replay.
+    pop.setEnabled(false);
+    CHECK(!pop.update({{"user", "while off"}}, 20));
+    CHECK(pop.entries().empty());
+    pop.setEnabled(true);
+    CHECK(!pop.update({{"user", "while off"}}, 21));
+    CHECK(pop.entries().empty());
+    CHECK(pop.update({{"user", "while off"}, {"muse", "back"}}, 22));
+    CHECK(pop.entries().size() == 1);
+    // Turning off clears live popups immediately.
+    pop.setEnabled(false);
+    CHECK(pop.entries().empty());
+
+    // At most kMaxVisible bubbles; oldest fall off.
+    ChatLogPopups many;
+    many.setSeconds(60);
+    many.update({}, 0);
+    many.update({{"user", "1"}, {"muse", "2"}, {"user", "3"},
+                 {"muse", "4"}},
+                1);
+    CHECK(many.entries().size() == ChatLogPopups::kMaxVisible);
+    CHECK(many.entries()[0].text == "2");
+
+    // Wrapping: English breaks at spaces, Japanese anywhere,
+    // overlong text ellipsizes within maxLines.
+    auto lines = wrapChatText("hello world this is a test", 120, 3);
+    CHECK(lines.size() >= 2);
+    for (const std::string& l : lines) CHECK(l.size() <= 12);
+    auto ja = wrapChatText(
+        "手首のUIの上にチャットのログを表示できる？", 160, 3);
+    CHECK(ja.size() >= 2 && ja.size() <= 3);
+    std::string longText;
+    for (int i = 0; i < 40; ++i) longText += "word ";
+    auto ell = wrapChatText(longText, 120, 2);
+    CHECK(ell.size() == 2);
+    CHECK(ell[1].size() >= 3 &&
+          ell[1].compare(ell[1].size() - 3, 3, "…") == 0);
+
+    // Kinsoku (a27): 、。small kana / ー must not start a
+    // line (squeezed onto the previous line), and an opening
+    // bracket must not end a line. Width 64px = 4 Japanese
+    // cells at the popup scale.
+    auto kin = wrapChatText("あいうえ。かき", 64, 3);
+    CHECK(kin.size() == 2);
+    CHECK(kin[0] == "あいうえ。");
+    CHECK(kin[1] == "かき");
+    auto kin2 = wrapChatText("あいうえ、かき", 64, 3);
+    CHECK(kin2.size() == 2 && kin2[0] == "あいうえ、");
+    auto kin3 = wrapChatText("あいうえっか", 64, 3);
+    CHECK(kin3.size() == 2 && kin3[0] == "あいうえっ");
+    auto kin4 = wrapChatText("あいう（えお", 64, 3);
+    CHECK(kin4.size() == 2);
+    CHECK(kin4[0] == "あいう");
+    CHECK(kin4[1] == "（えお");
+
+    // Japanese-mode Latin (a28): ASCII glyphs come from the
+    // embedded Japanese face with proportional advances, so
+    // Latin inside Japanese text matches the Japanese type.
+    // English mode keeps the fixed 12px advance at scale 2.
+    CHECK(jpGlyphPixel('A', 0, 0) >= 0);
+    CHECK(jpGlyphPixel('a', 0, 0) >= 0);
+    CHECK(jpLatinAdvancePx('i', 2) < jpLatinAdvancePx('M', 2));
+    CHECK(jpLatinAdvancePx(' ', 2) > 0);
+    CHECK(jpLatinAdvancePx(' ', 2) < jpLatinAdvancePx('A', 2));
+    // Digits are tabular in this face (version labels and
+    // counters do not jitter), and advances scale with the
+    // text scale.
+    CHECK(jpLatinAdvancePx('0', 2) == jpLatinAdvancePx('9', 2));
+    CHECK(jpLatinAdvancePx('M', 4) >= 2 * jpLatinAdvancePx('M', 2) - 1);
+    CHECK(jpLatinAdvancePx('M', 4) <= 2 * jpLatinAdvancePx('M', 2) + 1);
+    CHECK(jpLatinAdvancePx(0x3042, 2) == -1);  // not ASCII
+    // Wrapping measures Japanese-mode Latin proportionally:
+    // narrow letters fit more per line than the fixed cell.
+    auto jaLatin = wrapChatText("iiiiiiiiiiiiiiiiiiii", 120, 3,
+                                Language::Japanese);
+    auto enLatin = wrapChatText("iiiiiiiiiiiiiiiiiiii", 120, 3,
+                                Language::English);
+    CHECK(jaLatin.size() == 1);
+    CHECK(enLatin.size() >= 2);
+
+    // Glyph placement (a27): punctuation keeps its natural
+    // position in the em box instead of being centered.
+    // 。、 sit bottom-left, （ hugs the right edge, ） the
+    // left, and っ sits low.
+    // a45: glyphs are 48x48 now (16x16 before); thresholds
+    // below are the old ones x3.
+    auto inkBox = [](uint32_t cp, int& x0, int& y0, int& x1,
+                     int& y1) {
+        x0 = y0 = 48;
+        x1 = y1 = -1;
+        for (int y = 0; y < 48; ++y)
+            for (int x = 0; x < 48; ++x)
+                if (jpGlyphPixel(cp, x, y) > 0) {
+                    x0 = std::min(x0, x);
+                    y0 = std::min(y0, y);
+                    x1 = std::max(x1, x);
+                    y1 = std::max(y1, y);
+                }
+    };
+    int x0, y0, x1, y1;
+    inkBox(0x3002, x0, y0, x1, y1);  // 。
+    CHECK(x1 <= 23 && y0 >= 27);
+    inkBox(0x3001, x0, y0, x1, y1);  // 、
+    CHECK(x1 <= 23 && y0 >= 27);
+    inkBox(0xFF08, x0, y0, x1, y1);  // （
+    CHECK(x0 >= 24);
+    inkBox(0xFF09, x0, y0, x1, y1);  // ）
+    CHECK(x1 <= 23);
+    inkBox(0x3063, x0, y0, x1, y1);  // っ
+    CHECK(y0 >= 12);
+    // a45: out-of-cell glyph reads are rejected, and the
+    // 48px source carries intermediate gray levels (smooth
+    // edges), not just on/off pixels.
+    CHECK(jpGlyphPixel('A', 48, 0) == -1);
+    CHECK(jpGlyphPixel('A', 0, 48) == -1);
+    bool hasGray = false;
+    for (int y = 0; y < 48 && !hasGray; ++y)
+        for (int x = 0; x < 48; ++x) {
+            int v = jpGlyphPixel(0x3042, x, y);  // あ
+            if (v > 0 && v < 255) hasGray = true;
+        }
+    CHECK(hasGray);
+
+    // Rendering: bubbles draw (incl. kanji outside the old UI
+    // subset), frame gate holds, empty view is transparent.
+    ChatPopupPanel panel;
+    ChatPopupView v;
+    v.now = 100;
+    v.seconds = 8;
+    v.language = Language::Japanese;
+    v.museName = "MyMuse";
+    v.entries = {{"user", "猫と龍の話をしよう", 99, 99},
+                 {"muse", "いいね、聞かせて。", 99.5, 99.5}};
+    CHECK(panel.render(v));
+    CHECK(!panel.render(v));
+    int opaque = 0;
+    for (int i = 0; i < ChatPopupPanel::kWidth *
+                            ChatPopupPanel::kHeight;
+         ++i)
+        if (panel.data()[i * 4 + 3] > 200) ++opaque;
+    CHECK(opaque > 10000);
+    v.entries.clear();
+    CHECK(panel.render(v));
+    opaque = 0;
+    for (int i = 0; i < ChatPopupPanel::kWidth *
+                            ChatPopupPanel::kHeight;
+         ++i)
+        if (panel.data()[i * 4 + 3] > 0) ++opaque;
+    CHECK(opaque == 0);
+
+    // a28: Latin-only chat text renders differently in
+    // Japanese mode (embedded face) vs English mode (5x7
+    // pixel font), even with no Japanese characters present.
+    {
+        ChatPopupPanel latinPanel;
+        ChatPopupView lv;
+        lv.now = 100;
+        lv.seconds = 8;
+        lv.museName = "MyMuse";
+        lv.entries = {{"muse", "WebView2 UI a28", 99, 99}};
+        lv.language = Language::English;
+        CHECK(latinPanel.render(lv));
+        std::vector<uint8_t> enFrame(
+            latinPanel.data(),
+            latinPanel.data() + ChatPopupPanel::kWidth *
+                                    ChatPopupPanel::kHeight * 4);
+        lv.language = Language::Japanese;
+        CHECK(latinPanel.render(lv));
+        CHECK(std::memcmp(enFrame.data(), latinPanel.data(),
+                          enFrame.size()) != 0);
+        CHECK(!latinPanel.render(lv));
+    }
+
+    // a26: long entries collapse to 3 lines (4th line onward
+    // hidden), the arrow expands to the full text, and
+    // collapsing folds back to 3 lines.
+    {
+        std::string longJa;
+        for (int i = 0; i < 12; ++i)
+            longJa += "これは長い返答のテストです。";
+        ChatPopupView lv;
+        lv.now = 100;
+        lv.seconds = 8;
+        lv.language = Language::Japanese;
+        lv.entries = {{"muse", longJa, 99, 99, false}};
+        auto layout = chatPopupLayout(lv);
+        CHECK(layout.size() == 1);
+        CHECK(layout[0].expandable);
+        CHECK(!layout[0].expanded);
+        CHECK(layout[0].lines.size() == 3);  // exactly 3 lines
+        int collapsedH = layout[0].h;
+        // Arrow hit-test: centre hits, bubble body misses.
+        int ax = layout[0].arrowX + layout[0].arrowW / 2;
+        int ay = layout[0].arrowY + layout[0].arrowH / 2;
+        CHECK(ChatPopupPanel::hitTestArrow(lv, ax, ay) == 0);
+        CHECK(ChatPopupPanel::hitTestArrow(
+                  lv, layout[0].x + 30, layout[0].y + 40) == -1);
+        // Expanded: every line shows, bubble grows upward
+        // (bottom edge stays put, top moves up).
+        lv.entries[0].expanded = true;
+        auto layout2 = chatPopupLayout(lv);
+        CHECK(layout2.size() == 1);
+        CHECK(layout2[0].expanded);
+        CHECK(layout2[0].lines.size() > 3);
+        CHECK(layout2[0].h > collapsedH);
+        CHECK(layout2[0].y + layout2[0].h ==
+              layout[0].y + layout[0].h);
+        CHECK(layout2[0].y >= 4);
+        // Short entries get no arrow.
+        lv.entries = {{"muse", "short", 99, 99, false}};
+        auto layout3 = chatPopupLayout(lv);
+        CHECK(layout3.size() == 1);
+        CHECK(!layout3[0].expandable);
+        CHECK(ChatPopupPanel::hitTestArrow(lv, ax, ay) == -1);
+        // Rendering both forms changes pixels (arrow drawn).
+        ChatPopupPanel lp;
+        lv.entries = {{"muse", longJa, 99, 99, false}};
+        CHECK(lp.render(lv));
+        lv.entries[0].expanded = true;
+        lv.hoverEntry = 0;
+        CHECK(lp.render(lv));
+    }
+    // a26: keep-expanded pins an expanded entry past its
+    // display seconds; collapsing restarts the timer. With
+    // keep-expanded off, expanded entries expire normally.
+    {
+        ChatLogPopups pin;
+        pin.setSeconds(8);
+        pin.setKeepExpanded(true);
+        pin.update({}, 0);
+        pin.update({{"muse", "long reply"}}, 1);
+        CHECK(pin.entries().size() == 1);
+        CHECK(!pin.toggleExpanded(5, 2));  // out of range
+        CHECK(pin.toggleExpanded(0, 2));
+        CHECK(pin.entries()[0].expanded);
+        CHECK(!pin.expire(100));  // pinned: never expires
+        CHECK(pin.entries().size() == 1);
+        // New messages do not evict the pinned entry.
+        pin.update({{"muse", "long reply"}, {"user", "a"},
+                    {"muse", "b"}, {"user", "c"}},
+                   101);
+        bool stillThere = false;
+        for (const auto& e : pin.entries())
+            if (e.text == "long reply" && e.expanded)
+                stillThere = true;
+        CHECK(stillThere);
+        // Collapse: timer restarts from the collapse moment.
+        size_t idx = 0;
+        for (size_t i = 0; i < pin.entries().size(); ++i)
+            if (pin.entries()[i].text == "long reply") idx = i;
+        CHECK(pin.toggleExpanded(idx, 200));
+        CHECK(!pin.entries()[idx].expanded);
+        pin.expire(207.9);  // other entries may expire here
+        bool survived = false;
+        for (const auto& e : pin.entries())
+            if (e.text == "long reply") survived = true;
+        CHECK(survived);  // timer restarted at collapse (200+8)
+        CHECK(pin.expire(208.0));
+        survived = false;
+        for (const auto& e : pin.entries())
+            if (e.text == "long reply") survived = true;
+        CHECK(!survived);
+        // Keep-expanded off: expanded still expires.
+        ChatLogPopups nopin;
+        nopin.setSeconds(8);
+        nopin.setKeepExpanded(false);
+        nopin.update({}, 0);
+        nopin.update({{"muse", "long reply"}}, 1);
+        CHECK(nopin.toggleExpanded(0, 2));
+        CHECK(nopin.expire(9.0));
+        CHECK(nopin.entries().empty());
+    }
+
+    // a43: chat-log text size (small = pre-a43 geometry).
+    {
+        CHECK(parseChatLogFontSize("small") ==
+              ChatLogFontSize::Small);
+        CHECK(parseChatLogFontSize("medium") ==
+              ChatLogFontSize::Medium);
+        CHECK(parseChatLogFontSize("large") ==
+              ChatLogFontSize::Large);
+        CHECK(parseChatLogFontSize("") == ChatLogFontSize::Small);
+        CHECK(parseChatLogFontSize("bogus") ==
+              ChatLogFontSize::Small);
+        CHECK(std::string(chatLogFontSizeCode(
+                  ChatLogFontSize::Medium)) == "medium");
+        CHECK(chatFontMetrics(ChatLogFontSize::Small).textScale == 2);
+        CHECK(chatFontMetrics(ChatLogFontSize::Medium).textScale == 3);
+        CHECK(chatFontMetrics(ChatLogFontSize::Large).textScale == 4);
+        // Bigger text wraps to more lines at the same width.
+        std::string text;
+        for (int i = 0; i < 10; ++i)
+            text += "これは文字サイズのテストです。";
+        auto wSmall = wrapChatText(text, 568, 30, Language::Japanese,
+                                   ChatLogFontSize::Small);
+        auto wLarge = wrapChatText(text, 568, 30, Language::Japanese,
+                                   ChatLogFontSize::Large);
+        CHECK(wLarge.size() > wSmall.size());
+        // Layout: collapsed stays 3 lines, bubble grows with
+        // the font; expanded large still fits the strip.
+        ChatPopupView fv;
+        fv.now = 100;
+        fv.seconds = 8;
+        fv.language = Language::Japanese;
+        fv.entries = {{"muse", text, 99, 99, false}};
+        int prevH = 0;
+        for (ChatLogFontSize size :
+             {ChatLogFontSize::Small, ChatLogFontSize::Medium,
+              ChatLogFontSize::Large}) {
+            fv.fontSize = size;
+            auto lay = chatPopupLayout(fv);
+            CHECK(lay.size() == 1);
+            CHECK(lay[0].expandable);
+            CHECK(lay[0].lines.size() == 3);
+            CHECK(lay[0].h > prevH);
+            prevH = lay[0].h;
+            CHECK(ChatPopupPanel::hitTestArrow(
+                      fv, lay[0].arrowX + lay[0].arrowW / 2,
+                      lay[0].arrowY + lay[0].arrowH / 2) == 0);
+        }
+        fv.fontSize = ChatLogFontSize::Large;
+        fv.entries[0].expanded = true;
+        auto layBig = chatPopupLayout(fv);
+        CHECK(layBig.size() == 1);
+        CHECK(layBig[0].y >= 4);
+        CHECK(layBig[0].lines.size() > 3);
+        // Rendering differs per size.
+        ChatPopupPanel fp;
+        fv.entries[0].expanded = false;
+        fv.fontSize = ChatLogFontSize::Small;
+        CHECK(fp.render(fv));
+        fv.fontSize = ChatLogFontSize::Medium;
+        CHECK(fp.render(fv));
+        fv.fontSize = ChatLogFontSize::Large;
+        CHECK(fp.render(fv));
+        CHECK(!fp.render(fv));
+    }
+
+    // a44: chat-log popup size (medium = pre-a44 size, the
+    // default), independent of the text size.
+    {
+        CHECK(parseChatLogPopupSize("small") ==
+              ChatLogPopupSize::Small);
+        CHECK(parseChatLogPopupSize("medium") ==
+              ChatLogPopupSize::Medium);
+        CHECK(parseChatLogPopupSize("large") ==
+              ChatLogPopupSize::Large);
+        CHECK(parseChatLogPopupSize("") ==
+              ChatLogPopupSize::Medium);
+        CHECK(parseChatLogPopupSize("bogus") ==
+              ChatLogPopupSize::Medium);
+        CHECK(std::string(chatLogPopupSizeCode(
+                  ChatLogPopupSize::Medium)) == "medium");
+        CHECK(chatLogPopupScale(ChatLogPopupSize::Medium) ==
+              1.0f);
+        CHECK(chatLogPopupScale(ChatLogPopupSize::Small) < 1.0f);
+        CHECK(chatLogPopupScale(ChatLogPopupSize::Large) > 1.0f);
+        CHECK(chatLogPopupWidthMeters(
+                  0.20f, ChatLogPopupSize::Medium) == 0.20f);
+        CHECK(chatLogPopupWidthMeters(
+                  0.20f, ChatLogPopupSize::Small) < 0.20f);
+        CHECK(chatLogPopupWidthMeters(
+                  0.20f, ChatLogPopupSize::Large) > 0.20f);
+        CHECK(Config{}.chatLogPopupSize ==
+              ChatLogPopupSize::Medium);
+        // a45: texture size follows the popup size at a
+        // constant pixels-per-meter, so glyphs keep their
+        // physical size when only the popup size changes.
+        CHECK(chatPopupTextureWidth(ChatLogPopupSize::Medium) ==
+              ChatPopupPanel::kWidth);
+        CHECK(chatPopupTextureHeight(ChatLogPopupSize::Medium) ==
+              ChatPopupPanel::kHeight);
+        CHECK(chatPopupTextureWidth(ChatLogPopupSize::Small) <
+              ChatPopupPanel::kWidth);
+        CHECK(chatPopupTextureWidth(ChatLogPopupSize::Large) >
+              ChatPopupPanel::kWidth);
+        for (ChatLogPopupSize ps :
+             {ChatLogPopupSize::Small, ChatLogPopupSize::Medium,
+              ChatLogPopupSize::Large}) {
+            float ppm = chatPopupTextureWidth(ps) /
+                        chatLogPopupWidthMeters(0.20f, ps);
+            CHECK(std::fabs(ppm - ChatPopupPanel::kWidth / 0.20f) <
+                  20.0f);
+        }
+        // Every text-size x popup-size combination lays out
+        // inside the strip and renders.
+        std::string text;
+        for (int i = 0; i < 10; ++i)
+            text += "これはポップアップのテストです。";
+        for (ChatLogFontSize fs :
+             {ChatLogFontSize::Small, ChatLogFontSize::Medium,
+              ChatLogFontSize::Large}) {
+            for (ChatLogPopupSize ps :
+                 {ChatLogPopupSize::Small,
+                  ChatLogPopupSize::Medium,
+                  ChatLogPopupSize::Large}) {
+                ChatPopupView v;
+                v.now = 100;
+                v.seconds = 8;
+                v.language = Language::Japanese;
+                v.fontSize = fs;
+                v.popupSize = ps;
+                v.entries = {{"muse", text, 99, 99, true}};
+                auto lay = chatPopupLayout(v);
+                CHECK(lay.size() == 1);
+                CHECK(lay[0].y >= 4);
+                CHECK(lay[0].y + lay[0].h <=
+                      chatPopupTextureHeight(ps));
+                CHECK(lay[0].x + lay[0].w <=
+                      chatPopupTextureWidth(ps));
+                ChatPopupPanel panel;
+                CHECK(panel.render(v));
+                CHECK(panel.width() == chatPopupTextureWidth(ps));
+                CHECK(panel.height() ==
+                      chatPopupTextureHeight(ps));
+                CHECK(!panel.render(v));
+            }
+        }
+        // a45 independence: at a fixed text size, a larger
+        // popup is a wider bubble fitting more text per line
+        // (fewer wrapped lines), while the glyph metrics are
+        // untouched; at a fixed popup size, a larger text
+        // size wraps to more lines in the same bubble width.
+        {
+            ChatPopupView v;
+            v.now = 100;
+            v.seconds = 8;
+            v.language = Language::Japanese;
+            v.fontSize = ChatLogFontSize::Medium;
+            v.entries = {{"muse", text, 99, 99, true}};
+            v.popupSize = ChatLogPopupSize::Small;
+            auto layS = chatPopupLayout(v);
+            v.popupSize = ChatLogPopupSize::Large;
+            auto layL = chatPopupLayout(v);
+            CHECK(layS.size() == 1 && layL.size() == 1);
+            CHECK(layL[0].w > layS[0].w);
+            CHECK(layL[0].lines.size() < layS[0].lines.size());
+            v.popupSize = ChatLogPopupSize::Medium;
+            v.fontSize = ChatLogFontSize::Small;
+            auto layFs = chatPopupLayout(v);
+            v.fontSize = ChatLogFontSize::Large;
+            auto layFl = chatPopupLayout(v);
+            CHECK(layFs[0].w == layFl[0].w);
+            CHECK(layFl[0].lines.size() > layFs[0].lines.size());
+            CHECK(layFl[0].h > layFs[0].h);
+            // Collapsed stays 3 lines at every combination,
+            // and the arrow hit-test follows the layout.
+            v.entries[0].expanded = false;
+            for (ChatLogFontSize fs :
+                 {ChatLogFontSize::Small, ChatLogFontSize::Medium,
+                  ChatLogFontSize::Large})
+                for (ChatLogPopupSize ps :
+                     {ChatLogPopupSize::Small,
+                      ChatLogPopupSize::Medium,
+                      ChatLogPopupSize::Large}) {
+                    v.fontSize = fs;
+                    v.popupSize = ps;
+                    auto lay = chatPopupLayout(v);
+                    CHECK(lay.size() == 1);
+                    CHECK(lay[0].lines.size() == 3);
+                    CHECK(ChatPopupPanel::hitTestArrow(
+                              v, lay[0].arrowX + lay[0].arrowW / 2,
+                              lay[0].arrowY + lay[0].arrowH / 2) ==
+                          0);
+                }
+        }
+        // Display tab: popup-size buttons hit-test on the
+        // display tab only, and the preview changes with it.
+        DashboardView dv;
+        dv.language = Language::Japanese;
+        dv.tab = SettingsTab::Display;
+        auto hitPopup = [&](DashboardButton want) {
+            for (int y = 0; y < DashboardPanel::kHeight; y += 2)
+                for (int x = 0; x < DashboardPanel::kWidth;
+                     x += 2)
+                    if (DashboardPanel::hitTest(x, y, dv.tab) == want)
+                        return true;
+            return false;
+        };
+        CHECK(hitPopup(DashboardButton::ChatPopupSmall));
+        CHECK(hitPopup(DashboardButton::ChatPopupMedium));
+        CHECK(hitPopup(DashboardButton::ChatPopupLarge));
+        dv.tab = SettingsTab::Call;
+        CHECK(!hitPopup(DashboardButton::ChatPopupLarge));
+        dv.tab = SettingsTab::Display;
+        DashboardPanel dp;
+        dv.chatLogPopupSize = ChatLogPopupSize::Small;
+        CHECK(dp.render(dv));
+        dv.chatLogPopupSize = ChatLogPopupSize::Medium;
+        CHECK(dp.render(dv));
+        dv.chatLogPopupSize = ChatLogPopupSize::Large;
+        CHECK(dp.render(dv));
+        CHECK(!dp.render(dv));
+    }
+
+    // Config round-trip: enabled/seconds + chat selector keys.
+    const char* path = "muse_voice_test_chatlog.cfg";
+    {
+        FILE* f = std::fopen(path, "w");
+        std::fputs("chat_log_enabled = false\n"
+                   "chat_log_seconds = 15\n"
+                   "chat_log_keep_expanded = false\n"
+                   "chat_log_font_size = large\n"
+                   "chat_log_popup_size = large\n"
+                   "browser_chat_selector = #transcript\n"
+                   "browser_detect_chat = false\n",
+                   f);
+        std::fclose(f);
+    }
+    Config cfg;
+    std::string err;
+    CHECK(loadConfig(path, cfg, err));
+    CHECK(!cfg.chatLogEnabled);
+    CHECK(cfg.chatLogSeconds == 15);
+    CHECK(!cfg.chatLogKeepExpanded);
+    CHECK(cfg.chatLogFontSize == ChatLogFontSize::Large);
+    CHECK(cfg.chatLogPopupSize == ChatLogPopupSize::Large);
+    CHECK(cfg.browser.chatSelector == "#transcript");
+    CHECK(!cfg.browser.detectChat);
+    cfg.chatLogEnabled = true;
+    cfg.chatLogSeconds = 20;
+    cfg.chatLogKeepExpanded = true;
+    cfg.chatLogFontSize = ChatLogFontSize::Medium;
+    CHECK(saveSettingsToConfig(path, cfg));
+    Config loaded;
+    CHECK(loadConfig(path, loaded, err));
+    CHECK(loaded.chatLogEnabled);
+    CHECK(loaded.chatLogSeconds == 20);
+    CHECK(loaded.chatLogKeepExpanded);
+    CHECK(loaded.chatLogFontSize == ChatLogFontSize::Medium);
+    std::remove(path);
+    CHECK(defaultConfig().chatLogFontSize ==
+          ChatLogFontSize::Small);
+    CHECK(defaultConfig().chatLogEnabled);
+    CHECK(defaultConfig().chatLogSeconds == kChatLogSecondsDefault);
+    CHECK(defaultConfig().chatLogKeepExpanded);
+
+    // Probe JS carries chat extraction; page-state parsing
+    // reads the chat array (roles sanitized).
+    BrowserConfig bc;
+    bc.chatSelector = "#transcript";
+    std::string js = buildBrowserActionJs("state", bc);
+    CHECK(js.find("chatMessages") != std::string::npos);
+    CHECK(js.find("#transcript") != std::string::npos);
+    CHECK(js.find("detectChat") != std::string::npos);
+    BrowserPageState page;
+    CHECK(parseBrowserPageState(
+        "{\"ok\":true,\"inCall\":true,\"chatSource\":\"dom\","
+        "\"chat\":[{\"role\":\"user\",\"text\":\"hi\"},"
+        "{\"role\":\"muse\",\"text\":\"hello\"},"
+        "{\"role\":\"bogus\",\"text\":\"?\"},"
+        "{\"role\":\"muse\",\"text\":\"\"}]}",
+        page));
+    CHECK(page.chatSource == "dom");
+    CHECK(page.chatMessages.size() == 3);
+    CHECK(page.chatMessages[0].role == "user");
+    CHECK(page.chatMessages[1].text == "hello");
+    CHECK(page.chatMessages[2].role.empty());
+}
+
 int main() {
     testStateMachine();
+    testTalkToggleMode();
     testHotkeyParsing();
     testConfigDefaults();
     testPanelHitTestAndRender();
@@ -1725,11 +3356,15 @@ int main() {
     testSettingsPersistence();
     testLegacyInput();
     testBrowserAdapter();
+    testLogFile();
     testBrowserLaunch();
     testEmbeddedAdapter();
     testUpdater();
     testNaming();
     testBranding();
+    testI18n();
+    testAvatar();
+    testChatLog();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

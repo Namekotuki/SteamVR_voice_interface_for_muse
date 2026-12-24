@@ -1,0 +1,46 @@
+#pragma once
+#include <cstddef>
+#include <string>
+
+namespace muse_voice {
+
+// a34: tee logging to a file. Until a33 the only log was the
+// console, so on-device reports meant copy-pasting a console
+// window (with Japanese mojibake from the console code page).
+// Now every logPrintf() line goes to stdout AND to
+// muse-voice.log next to the executable (UTF-8 with BOM, so
+// it opens correctly in Windows editors and can be attached
+// or pasted as-is). a35 moved the config into the per-user
+// data folder but deliberately kept the log here: it exists
+// to be found and pasted into a report, and the folder the
+// user extracted is easier to reach than hidden AppData.
+// If the exe folder is not writable, the file falls back to
+// the per-user app-data folder (appDataBaseDir()).
+//
+// Rotation: each startup moves the previous run's file to
+// muse-voice.prev.log (one generation kept) and starts
+// fresh; a single run is also capped (kLogMaxBytes) with
+// the same rotation, so the log never grows without bound.
+
+constexpr std::size_t kLogMaxBytes = 5 * 1024 * 1024;
+
+// Previous-generation path for a log file path
+// (".../muse-voice.log" -> ".../muse-voice.prev.log").
+// Pure, unit-tested.
+std::string rotatedLogPath(const std::string& path);
+
+// Start file logging in exeDir ("" = current directory).
+// Returns true when a log file is open. Safe to call once;
+// later calls re-open (rotating the previous file).
+bool initLogFile(const std::string& exeDir);
+// Start file logging at an explicit path (tests).
+bool initLogFileAt(const std::string& path);
+// Full path of the open log file, "" when file logging is off.
+std::string logFilePath();
+void closeLogFile();
+
+// printf-style log line: stdout + log file, thread-safe,
+// flushed immediately (a crash keeps the tail).
+void logPrintf(const char* fmt, ...);
+
+}  // namespace muse_voice

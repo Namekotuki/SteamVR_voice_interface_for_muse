@@ -1,13 +1,50 @@
 #include "muse_voice/config.hpp"
+#include "muse_voice/log.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace muse_voice {
+namespace {
+
+// a35: the config now lives under %LOCALAPPDATA%, whose path
+// is a UTF-8 string here; the ANSI file APIs would mangle
+// non-ASCII user names (the a32 profile-path bug), so open
+// through wide paths on Windows.
+#ifdef _WIN32
+std::filesystem::path fsPath(const std::string& utf8) {
+    if (utf8.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                (int)utf8.size(), nullptr, 0);
+    if (n <= 0) return std::filesystem::path(utf8);
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                        (int)utf8.size(), w.data(), n);
+    return std::filesystem::path(w);
+}
+#else
+std::filesystem::path fsPath(const std::string& utf8) {
+    return std::filesystem::path(utf8);
+}
+#endif
+
+std::ifstream openConfigIn(const std::string& path) {
+    return std::ifstream(fsPath(path));
+}
+
+}  // namespace
 
 const char* defaultAdapterForPlatform(bool windows) {
     return windows ? "embedded" : "browser";
@@ -38,7 +75,7 @@ static std::string trim(const std::string& s) {
 
 bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
     cfg = defaultConfig();
-    std::ifstream in(path);
+    std::ifstream in = openConfigIn(path);
     if (!in) return true;  // missing file => defaults
     std::string line;
     int lineno = 0;
@@ -59,6 +96,18 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             return true;
         };
         if (key == "display_name") cfg.displayName = val;
+        else if (key == "language") cfg.language = parseLanguage(val);
+        else if (key == "talk_mode") cfg.talkMode = parseTalkMode(val);
+        else if (key == "chat_log_enabled")
+            cfg.chatLogEnabled = (val == "true" || val == "1");
+        else if (key == "chat_log_seconds")
+            cfg.chatLogSeconds = clampChatLogSeconds(std::stoi(val));
+        else if (key == "chat_log_keep_expanded")
+            cfg.chatLogKeepExpanded = (val == "true" || val == "1");
+        else if (key == "chat_log_font_size")
+            cfg.chatLogFontSize = parseChatLogFontSize(val);
+        else if (key == "chat_log_popup_size")
+            cfg.chatLogPopupSize = parseChatLogPopupSize(val);
         else if (key == "adapter") cfg.adapter = val;
         // a7: the config key was renamed from input_mode to
         // button_input_mode. a5 defaulted to legacy polling, which
@@ -68,7 +117,7 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         // therefore ignored on purpose; only an explicit new key
         // (written by the dashboard toggle) selects legacy.
         else if (key == "input_mode")
-            std::printf("[muse-voice][config] ignoring legacy "
+            logPrintf("[muse-voice][config] ignoring legacy "
                         "'input_mode = %s' (a7 migration; using "
                         "actionset unless button_input_mode is "
                         "set)\n", val.c_str());
@@ -124,6 +173,17 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.browser.nameSelector = val;
         else if (key == "browser_detect_name")
             cfg.browser.detectName = (val == "true" || val == "1");
+        // a24: connected Muse's avatar image for the top-left
+        // icon (fetched from the page; generic mark fallback).
+        else if (key == "browser_avatar_selector")
+            cfg.browser.avatarSelector = val;
+        else if (key == "browser_detect_avatar")
+            cfg.browser.detectAvatar = (val == "true" || val == "1");
+        // a25: chat transcript reading for the popup.
+        else if (key == "browser_chat_selector")
+            cfg.browser.chatSelector = val;
+        else if (key == "browser_detect_chat")
+            cfg.browser.detectChat = (val == "true" || val == "1");
         else if (key == "browser_start_patterns")
             cfg.browser.startPatterns = val;
         else if (key == "browser_end_patterns")
@@ -142,6 +202,14 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.embedded.showWindow = (val == "true" || val == "1");
         else if (key == "embedded_mic_permission")
             cfg.embedded.micPermission = val;
+        // a32: software rendering by default (blank-window /
+        // GPU-compositing workaround; see embedded_adapter.hpp).
+        else if (key == "embedded_disable_gpu")
+            cfg.embedded.disableGpu = (val == "true" || val == "1");
+        // a38: embedded audio output mute (default false; the
+        // webview is explicitly unmuted at startup).
+        else if (key == "embedded_mute_audio")
+            cfg.embedded.muteAudio = (val == "true" || val == "1");
         // a15 GitHub Releases self-update. Since a16 the default
         // repo is the official public repository; "off"/"none"/
         // empty disables it completely: no network access.
@@ -161,6 +229,14 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         else if (key == "offset_z") cfg.offsetZ = std::stof(val);
         else if (key == "tilt_degrees") cfg.tiltDegrees = std::stof(val);
         else if (key == "start_visible") cfg.startVisible = (val == "true" || val == "1");
+        // a40: own laser pointer (default true; see config.hpp).
+        else if (key == "own_laser")
+            cfg.ownLaser = (val == "true" || val == "1");
+        // a41: own-laser ray angle (clamped to the UI range).
+        else if (key == "laser_pitch_degrees")
+            cfg.laserPitchDegrees = clampLaserPitch(std::stof(val));
+        else if (key == "laser_yaw_degrees")
+            cfg.laserYawDegrees = clampLaserYaw(std::stof(val));
         else if (key == "desktop_settings_window")
             cfg.desktopSettingsWindow = (val == "true" || val == "1");
         else if (key == "wrist_offset_pos_x") { cfg.savedOffset.position.x = std::stof(val); cfg.hasSavedOffset = true; }
@@ -170,7 +246,7 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         else if (key == "wrist_offset_quat_y") cfg.savedOffset.rotation.y = std::stof(val);
         else if (key == "wrist_offset_quat_z") cfg.savedOffset.rotation.z = std::stof(val);
         else if (key == "wrist_offset_quat_w") cfg.savedOffset.rotation.w = std::stof(val);
-        else std::printf("[muse-voice][config] ignoring unknown key '%s'\n", key.c_str());
+        else logPrintf("[muse-voice][config] ignoring unknown key '%s'\n", key.c_str());
     }
     cfg.savedOffset.rotation = cfg.savedOffset.rotation.normalized();
     return true;
@@ -198,7 +274,7 @@ static bool saveKeyValues(const std::string& path,
     // Read existing lines, replace our keys in place, append the rest.
     std::vector<std::string> lines;
     {
-        std::ifstream in(path);
+        std::ifstream in = openConfigIn(path);
         std::string line;
         while (std::getline(in, line)) lines.push_back(line);
     }
@@ -218,7 +294,15 @@ static bool saveKeyValues(const std::string& path,
                             "(saved automatically)");
     for (const auto& [key, val] : kv) lines.push_back(key + " = " + val);
 
-    std::ofstream out(path, std::ios::trunc);
+    // a35: the config folder (per-user data folder) may not
+    // exist yet on first save.
+    {
+        std::error_code ec;
+        std::filesystem::path parent = fsPath(path).parent_path();
+        if (!parent.empty())
+            std::filesystem::create_directories(parent, ec);
+    }
+    std::ofstream out(fsPath(path), std::ios::trunc);
     if (!out) return false;
     for (const std::string& line : lines) out << line << "\n";
     return out.good();
@@ -237,12 +321,32 @@ bool saveOffsetToConfig(const std::string& path, const Transform& offset) {
 
 bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
     return saveKeyValues(path,
-                         {{"adapter", cfg.adapter},
+                         {{"language", languageCode(cfg.language)},
+                          {"talk_mode", talkModeCode(cfg.talkMode)},
+                          {"chat_log_enabled",
+                           cfg.chatLogEnabled ? "true" : "false"},
+                          {"chat_log_seconds",
+                           std::to_string(
+                               clampChatLogSeconds(cfg.chatLogSeconds))},
+                          {"chat_log_keep_expanded",
+                           cfg.chatLogKeepExpanded ? "true" : "false"},
+                          {"chat_log_font_size",
+                           chatLogFontSizeCode(cfg.chatLogFontSize)},
+                          {"chat_log_popup_size",
+                           chatLogPopupSizeCode(cfg.chatLogPopupSize)},
+                          {"adapter", cfg.adapter},
                           {"browser_kind", cfg.browser.kind},
                           {"button_input_mode", cfg.inputMode},
                           {"hand", cfg.hand},
                           {"panel_width_meters", fmtFloat(cfg.panelWidthMeters)},
                           {"start_visible", cfg.startVisible ? "true" : "false"},
+                          {"own_laser", cfg.ownLaser ? "true" : "false"},
+                          {"laser_pitch_degrees",
+                           fmtFloat(clampLaserPitch(
+                               cfg.laserPitchDegrees))},
+                          {"laser_yaw_degrees",
+                           fmtFloat(clampLaserYaw(
+                               cfg.laserYawDegrees))},
                           {"desktop_settings_window",
                            cfg.desktopSettingsWindow ? "true" : "false"}});
 }

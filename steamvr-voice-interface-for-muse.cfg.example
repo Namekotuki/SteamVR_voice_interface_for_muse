@@ -1,7 +1,15 @@
-# SteamVR Voice Interface for Muse config — copy to
-# steamvr-voice-interface-for-muse.cfg next to the executable.
-# (a20: pre-a20 config files are not migrated; start from this
-# example or let the app create defaults on first save.)
+# SteamVR Voice Interface for Muse config.
+# The live config file is
+#   %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\
+#       steamvr-voice-interface-for-muse.cfg
+# (a35; on non-Windows under $XDG_DATA_HOME or
+# ~/.local/share/steamvr-voice-interface-for-muse/).
+# A legacy config next to the executable is copied there on
+# first start. The startup log prints the exact path
+# ("config file: ..."). Use this example as a reference for
+# hand-editing that file, or let the app create defaults on
+# first save.
+# (a20: pre-a20 config files are not migrated.)
 # Lines starting with # are comments. Unknown keys are ignored.
 
 # Connection to Muse web: embedded | browser
@@ -23,6 +31,60 @@
 # EMBEDDED). Delete this line to use the platform default.
 adapter = embedded
 
+# UI language (a21): en | ja. Switches the wrist panel and the
+# settings UI (dashboard / desktop window) between English and
+# Japanese. Also switchable from the settings UI footer
+# (ENGLISH / 日本語 buttons); the choice is saved back here.
+language = en
+
+# Talk button behaviour (a23): hold | toggle
+#   hold   = push-to-talk: mic open while the talk button is
+#            held, muted on release (default).
+#   toggle = each press flips talking on/off; releasing the
+#            button does nothing.
+# Also switchable in the settings UI (bottom row: TALK MODE
+# HOLD / TOGGLE, Japanese: 話し方：長押し／トグル); the
+# choice is saved back here. Explicit
+# mute always wins: muting cancels talking, talk presses do
+# nothing while muted, and unmuting alone does not open the
+# mic -- talk again to reopen it.
+talk_mode = hold
+
+# Chat-log popup above the wrist panel (a25): new chat
+# messages pop up in bubbles above the panel and fade out
+# after chat_log_seconds (3-60, default 8) from their last
+# update. Also switchable in the settings UI (CHAT LOG row:
+# on/off and -/+ seconds presets); saved back here.
+# a26: a long entry collapses to 3 lines; the arrow at the
+# bottom of its bubble expands it to the full text (tap
+# again to fold back). While expanded, the entry does not
+# expire when chat_log_keep_expanded is true (default);
+# collapsing restarts its display timer.
+chat_log_enabled = true
+chat_log_seconds = 8
+chat_log_keep_expanded = true
+# a43: chat-log text size: small (default, the pre-a43 size) |
+# medium | large. Also switchable in the settings UI (Display
+# tab, with a live preview of the bubbles); saved back here.
+chat_log_font_size = small
+# a44: chat-log popup size (the popup overlay itself, in VR):
+# small (0.8x panel width) | medium (default, 1.0x = the
+# pre-a44 size) | large (1.25x). Since a45 this changes only
+# the bubble area (characters per line / expanded lines);
+# glyph size is decided by chat_log_font_size alone. Also
+# switchable in the settings UI (Display tab, reflected in
+# the preview); saved back here.
+chat_log_popup_size = medium
+# Transcript reading from the Muse web page (shared by both
+# connections, only while in a call, never during login
+# wait). If the heuristic scan misses, point this at the
+# transcript container element (CSS selector); the settings
+# UI / log show "CHAT: n MSG (DOM)" or
+# "CHAT: NONE (CAPTION ONLY)" (live caption fallback).
+# browser_chat_selector =
+# browser_detect_chat = false stops transcript reading.
+browser_detect_chat = true
+
 # Display name of your Muse in the UI (a17). Empty / auto =
 # detect it from the Muse web page (either connection;
 # e.g. a "talk to <name>" button or the page title), falling
@@ -34,6 +96,17 @@ display_name = auto
 # page detection off entirely.
 # browser_name_selector =
 browser_detect_name = true
+# Avatar icon (a24): once connected, the top-left icon switches
+# from the generic Muse mark to your Muse's own avatar image,
+# fetched from the Muse web page (each Muse's design differs;
+# nothing is bundled). If it cannot be found/fetched, the
+# generic mark stays and the reason is logged / shown in the
+# settings UI (AVATAR: NOT FOUND / FETCH FAILED ...). If
+# detection misses it, point this at the element that is or
+# contains the avatar image (CSS selector):
+# browser_avatar_selector =
+# browser_detect_avatar = false turns avatar fetching off.
+browser_detect_avatar = true
 
 # Browser connection settings (adapter = browser; the page-
 # control settings are shared with the embedded connection).
@@ -68,12 +141,15 @@ browser_auto_launch = true
 # it escalates to a recovery profile/port (sign-in required).
 browser_max_launch_attempts = 5
 browser_relaunch_cooldown_seconds = 20
-# Push-to-talk emulation: mute = unmute while held, mute on release.
-# none = ignore push-to-talk in the browser.
+# Talk emulation via the Muse web UI mute button: mute =
+# unmute while talking (held, or toggled on with talk_mode =
+# toggle), mute when not talking. none = ignore talk in the
+# browser.
 browser_ptt_mode = mute
 # a13: in PTT mode a freshly opened call starts muted, and the
-# app keeps enforcing the desired mic state (muted unless talk
-# is held / explicitly unmuted). Set false to enter calls open.
+# app keeps enforcing the desired mic state (muted unless
+# talking; a23: explicit unmute alone no longer opens it).
+# Set false to enter calls open.
 browser_start_muted = true
 # Page-state probe cadence (a9). While the sign-in form is shown the
 # app backs off to browser_login_poll_seconds (never under 5)
@@ -89,31 +165,62 @@ browser_login_poll_seconds = 10
 # browser_mute_selector =
 # browser_unmute_selector =
 # browser_caption_selector =
-# Comma-separated lowercase substrings matched against button
-# aria-label / title / text.
-# browser_start_patterns = start voice,voice chat,talk to,call
-# browser_end_patterns = end call,hang up,end conversation
+# Comma-separated label patterns matched against button
+# aria-label / title / text. Matching is scored (exact label >
+# prefix > mention; English needs word boundaries) and only
+# control-shaped elements are candidates, so chat message
+# cards whose body mentions e.g. ミュート are never clicked
+# (a34). If nothing matches, nothing is clicked and the log
+# prints not-found:<action> with the candidate button list.
+# browser_start_patterns = start voice,voice chat,talk to,call,通話
+# browser_end_patterns = end call,hang up,end conversation,通話を終了
 # browser_mute_patterns = mute,ミュート,マイクをオフ,mic off
-# browser_unmute_patterns = unmute,ミュートを解除,解除,マイクをオン,mic on
-# (defaults already include these and more; the console log prints
-# the visible button labels during a call if lookup ever fails)
+# browser_unmute_patterns = unmute,ミュートを解除,マイクをオン,mic on
+# (defaults already include these and more; see muse-voice.log
+# next to the exe for the candidate list if lookup ever fails)
 
 # Embedded connection settings (adapter = embedded, a14).
 # embedded_profile_dir = (default:
 #                         %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\
 #                         embedded-profile; separate sign-in. Pre-a20
 #                         profiles are not migrated.)
+# a42: the embedded page lives in the desktop settings
+# window's Browser tab (separate-window mode is a session
+# toggle on that tab). true = surface that tab at startup
+# for sign-in; false = start parked (call/audio still work,
+# open the Browser tab when needed).
 embedded_show_window = true
 # Microphone permission for the Muse origin:
-#   prompt = WebView2 permission prompt in the embedded window
 #   allow  = auto-allow mic for the Muse origin only
+#            (default since a36; also written into the
+#            profile at startup, so a previously saved deny
+#            does not silently block getUserMedia)
+#   prompt = WebView2 permission prompt in the embedded window
+#            (note: the window is on the desktop while you
+#            are in VR, and a dismissed prompt is saved)
 #   deny   = always deny (voice will not work)
-embedded_mic_permission = prompt
+embedded_mic_permission = allow
+# Software rendering for the embedded browser (a32). A blank
+# white embedded window with the browser process alive is a
+# known GPU-compositing failure on some Windows/driver combos;
+# the sign-in/voice page does not need GPU acceleration.
+# Set false to re-enable GPU rendering.
+embedded_disable_gpu = true
+# Mute the embedded browser's audio output (a38). Default
+# false: the webview is explicitly unmuted at startup and
+# the document-audio state is logged (audio output: ...).
+# If the log says audio is playing but nothing is heard in
+# the headset, the sound is going to another Windows output
+# device (WebView2 cannot select the output device); check
+# the Windows default output / SteamVR audio device.
+embedded_mute_audio = false
 
 # Windows desktop settings window (a8, Windows PC only; omitted in a
-# future Steam Frame standalone build). Same UI as the SteamVR
-# dashboard. Closing it only hides it; reopen from the tray icon or
-# the dashboard DESKTOP UI button.
+# future Steam Frame standalone build). Same tabbed UI as the
+# SteamVR dashboard (a42); its Browser tab hosts the embedded
+# browser page. Closing it only hides it (the page is parked
+# offscreen, call/audio continue); reopen from the tray icon or
+# the dashboard Other tab.
 desktop_settings_window = true
 
 # GitHub Releases self-update (a15, default repo since a16).
@@ -145,13 +252,40 @@ update_asset_pattern = steamvr-voice-interface-for-muse-win64-*.zip
 # old "input_mode = legacy" line from a5/a6 is ignored on purpose.
 button_input_mode = actionset
 
+# Own laser pointer (a40, default true): the wrist panel and
+# chat-log popup are pointed at with a beam the app draws
+# itself (right trigger / grip clicks), instead of SteamVR's
+# laser-mouse mode. SteamVR laser-mouse mode made the
+# conversation buttons (push-to-talk / mute) go inactive
+# whenever the panel was aimed at, and its laser only appears
+# on SteamVR's terms. Set false to restore the old SteamVR
+# laser behaviour. Also switchable in the settings UI footer
+# (OWN LASER: ON/OFF); saved back here.
+own_laser = true
+
+# Own-laser ray angle (a41), degrees relative to the
+# controller pose. SteamVR's laser does not leave along the
+# raw controller axis; it is pitched down from it, so the
+# default pitch is -40 (positive = ray up, negative = down).
+# Yaw positive = ray right. Adjustable in the settings UI
+# bottom row (LASER ANGLE pitch/yaw -/+ and RESET); saved
+# back here. Ranges: pitch -70..+30, yaw -30..+30.
+laser_pitch_degrees = -40
+laser_yaw_degrees = 0
+
 # Which wrist the panel follows: left | right
 hand = left
 
 # Panel size and placement relative to the controller (tune on device).
-panel_width_meters = 0.32
+# a43: default width is 0.20 m (was 0.32). A saved value here
+# wins; placement reset in the UI returns to 0.20.
+panel_width_meters = 0.20
+# a23: default offset_y raised 0.04 -> 0.09 so the panel sits
+# a little above the controller instead of overlapping it.
+# Explicit offset_* lines here win over the built-in default,
+# and a saved wrist_offset_* (grabbed position) wins over both.
 offset_x = 0.0
-offset_y = 0.04
+offset_y = 0.09
 offset_z = 0.02
 tilt_degrees = -55
 

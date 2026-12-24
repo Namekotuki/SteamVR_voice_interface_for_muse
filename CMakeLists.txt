@@ -23,6 +23,8 @@ endif()
 
 # ---- Platform-independent core (Windows / Linux / SteamOS ARM64) ----
 add_library(steamvr_voice_interface_for_muse_core STATIC
+  src/log.cpp
+  src/avatar.cpp
   src/branding.cpp
   src/naming.cpp
   src/state.cpp
@@ -32,7 +34,10 @@ add_library(steamvr_voice_interface_for_muse_core STATIC
   src/embedded_adapter.cpp
   src/json.cpp
   src/config.cpp
+  src/i18n.cpp
+  src/jp_font.cpp
   src/panel.cpp
+  src/chat_log.cpp
   src/dashboard.cpp
   src/placement.cpp
   src/legacy_input.cpp
@@ -72,6 +77,23 @@ if(MUSE_VOICE_WITH_WEBVIEW2)
   target_sources(steamvr_voice_interface_for_muse_core PRIVATE src/embedded_webview2.cpp)
   target_include_directories(steamvr_voice_interface_for_muse_core PRIVATE "${_wv2_inc}")
   target_compile_definitions(steamvr_voice_interface_for_muse_core PRIVATE MUSE_VOICE_HAVE_WEBVIEW2)
+  # a33: the WebView2 loader rejects environment creation with
+  # E_INVALIDARG when TargetCompatibleBrowserVersion is null or
+  # unparseable. The official default (WebView2EnvironmentOptions.h,
+  # which needs WRL and so cannot be included under MinGW) is the
+  # runtime version matching the SDK; extract it from the SDK
+  # header so the hand-written EnvOptions can return it.
+  set(_wv2_opts_h "${_wv2_inc}/WebView2EnvironmentOptions.h")
+  if(EXISTS "${_wv2_opts_h}")
+    file(STRINGS "${_wv2_opts_h}" _wv2_ver_line
+         REGEX "CORE_WEBVIEW_TARGET_PRODUCT_VERSION")
+    string(REGEX MATCH "L\"([0-9.]+)\"" _wv2_ver_match "${_wv2_ver_line}")
+    if(CMAKE_MATCH_1)
+      message(STATUS "WebView2 target compatible version: ${CMAKE_MATCH_1}")
+      target_compile_definitions(steamvr_voice_interface_for_muse_core
+        PRIVATE MUSE_VOICE_WEBVIEW2_TARGET_VERSION="${CMAKE_MATCH_1}")
+    endif()
+  endif()
   target_link_libraries(steamvr_voice_interface_for_muse_core PUBLIC ole32)
   if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     # Cross-compiling from a case-sensitive filesystem: the SDK

@@ -2,8 +2,9 @@
   "applications": [
     {
       "app_key": "com.namekotuki.steamvr-voice-interface-for-muse",
-      "binary_path_linux": "steamvr-voice-interface-for-muse",
-      "binary_path_windows": "steamvr-voice-interface-for-muse.exe",
+      "action_manifest_path": "input/actions.json",
+      "binary_path_linux": "../steamvr-voice-interface-for-muse",
+      "binary_path_windows": "../steamvr-voice-interface-for-muse.exe",
       "is_dashboard_overlay": true,
       "launch_type": "binary",
       "strings": {

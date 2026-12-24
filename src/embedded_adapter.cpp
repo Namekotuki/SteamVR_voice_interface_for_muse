@@ -1,4 +1,5 @@
 #include "muse_voice/embedded_adapter.hpp"
+#include "muse_voice/log.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -14,13 +15,7 @@ std::string lowerCopy(std::string s) {
     return s;
 }
 
-// "https://muse.ai/path" -> "https://muse.ai"
-std::string originOf(const std::string& url) {
-    size_t scheme = url.find("://");
-    if (scheme == std::string::npos) return "";
-    size_t slash = url.find('/', scheme + 3);
-    return lowerCopy(url.substr(0, slash));
-}
+// (originOf lives below as embeddedOriginOf, a36.)
 
 std::string asciiUpperTruncate(const std::string& s, size_t maxLen) {
     std::string out;
@@ -48,6 +43,13 @@ std::string unwrapExecuteScriptResult(const std::string& json) {
     return v.str;
 }
 
+std::string embeddedOriginOf(const std::string& url) {
+    size_t scheme = url.find("://");
+    if (scheme == std::string::npos) return "";
+    size_t slash = url.find('/', scheme + 3);
+    return lowerCopy(url.substr(0, slash));
+}
+
 EmbeddedPermission embeddedPermissionDecision(
     int permissionKind, const std::string& uri,
     const std::string& museUrl, const std::string& micPermission) {
@@ -60,17 +62,19 @@ EmbeddedPermission embeddedPermissionDecision(
     if (mode != "allow") return EmbeddedPermission::Default;
     // Auto-allow is scoped to the configured Muse origin only,
     // so a stray page in the embedded window can never inherit it.
-    std::string want = originOf(museUrl);
-    if (want.empty() || originOf(uri) != want)
+    std::string want = embeddedOriginOf(museUrl);
+    if (want.empty() || embeddedOriginOf(uri) != want)
         return EmbeddedPermission::Default;
     return EmbeddedPermission::Allow;
 }
 
-std::string buildEmbeddedActionJs(const std::string& action,
-                                  const BrowserConfig& cfg) {
+namespace {
+// Wraps a probe/fetch script so its settled JSON string lands
+// in window.__museVoiceResult for the host to poll.
+std::string wrapEmbeddedScript(const std::string& script) {
     return "(function(){window.__museVoiceResult=null;"
            "try{Promise.resolve(" +
-           buildBrowserActionJs(action, cfg) +
+           script +
            ").then(function(v){window.__museVoiceResult=v;},"
            "function(e){window.__museVoiceResult=JSON.stringify("
            "{ok:false,detail:'js-error:'+e,loginLikely:false,"
@@ -83,6 +87,171 @@ std::string buildEmbeddedActionJs(const std::string& action,
            "title:'',url:location.href,muteLabel:'',unmuteLabel:'',"
            "endLabel:'',buttons:''});}"
            "return 'pending';})()";
+}
+}  // namespace
+
+std::string buildEmbeddedActionJs(const std::string& action,
+                                  const BrowserConfig& cfg) {
+    return wrapEmbeddedScript(buildBrowserActionJs(action, cfg));
+}
+
+std::string buildEmbeddedAvatarFetchJs(const std::string& url) {
+    return wrapEmbeddedScript(buildBrowserAvatarFetchJs(url));
+}
+
+double embeddedScriptTimeoutSeconds(bool avatarFetch) {
+    // Probe/click scripts settle in well under a second (the
+    // click path waits 400-900 ms in-page); the avatar fetch
+    // has its own 5 s in-page timeout. Budgets sit above both.
+    return avatarFetch ? 8.0 : 3.0;
+}
+
+bool embeddedScriptTimedOut(double startedSeconds,
+                            double nowSeconds, bool avatarFetch) {
+    return nowSeconds - startedSeconds >
+           embeddedScriptTimeoutSeconds(avatarFetch);
+}
+
+
+// --- a32 white-screen diagnosis/recovery helpers ---
+
+std::string embeddedSanitizeUrlForLog(const std::string& url) {
+    std::string out = url;
+    size_t cut = out.find_first_of("?#");
+    if (cut != std::string::npos) out = out.substr(0, cut);
+    // Drop userinfo (scheme://user:pass@host -> scheme://host).
+    size_t scheme = out.find("://");
+    if (scheme != std::string::npos) {
+        size_t at = out.find('@', scheme + 3);
+        size_t slash = out.find('/', scheme + 3);
+        if (at != std::string::npos &&
+            (slash == std::string::npos || at < slash))
+            out = out.substr(0, scheme + 3) + out.substr(at + 1);
+    }
+    if (out.size() > 160) out = out.substr(0, 160) + "...";
+    return out;
+}
+
+std::string embeddedWebErrorName(int webErrorStatus) {
+    // COREWEBVIEW2_WEB_ERROR_STATUS (WebView2.h), in order.
+    static const char* kNames[] = {
+        "UNKNOWN",
+        "CERTIFICATE_COMMON_NAME_IS_INCORRECT",
+        "CERTIFICATE_EXPIRED",
+        "CLIENT_CERTIFICATE_CONTAINS_ERRORS",
+        "CERTIFICATE_REVOKED",
+        "CERTIFICATE_IS_INVALID",
+        "SERVER_UNREACHABLE",
+        "TIMEOUT",
+        "ERROR_HTTP_INVALID_SERVER_RESPONSE",
+        "CONNECTION_ABORTED",
+        "CONNECTION_RESET",
+        "DISCONNECTED",
+        "CANNOT_CONNECT",
+        "HOST_NAME_NOT_RESOLVED",
+        "OPERATION_CANCELED",
+        "REDIRECT_FAILED",
+        "UNEXPECTED_ERROR",
+        "VALID_AUTHENTICATION_CREDENTIALS_REQUIRED",
+        "VALID_PROXY_AUTHENTICATION_REQUIRED",
+    };
+    if (webErrorStatus >= 0 &&
+        webErrorStatus < (int)(sizeof(kNames) / sizeof(kNames[0])))
+        return kNames[webErrorStatus];
+    return "UNKNOWN(" + std::to_string(webErrorStatus) + ")";
+}
+
+namespace {
+std::string htmlEscape(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&#39;"; break;
+            default: out += c; break;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+std::string embeddedErrorPageHtml(const std::string& url,
+                                  const std::string& reason) {
+    std::string u = htmlEscape(url);
+    std::string r = htmlEscape(reason);
+    return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+           "<title>SteamVR Voice Interface for Muse</title>"
+           "<style>body{font-family:sans-serif;background:#101418;"
+           "color:#e8eef2;padding:48px;line-height:1.6}"
+           "a{color:#7fd4c1;font-size:20px}</style></head><body>"
+           "<h1>Could not load the Muse page</h1>"
+           "<p>The embedded browser could not load:</p>"
+           "<p><code>" + u + "</code></p>"
+           "<p>Reason: <code>" + r + "</code></p>"
+           "<p>Check the network connection, then retry. "
+           "The settings UI RELAUNCH button also retries.</p>"
+           "<p><a href=\"" + u + "\">Retry</a></p>"
+           "</body></html>";
+}
+
+double embeddedNavTimeoutSeconds() { return 20.0; }
+int embeddedNavMaxAttempts() { return 3; }
+bool embeddedNavTimedOut(double startedSeconds, double nowSeconds,
+                         bool pending) {
+    return pending &&
+           nowSeconds - startedSeconds > embeddedNavTimeoutSeconds();
+}
+
+bool embeddedPageLooksUsable(const BrowserPageState& page) {
+    if (!page.pageError.empty()) return false;
+    return page.loginLikely || page.inCall ||
+           !page.startLabel.empty() || !page.endLabel.empty() ||
+           !page.muteLabel.empty() || !page.unmuteLabel.empty() ||
+           !page.buttons.empty();
+}
+
+int embeddedAutoReloadMaxAttempts() { return 3; }
+
+double embeddedAutoReloadDelaySeconds(int attemptsAlready) {
+    // 5 s first (a slow-loading healthy page gets its chance
+    // and cancels the pending reload by looking usable),
+    // then back off so a down server is not hammered.
+    static const double kDelays[] = {5.0, 10.0, 20.0};
+    int idx = std::clamp(attemptsAlready, 0, 2);
+    return kDelays[idx];
+}
+
+bool embeddedAutoReloadAllowed(int attemptsAlready, bool inCall,
+                               bool loginLikely) {
+    return !inCall && !loginLikely &&
+           attemptsAlready < embeddedAutoReloadMaxAttempts();
+}
+
+std::string embeddedWebView2TargetVersion() {
+#ifdef MUSE_VOICE_WEBVIEW2_TARGET_VERSION
+    return MUSE_VOICE_WEBVIEW2_TARGET_VERSION;
+#else
+    return "89.0.765";
+#endif
+}
+
+bool embeddedWebView2VersionValid(const std::string& v) {
+    if (v.empty()) return false;
+    bool digit = false;
+    for (size_t i = 0; i < v.size(); ++i) {
+        char c = v[i];
+        if (c >= '0' && c <= '9') { digit = true; continue; }
+        if (c == '.' && digit && i + 1 < v.size() &&
+            v[i + 1] >= '0' && v[i + 1] <= '9') {
+            digit = false;
+            continue;
+        }
+        return false;
+    }
+    return digit;
 }
 
 bool embeddedBrowserSupported() {
@@ -121,10 +290,31 @@ void EmbeddedAdapter::onEvent(AdapterEvent ev) {
 
 bool EmbeddedAdapter::relaunchBrowser() {
     showRequested_ = true;
-    std::printf("[muse-voice][adapter:embedded] show/retry requested "
+    logPrintf("[muse-voice][adapter:embedded] show/retry requested "
                 "from settings UI\n");
     std::fflush(stdout);
     return true;
+}
+
+bool EmbeddedAdapter::reloadBrowser() {
+    reloadRequested_ = true;
+    logPrintf("[muse-voice][adapter:embedded] reload requested "
+                "from settings UI\n");
+    std::fflush(stdout);
+    return true;
+}
+
+void EmbeddedAdapter::setHostWindow(uintptr_t parentHwnd, int x, int y,
+                                    int w, int h, bool visible) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    HostRequest next{parentHwnd, x, y, w, h, visible};
+    if (next.parentHwnd == hostRequest_.parentHwnd &&
+        next.x == hostRequest_.x && next.y == hostRequest_.y &&
+        next.w == hostRequest_.w && next.h == hostRequest_.h &&
+        next.visible == hostRequest_.visible)
+        return;
+    hostRequest_ = next;
+    ++hostSeq_;
 }
 
 void EmbeddedAdapter::pollFeedback(std::vector<UiEvent>& out) {
@@ -154,10 +344,9 @@ std::string EmbeddedAdapter::detailLine() const {
 
 std::string EmbeddedAdapter::subtitleOverride() const {
     BrowserStatus s = status();
-    if (!s.caption.empty() && s.inCall) {
-        std::string cap = asciiUpperTruncate(s.caption, 42);
-        if (!cap.empty()) return cap;
-    }
+    // a39: centre line is state only; no live caption here
+    // (see BrowserAdapter::subtitleOverride). Captions still
+    // feed the chat-log popup.
     if (s.loginLikely) return "LOGIN WAIT: SIGN IN IN APP WINDOW";
     if (!s.connected)
         return "EMBEDDED: " + asciiUpperTruncate(s.summary(), 32);
@@ -179,7 +368,7 @@ void EmbeddedAdapter::workerMain() {
     st.error = "EMBEDDED: WINDOWS ONLY";
     st.detail = "USE BROWSER (CHROMIUM) ON STEAMOS";
 #endif
-    std::printf("[muse-voice][adapter:embedded] %s (%s)\n",
+    logPrintf("[muse-voice][adapter:embedded] %s (%s)\n",
                 st.error.c_str(), st.detail.c_str());
     std::fflush(stdout);
     setStatus(st);
@@ -189,6 +378,7 @@ void EmbeddedAdapter::workerMain() {
             while (!queue_.empty()) queue_.pop();
         }
         showRequested_ = false;
+        reloadRequested_ = false;
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
 }

@@ -1,0 +1,54 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace muse_voice {
+
+// a24: avatar image of the connected Muse, fetched dynamically
+// from the Muse web page at runtime. Every user's Muse has a
+// different avatar design, so nothing about a specific design is
+// assumed or bundled: the page itself renders the image to raw
+// RGBA pixels (canvas in the probe/fetch script), which means
+// the app needs no PNG/JPEG/WebP decoder and the picture shown
+// is exactly whatever that Muse's avatar looks like. When no
+// avatar can be fetched (not connected yet, login wait, page
+// redesign, CORS-tainted canvas, ...) the UI keeps showing the
+// generic Muse mark (drawMuseMark in src/canvas.hpp).
+struct AvatarImage {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> rgba;  // width*height*4, row-major
+    bool valid() const {
+        return width > 0 && height > 0 &&
+               rgba.size() == (size_t)width * (size_t)height * 4;
+    }
+};
+
+// Shared so status/view copies stay cheap; a new fetch replaces
+// the pointer, which is also how the shell notices the change.
+using AvatarImagePtr = std::shared_ptr<const AvatarImage>;
+
+// Parses the JSON string the avatar-fetch script returns:
+// {"ok":true,"w":128,"h":128,"rgba":"<base64>"} on success,
+// {"ok":false,"error":"..."} on failure. On failure returns
+// false and (when errorOut is given) a short ASCII reason for
+// the log / diagnostics line. Sizes are capped so a hostile or
+// broken page cannot hand the app a huge buffer.
+bool parseAvatarFetchResult(const std::string& json,
+                            AvatarImage& out,
+                            std::string* errorOut = nullptr);
+
+// Base64 decode (standard alphabet, padding optional).
+// Returns false on any invalid character/length.
+bool decodeBase64(const std::string& text,
+                  std::vector<uint8_t>& out);
+
+// Abstract placeholder used ONLY by --preview-avatar so the
+// circular avatar rendering can be checked headlessly. It is a
+// plain gradient with soft circles -- deliberately not any
+// character design, and never shown for a real connection.
+AvatarImagePtr makePreviewAvatarImage();
+
+}  // namespace muse_voice

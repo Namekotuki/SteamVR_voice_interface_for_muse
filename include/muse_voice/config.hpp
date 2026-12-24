@@ -2,8 +2,11 @@
 #include <string>
 #include "muse_voice/adapter.hpp"
 #include "muse_voice/browser_adapter.hpp"
+#include "muse_voice/chat_log.hpp"  // chat-log popup (a25)
 #include "muse_voice/embedded_adapter.hpp"
+#include "muse_voice/i18n.hpp"
 #include "muse_voice/placement.hpp"
+#include "muse_voice/state.hpp"  // TalkMode (a23)
 #include "muse_voice/updater.hpp"
 
 namespace muse_voice {
@@ -21,6 +24,32 @@ struct Config {
     // detect it from the Muse web page, falling back to "Muse";
     // any other value is shown as-is (display_name in the config file).
     std::string displayName;
+    // a21: UI language (language = en|ja). Also switchable from
+    // the settings UI footer; saved back automatically.
+    Language language = Language::English;
+    // a23: talk button behaviour (talk_mode = hold|toggle).
+    // Also switchable from the settings UI; saved back
+    // automatically. Default hold = classic push-to-talk.
+    TalkMode talkMode = TalkMode::Hold;
+    // a25: chat-log popup above the wrist panel. Also
+    // switchable from the settings UI; saved back automatically.
+    bool chatLogEnabled = true;
+    int chatLogSeconds = kChatLogSecondsDefault;
+    // a26: an expanded (full-text) log entry does not expire
+    // while this is on (chat_log_keep_expanded, default true).
+    bool chatLogKeepExpanded = true;
+    // a43: chat-log text size (chat_log_font_size =
+    // small|medium|large). Small is the pre-a43 size and
+    // stays the default. Also switchable from the settings
+    // UI (Display tab, with a live preview); saved back
+    // automatically.
+    ChatLogFontSize chatLogFontSize = ChatLogFontSize::Small;
+    // a44: chat-log popup size (chat_log_popup_size =
+    // small|medium|large), independent of the text size.
+    // Medium is the pre-a44 popup size and the default.
+    // Also switchable from the settings UI (Display tab,
+    // with a live preview); saved back automatically.
+    ChatLogPopupSize chatLogPopupSize = ChatLogPopupSize::Medium;
     std::string adapter = defaultAdapterName();  // browser|embedded
     BrowserConfig browser;            // a8: CDP browser adapter
     EmbeddedConfig embedded;          // a14: WebView2 embedded
@@ -37,11 +66,34 @@ struct Config {
     std::string inputMode = "actionset";  // "legacy" | "actionset"
     HotkeyConfig hotkeys;
     std::string hand = "left";        // wrist the panel follows: left|right
-    float panelWidthMeters = 0.32f;
+    // a43: default wrist-panel width 0.32 -> 0.20 m (the size
+    // the owner actually uses). A saved panel_width_meters
+    // still wins; placement reset also returns to 0.20.
+    float panelWidthMeters = 0.20f;
     // Panel offset/tilt relative to the controller (tune on device).
-    float offsetX = 0.0f, offsetY = 0.04f, offsetZ = 0.02f;
+    // a23: default raised (offsetY 0.04 -> 0.09) so the panel
+    // clears the controller instead of overlapping it. A saved
+    // wrist offset (below) or explicit offset_* lines in the
+    // config file still win over this default; RESET returns
+    // to this raised default.
+    float offsetX = 0.0f, offsetY = 0.09f, offsetZ = 0.02f;
     float tiltDegrees = -55.0f;       // rotation about controller X axis
     bool startVisible = true;
+    // a40: the app's own laser pointer (own_laser, default true).
+    // The wrist panel / chat strip are pointed at with a ray the
+    // app draws itself, so SteamVR laser-mouse mode is never
+    // requested for them. That mode was what gated the
+    // conversation buttons: while it was on, SteamVR reported the
+    // action set inactive, so push-to-talk / mute silently stopped
+    // working whenever the user aimed at the panel. Set false to
+    // go back to the SteamVR laser (pre-a40 behaviour).
+    bool ownLaser = true;
+    // a41: own-laser ray angle (laser_pitch_degrees /
+    // laser_yaw_degrees). Defaults match SteamVR's laser
+    // (pitched down from the controller axis; see
+    // placement.hpp). Adjustable in the settings UI.
+    float laserPitchDegrees = kLaserPitchDefaultDegrees;
+    float laserYawDegrees = kLaserYawDefaultDegrees;
     // Windows PC only (a8): show the dashboard settings UI in a
     // desktop window too. Omitted in a future Steam Frame
     // standalone build; see src/desktop_window.* (Win32-only).

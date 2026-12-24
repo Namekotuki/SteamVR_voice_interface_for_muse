@@ -1,0 +1,247 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "muse_voice/i18n.hpp"
+
+namespace muse_voice {
+
+// a25: chat-log popups above the wrist panel.
+//
+// The web adapters report a snapshot of the chat messages they
+// can see on the Muse web page (plus the live caption as a
+// fallback). ChatLogPopups diffs successive snapshots so only
+// genuinely new / still-streaming messages pop up: the first
+// snapshot after startup (or after re-enabling) is a silent
+// baseline, so old history never floods the wrist. Each popup
+// stays for the configured number of seconds after its last
+// update (streaming text keeps refreshing its own popup), then
+// expires on its own. Pure logic with an injected clock, so it
+// is unit-testable headlessly.
+
+// One chat message as seen on the page. role is "user", "muse"
+// or "" when the page gives no usable hint.
+struct ChatMessage {
+    std::string role;
+    std::string text;
+    bool operator==(const ChatMessage& o) const {
+        return role == o.role && text == o.text;
+    }
+    bool operator!=(const ChatMessage& o) const { return !(*this == o); }
+};
+
+// Display-seconds bounds/step shared by the settings UI, the
+// config clamp and the tests. The UI steps through presets;
+// the config file may hold any value in [min, max].
+constexpr int kChatLogSecondsMin = 3;
+constexpr int kChatLogSecondsMax = 60;
+constexpr int kChatLogSecondsDefault = 8;
+int clampChatLogSeconds(int seconds);
+// Next preset above/below `seconds` (wraps at the ends is NOT
+// done: the UI buttons just stop at min/max presets).
+int chatLogSecondsStep(int seconds, int direction);  // +1 / -1
+
+// a43: chat-log text size, three steps. Small is exactly the
+// pre-a43 size (Canvas scale 2); Medium / Large step the
+// bubble text up (scale 3 / 4) with matching line height and
+// wrapping, so fewer characters fit per line but each glyph
+// is bigger on the wrist. Stored as
+// chat_log_font_size = small|medium|large.
+enum class ChatLogFontSize { Small, Medium, Large };
+ChatLogFontSize parseChatLogFontSize(const std::string& value);
+const char* chatLogFontSizeCode(ChatLogFontSize size);
+
+struct ChatFontMetrics {
+    int textScale;    // Canvas text scale for bubble text
+    int lineHeight;   // px per wrapped line
+    int headerHeight; // role-label row height
+};
+ChatFontMetrics chatFontMetrics(ChatLogFontSize size);
+
+// a44: chat-log popup size, three steps. This scales the
+// popup overlay itself in VR (its width relative to the
+// wrist panel); Medium is exactly the pre-a44 size (same
+// width as the panel) and is the default. Stored as
+// chat_log_popup_size = small|medium|large.
+// a45: the popup size and the text size are fully
+// independent. The rendered texture grows/shrinks with the
+// popup size (chatPopupTextureWidth/Height below) at the
+// same pixels-per-meter, so a bigger popup is a wider /
+// taller bubble area with more room per line, while glyphs
+// keep exactly the physical size the text-size setting
+// chose. (In a44 the texture stayed 640px wide, so scaling
+// the overlay scaled the glyphs too and the two settings
+// appeared linked.)
+enum class ChatLogPopupSize { Small, Medium, Large };
+ChatLogPopupSize parseChatLogPopupSize(const std::string& value);
+const char* chatLogPopupSizeCode(ChatLogPopupSize size);
+float chatLogPopupScale(ChatLogPopupSize size);
+float chatLogPopupWidthMeters(float panelWidthMeters,
+                              ChatLogPopupSize size);
+// a45: popup texture dimensions for a popup size. Medium is
+// the historical 640x768; Small/Large scale both axes by
+// chatLogPopupScale, matching the overlay's physical size
+// so pixels-per-meter (and therefore glyph size) is
+// constant across popup sizes.
+int chatPopupTextureWidth(ChatLogPopupSize size);
+int chatPopupTextureHeight(ChatLogPopupSize size);
+
+struct ChatPopupEntry {
+    std::string role;  // "user" | "muse" | ""
+    std::string text;
+    double shownAt = 0;    // first appeared (seconds, monotonic)
+    double updatedAt = 0;  // last text update (streaming)
+    // a26: long entries collapse to 3 lines with an arrow at
+    // the bottom of the bubble; expanded shows the full text.
+    bool expanded = false;
+};
+
+class ChatLogPopups {
+public:
+    static constexpr size_t kMaxVisible = 3;
+
+    void setEnabled(bool enabled) {
+        if (enabled_ && !enabled) entries_.clear();
+        if (!enabled_ && enabled) baselinePending_ = true;
+        enabled_ = enabled;
+    }
+    bool enabled() const { return enabled_; }
+    void setSeconds(int seconds) {
+        seconds_ = clampChatLogSeconds(seconds);
+    }
+    int seconds() const { return seconds_; }
+    // a26: while an entry is expanded (full text shown), keep
+    // it from expiring. Default on; switchable in the
+    // settings UI / config (chat_log_keep_expanded).
+    void setKeepExpanded(bool keep) { keepExpanded_ = keep; }
+    bool keepExpanded() const { return keepExpanded_; }
+    bool isPinned(const ChatPopupEntry& e) const {
+        return keepExpanded_ && e.expanded;
+    }
+    // Flip one entry between collapsed (3 lines) and expanded
+    // (full text). Collapsing restarts its display timer, so
+    // a long read does not make it vanish the moment it folds
+    // back up. Returns false for an out-of-range index.
+    bool toggleExpanded(size_t index, double now) {
+        if (index >= entries_.size()) return false;
+        entries_[index].expanded = !entries_[index].expanded;
+        if (!entries_[index].expanded)
+            entries_[index].updatedAt = now;
+        return true;
+    }
+
+    // Feed the latest message snapshot. Returns true when the
+    // visible popups changed (new/updated entry). While
+    // disabled the snapshot is still tracked, so re-enabling
+    // does not replay the backlog.
+    bool update(const std::vector<ChatMessage>& messages, double now);
+    // Drop expired entries. Returns true when any were removed.
+    bool expire(double now);
+    const std::vector<ChatPopupEntry>& entries() const {
+        return entries_;
+    }
+    bool visible() const { return enabled_ && !entries_.empty(); }
+    // Forget everything (adapter switch / new connection): the
+    // next snapshot is a fresh silent baseline.
+    void reset() {
+        entries_.clear();
+        lastSnapshot_.clear();
+        baselinePending_ = true;
+    }
+
+private:
+    bool enabled_ = true;
+    int seconds_ = kChatLogSecondsDefault;
+    bool keepExpanded_ = true;  // a26
+    bool baselinePending_ = true;
+    std::vector<ChatMessage> lastSnapshot_;
+    std::vector<ChatPopupEntry> entries_;
+};
+
+// Word-wrap chat text for the popup bubble. Width is in
+// popup pixels at the given font size (a43; Small = scale-2
+// cells: ASCII advance 12px, Japanese 16px; a28: in Japanese
+// mode ASCII uses the embedded face's proportional advances,
+// matching Canvas); returns at most maxLines lines, the last
+// one ellipsized when the text does not fit. Exposed for tests.
+std::vector<std::string> wrapChatText(
+    const std::string& text, int maxWidthPx, int maxLines,
+    Language language = Language::English,
+    ChatLogFontSize fontSize = ChatLogFontSize::Small);
+
+struct ChatPopupView {
+    std::vector<ChatPopupEntry> entries;  // oldest first
+    double now = 0;
+    int seconds = kChatLogSecondsDefault;
+    Language language = Language::English;
+    std::string museName;  // ASCII display name, may be empty
+    bool keepExpanded = true;  // a26: expanded entries stay up
+    int hoverEntry = -1;       // a26: entry whose arrow is aimed at
+    ChatLogFontSize fontSize = ChatLogFontSize::Small;  // a43
+    ChatLogPopupSize popupSize = ChatLogPopupSize::Medium;  // a44
+};
+
+// a26: bubble layout shared by rendering, arrow hit-testing
+// and the shell's laser-aim check, so all three always agree
+// on where a bubble (and its expand/collapse arrow) is.
+// Collapsed long entries show exactly kCollapsedLines lines;
+// the 4th line onward only appears when expanded.
+constexpr int kChatCollapsedLines = 3;
+constexpr int kChatMaxExpandedLines = 30;
+struct ChatBubbleLayout {
+    int entryIndex = -1;
+    int x = 0, y = 0, w = 0, h = 0;          // bubble rect
+    int arrowX = 0, arrowY = 0, arrowW = 0, arrowH = 0;
+    bool expandable = false;  // text wraps past 3 lines
+    bool expanded = false;
+    std::vector<std::string> lines;  // lines actually shown
+    bool arrowContains(int px, int py) const {
+        return expandable && px >= arrowX && px < arrowX + arrowW &&
+               py >= arrowY && py < arrowY + arrowH;
+    }
+};
+// Bubbles that fit, oldest first (older ones that would fall
+// off the top are omitted, as before).
+std::vector<ChatBubbleLayout> chatPopupLayout(
+    const ChatPopupView& view);
+
+// Software-rendered popup strip shown above the wrist panel as
+// its own overlay. Transparent background: only the bubbles
+// are opaque, newest at the bottom (closest to the panel).
+// Same frame-gate contract as Panel: render() reports whether
+// the pixels actually changed. a26: the strip is tall
+// (768px at Medium, mostly transparent) so an expanded
+// full-text bubble grows upward from the panel instead of
+// covering it; the shell anchors the strip by its bottom
+// edge and only makes it laser-interactive while aiming at
+// an actual bubble.
+// a45: the texture dimensions follow the view's popup size
+// (see chatPopupTextureWidth/Height); width()/height()
+// report the current frame's size and render() resizes the
+// buffers when the size setting changes. kWidth/kHeight
+// remain the Medium dimensions.
+class ChatPopupPanel {
+public:
+    static constexpr int kWidth = 640;
+    static constexpr int kHeight = 768;
+    // Entry index whose expand/collapse arrow contains the
+    // point (popup pixel coords, origin top-left), or -1.
+    static int hitTestArrow(const ChatPopupView& view, int x, int y);
+
+    ChatPopupPanel()
+        : pixels_(kWidth * kHeight * 4, 0),
+          scratch_(kWidth * kHeight * 4, 0) {}
+    bool render(const ChatPopupView& view);
+    const uint8_t* data() const { return pixels_.data(); }
+    int width() const { return width_; }
+    int height() const { return height_; }
+
+private:
+    std::vector<uint8_t> pixels_;
+    std::vector<uint8_t> scratch_;
+    int width_ = kWidth;
+    int height_ = kHeight;
+    bool hasFrame_ = false;
+};
+
+}  // namespace muse_voice

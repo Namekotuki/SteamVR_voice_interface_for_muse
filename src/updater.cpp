@@ -1,4 +1,5 @@
 #include "muse_voice/updater.hpp"
+#include "muse_voice/log.hpp"
 
 #include <algorithm>
 #include <array>
@@ -70,7 +71,7 @@ bool wildcardMatch(const std::string& pattern, const std::string& text) {
 }
 
 void logUpdate(const std::string& msg) {
-    std::printf("[muse-voice][update] %s\n", msg.c_str());
+    logPrintf("[muse-voice][update] %s\n", msg.c_str());
     std::fflush(stdout);
 }
 

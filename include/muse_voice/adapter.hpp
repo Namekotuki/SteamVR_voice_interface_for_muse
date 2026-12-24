@@ -2,6 +2,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "muse_voice/avatar.hpp"
+#include "muse_voice/chat_log.hpp"  // ChatMessage (a25)
 #include "muse_voice/state.hpp"
 
 namespace muse_voice {
@@ -32,6 +34,15 @@ public:
     // page, empty when unknown/not applicable. The
     // shell resolves it against display_name config.
     virtual std::string museName() const { return ""; }
+    // a24: avatar image of the connected Muse, fetched from the
+    // web page (each Muse's design differs; nothing is bundled).
+    // Null when not connected / not fetched yet / fetch failed:
+    // the UI then shows the generic Muse mark instead.
+    virtual AvatarImagePtr museAvatar() const { return nullptr; }
+    // a24: short avatar diagnostics for the log/settings
+    // ("AVATAR: OK (IMG)", "AVATAR: NOT FOUND", ...). Never
+    // contains the image URL (it may be signed).
+    virtual std::string avatarDiag() const { return ""; }
     // a14: second diagnostics line for the settings UI (browser
     // recovery / mic-gate detail). Empty when nothing to add.
     virtual std::string detailLine() const { return ""; }
@@ -39,6 +50,35 @@ public:
     // Only the browser adapter implements it; returns true when a
     // relaunch was queued.
     virtual bool relaunchBrowser() { return false; }
+    // a25: chat messages currently visible on the Muse web
+    // page (oldest first, tail only), for the chat-log popup
+    // above the wrist panel. Empty when the page exposes no
+    // readable transcript; the shell then falls back to the
+    // live caption. Never read during login wait.
+    virtual std::vector<ChatMessage> chatMessages() const {
+        return {};
+    }
+    // a25: short chat-log diagnostics ("CHAT: 3 MSG (DOM)" /
+    // "CHAT: NONE (CAPTION ONLY)"). No message text.
+    virtual std::string chatDiag() const { return ""; }
+    // a25: raw live caption text (not ASCII-truncated like
+    // subtitleOverride), used as the popup fallback when no
+    // transcript is readable. Empty when none / not in call.
+    virtual std::string captionText() const { return ""; }
+    // a44: actual page call state, when the adapter can see
+    // it. Returns false when unknown (not connected, login
+    // wait, adapter without a page). transitionPending is
+    // true while the adapter is still converging the page to
+    // the state the user asked for; the shell keeps showing
+    // the desired state then, and syncs its UI to the page
+    // state otherwise (external start/end, gave-up retries),
+    // so the panel never claims "ended" over a live call.
+    virtual bool pageCallState(bool& inCall,
+                               bool& transitionPending) const {
+        (void)inCall;
+        (void)transitionPending;
+        return false;
+    }
 };
 
 class LoggingAdapter : public IAdapter {

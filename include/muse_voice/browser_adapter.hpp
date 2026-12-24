@@ -100,6 +100,26 @@ struct BrowserConfig {
     // ("talk to <name>" button labels, page title patterns).
     std::string nameSelector;
     bool detectName = true;  // browser_detect_name
+    // a24: avatar image of the connected Muse. When the
+    // connection succeeds the top-left icon switches from the
+    // generic mark to that Muse's own avatar, fetched from the
+    // page (designs differ per Muse; nothing is bundled).
+    // avatarSelector: element that is / contains the avatar
+    // image (CSS selector), exact when set. Otherwise the probe
+    // scores visible images heuristically (avatar-ish alt/class,
+    // square, icon-sized, near a "talk to <name>" control) and
+    // only adopts a confident match. detectAvatar=false turns
+    // the whole thing off (generic mark always).
+    std::string avatarSelector;
+    bool detectAvatar = true;  // browser_detect_avatar
+    // a25: chat-log popup. chatSelector optionally points at
+    // the transcript container (or one message element) when
+    // the heuristic message scan misses; detectChat=false
+    // stops transcript reading entirely (caption fallback in
+    // the shell still applies). Messages are only read while
+    // a call UI is up, never during login wait.
+    std::string chatSelector;
+    bool detectChat = true;  // browser_detect_chat
     // Comma-separated lowercase substrings matched against button
     // aria-label / title / text (case-insensitive).
     // a13: wider pattern sets. The in-call mute control is an icon
@@ -108,18 +128,37 @@ struct BrowserConfig {
     // ...); a12 only knew mute/ミュート vs unmute/解除, so a label
     // like "マイクをオフ" was never found and PTT release silently
     // did nothing. Unmute patterns are matched first (see find()).
+    // a34: the start control on the real page is labelled
+    // just 通話 (seen in the on-device button list), which
+    // the old set never matched; meanwhile bare 音声 / 終了 /
+    // 解除 matched unrelated controls and message text.
+    // Matching is scored (exact > prefix > mention) and
+    // gated to control-shaped elements in the probe, so
+    // short generic words like 通話 / call are safe here.
+    // a36: find() only accepts exact/prefix matches, so
+    // labels that merely contain a pattern later in the
+    // string (マイクをミュート) need their own pattern here
+    // instead of relying on containment -- containment is
+    // what let task-list titles mentioning ミュート/通話
+    // be clicked.
     std::string startPatterns =
         "start voice,voice chat,voice conversation,talk to,"
-        "音声,会話を始,会話を開始,通話を開始,音声会話";
+        "voice call,start call,begin call,start talking,call,talk,"
+        "音声通話,通話,会話を始,会話を開始,通話を開始,"
+        "音声会話,音声で話す,声で話す,話しかける";
     std::string endPatterns =
-        "end call,hang up,end conversation,leave call,stop voice,"
-        "close voice,通話を終了,会話を終了,終了,切断,退出";
+        "end call,end voice call,hang up,end conversation,"
+        "leave call,stop voice,close voice,finish call,"
+        "通話を終了,会話を終了,通話終了,会話終了,通話を切る,"
+        "切断,退出,電話を切る";
     std::string mutePatterns =
-        "mute,ミュート,消音,マイクをオフ,マイクオフ,mic off,"
+        "mute,ミュート,消音,マイクをオフ,マイクオフ,"
+        "マイクをミュート,マイクのミュート,mic off,"
         "microphone off,turn off microphone,disable microphone,"
         "マイクを切";
     std::string unmutePatterns =
-        "unmute,ミュート解除,ミュートを解除,解除,マイクをオン,"
+        "unmute,ミュート解除,ミュートを解除,ミュートを外す,"
+        "マイクのミュートを解除,マイクをオン,"
         "マイクオン,mic on,microphone on,turn on microphone,"
         "enable microphone,マイクを入";
 };
@@ -136,6 +175,8 @@ struct BrowserStatus {
     bool inCall = false;       // voice conversation UI detected
     bool mutedKnown = false;
     bool muted = false;
+    bool outputMutedKnown = false;  // a39, see BrowserPageState
+    bool outputMuted = false;
     // a13 diagnostics: what the adapter wants the mic to be (PTT
     // gate), the last button it actually clicked, and the visible
     // button labels the probe last saw. Shown/logged so a mute
@@ -143,14 +184,32 @@ struct BrowserStatus {
     // instead of guessed at.
     bool desiredMutedKnown = false;
     bool desiredMuted = false;
+    // a44: desired call state (CallGate) for the shell, so the
+    // wrist/dashboard UI can tell "transition still converging
+    // to what the user asked" apart from "page state is the
+    // truth now" (external start/end, or enforcement gave up).
+    bool desiredInCallKnown = false;
+    bool desiredInCall = false;
+    bool callTransitionPending = false;
     std::string lastClicked;   // e.g. "mute:マイクをミュート"
     std::string buttonsDiag;   // "label | label | ..."
     std::string caption;       // latest aria-live text, if any
+    // a25: chat transcript tail + diagnostics (see IAdapter).
+    std::vector<ChatMessage> chatMessages;
+    std::string chatDiag;  // "CHAT: 3 MSG (DOM)" etc.
     std::string pageTitle;
     // a17: detected Muse name + where it came from
     // ("selector" | "talk-to" | "title" | ""), for the UI/logs.
     std::string museName;
     std::string museNameSource;
+    // a24: fetched avatar image (null until fetched / on
+    // failure), where the candidate came from, and a short
+    // diagnostics line. The image URL itself is deliberately
+    // not kept here (it may be signed); the worker tracks it
+    // privately only to notice changes.
+    AvatarImagePtr avatar;
+    std::string avatarSource;  // "selector"|"img"|"talk-button"|...
+    std::string avatarDiag;    // "AVATAR: OK (IMG)" etc.
     std::string error;         // last error, empty when healthy
     // a11 recovery diagnostics, shown under the BROWSER: line so
     // "NOT REACHABLE" can be told apart on device: window closed /
@@ -179,10 +238,40 @@ struct BrowserPageState {
     std::string detail;  // what the action script did / found
     // a13: labels of the buttons the probe matched / saw, for
     // on-device diagnosis of mute-button lookup failures.
-    std::string muteLabel, unmuteLabel, endLabel;
+    std::string startLabel, muteLabel, unmuteLabel, endLabel;
     std::string buttons;  // visible button labels, "a | b | c"
     std::string museName;       // a17, see BrowserStatus
     std::string museNameSource;
+    // a24: avatar candidate found by the probe. avatarUrl is
+    // only used to fetch the pixels and to notice changes; it
+    // is never logged in full or shown in the UI.
+    std::string avatarUrl;
+    std::string avatarSource;
+    std::string avatarDiag;  // probe-side note, e.g. "imgs=12 best=40"
+    // a25: chat messages found by the probe (tail, oldest
+    // first) and where they came from ("selector"|"dom"|"").
+    std::vector<ChatMessage> chatMessages;
+    std::string chatSource;
+    // a38: page-side audio output diagnostics (media elements /
+    // AudioContexts: muted, volume, paused, state), so "the
+    // Muse's voice is not audible" can be told apart from the
+    // log: element muted/suspended vs playing-but-routed to
+    // another output device.
+    std::string audioDiag;
+    // a39: call-audio output mute toggle (通話音声をミュート),
+    // distinct from the mic mute. a38's mic-mute retry could
+    // click it and silence the Muse's voice; the probe now
+    // excludes it from mic lookup and reports its state so
+    // the worker can unmute a muted output.
+    bool outputMutedKnown = false;
+    bool outputMuted = false;
+    std::string outputMuteLabel;
+    // a44: page-level error the probe can see ("" normally,
+    // "timed-out" / "http-error" / "page-error" when the page
+    // shows an error instead of the app and no call controls
+    // exist). Code only, never page text. The embedded
+    // adapter auto-reloads on this (bounded, never in a call).
+    std::string pageError;
 };
 
 // a13 PTT mute gate (pure, unit-tested): tracks the mic state the
@@ -209,6 +298,62 @@ enum class MuteAction { None, ClickMute, ClickUnmute };
 MuteAction muteGateAction(const MuteGate& gate, bool inCall,
                           bool mutedKnown, bool muted, int attempts);
 
+// a38 call gate (pure, unit-tested): the desired call state,
+// enforced with retries like the mute gate. Before a38 a
+// start/end press fired exactly one click attempt, and in the
+// embedded adapter that attempt was silently dropped whenever
+// a script was already in flight (state poll, mute enforcement)
+// -- on device the end button then did nothing, and because
+// the app-side toggle had already flipped, the next press
+// meant "start" again. Now the press records the desired
+// state and the worker converges the page to it: queued while
+// the script slot is busy, retried when the click did not take
+// (not-found during a UI transition, clicked but still in
+// call), capped so a wrong inCall reading cannot click
+// forever. Reaching the desired state clears the gate, so a
+// call started/ended directly in the browser window is never
+// fought.
+struct CallGate {
+    bool desiredKnown = false;
+    bool desiredInCall = false;
+    int attempts = 0;  // clicks dispatched for this request
+    // a44: rapid start/end flips. A click dispatched for the
+    // previous desire may still land after the user flips
+    // (a43 log: start click dispatched, user pressed end
+    // before the call UI appeared, the start click's own
+    // result still read inCall=0 -- which matched the new
+    // desire and cleared the gate -- then the call actually
+    // opened and nothing ever ended it, while the UI already
+    // showed "ended"). While transitionGuard is set, a page
+    // reading that merely matches the new desire does NOT
+    // clear the gate: it may be the stale pre-transition
+    // state. The guard lifts when the opposite state is
+    // observed (enforcement then clicks towards the desire),
+    // when the opposite click reports not-found (nothing was
+    // clicked), or after guardPollsLeft matching readings
+    // (the click evidently never landed).
+    bool transitionGuard = false;
+    int guardPollsLeft = 0;
+    // Last click actually dispatched (either desire), so a
+    // flip after it landed-but-not-yet-visible still guards.
+    bool lastDispatchedKnown = false;
+    bool lastDispatchedInCall = false;
+    void want(bool inCall);
+    void noteDispatched(bool inCall);
+    // The dispatched click found no button: nothing will land.
+    void noteNotFound(bool inCall);
+    // Page state observed: clear once the page matches
+    // (subject to the transition guard above).
+    void onPageState(bool inCall);
+    // True while enforcement is still converging the page to
+    // the desire (UI keeps showing the desire); false once
+    // the page state is the truth to display.
+    bool transitionPending(bool pageInCall) const;
+};
+enum class CallAction { None, ClickStart, ClickEnd };
+CallAction callGateAction(const CallGate& gate, bool inCall,
+                          bool loginLikely);
+
 // Builds the in-page JS for one action ("start" | "end" | "mute" |
 // "unmute" | "state"). The script returns a JSON string describing
 // the page state after the action. Exposed for unit tests.
@@ -217,6 +362,25 @@ std::string buildBrowserActionJs(const std::string& action,
 // Parses the JSON string the probe script returns.
 bool parseBrowserPageState(const std::string& json,
                            BrowserPageState& out);
+// a24: builds the in-page JS that loads the avatar image URL
+// and renders it (center-cropped, 128x128) to raw RGBA,
+// returned as a JSON string for parseAvatarFetchResult. Doing
+// the decode in the page means any format the browser can show
+// (PNG/JPEG/WebP/SVG/...) works with no image decoder in the
+// app. Tries fetch()+createImageBitmap first (same-origin /
+// CORS-enabled), then an <img> load (CORS, then plain; a plain
+// cross-origin load may taint the canvas, which is reported
+// as an error instead of silently showing nothing).
+std::string buildBrowserAvatarFetchJs(const std::string& url);
+// a24 avatar fetch policy (pure, unit-tested): whether a fetch
+// may start now for the wanted URL, given what was already
+// fetched/tried. Retries are capped and spaced so a broken or
+// CORS-blocked avatar cannot spin the page; a changed URL
+// (different Muse / new avatar) always re-arms.
+bool avatarFetchDue(const std::string& wantedUrl,
+                    const std::string& fetchedUrl,
+                    const std::string& triedUrl, int attempts,
+                    int secondsSinceLastTry);
 // Effective state-probe interval (seconds), clamped to sane ranges.
 // Login wait never polls faster than 5s, whatever the config says:
 // the whole point is to leave the sign-in form alone.
@@ -282,6 +446,31 @@ public:
     bool relaunchBrowser() override;
     std::string museName() const override {
         return status().museName;
+    }
+    AvatarImagePtr museAvatar() const override {
+        return status().avatar;
+    }
+    std::string avatarDiag() const override {
+        return status().avatarDiag;
+    }
+    std::vector<ChatMessage> chatMessages() const override {
+        return status().chatMessages;
+    }
+    std::string chatDiag() const override {
+        return status().chatDiag;
+    }
+    std::string captionText() const override {
+        BrowserStatus s = status();
+        return s.inCall ? s.caption : std::string();
+    }
+    bool pageCallState(bool& inCall,
+                       bool& transitionPending) const override {
+        BrowserStatus s = status();
+        if (!s.connected || !s.pageFound || s.loginLikely)
+            return false;
+        inCall = s.inCall;
+        transitionPending = s.callTransitionPending;
+        return true;
     }
     BrowserStatus status() const;
 

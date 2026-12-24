@@ -1,0 +1,614 @@
+#include "muse_voice/chat_log.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "canvas.hpp"
+
+namespace muse_voice {
+
+int clampChatLogSeconds(int seconds) {
+    return std::clamp(seconds, kChatLogSecondsMin, kChatLogSecondsMax);
+}
+
+ChatLogFontSize parseChatLogFontSize(const std::string& value) {
+    if (value == "medium" || value == "m" || value == "2")
+        return ChatLogFontSize::Medium;
+    if (value == "large" || value == "l" || value == "3")
+        return ChatLogFontSize::Large;
+    return ChatLogFontSize::Small;  // small / s / 1 / anything else
+}
+
+const char* chatLogFontSizeCode(ChatLogFontSize size) {
+    switch (size) {
+        case ChatLogFontSize::Medium: return "medium";
+        case ChatLogFontSize::Large: return "large";
+        case ChatLogFontSize::Small: break;
+    }
+    return "small";
+}
+
+ChatLogPopupSize parseChatLogPopupSize(const std::string& value) {
+    if (value == "small" || value == "s" || value == "1")
+        return ChatLogPopupSize::Small;
+    if (value == "large" || value == "l" || value == "3")
+        return ChatLogPopupSize::Large;
+    return ChatLogPopupSize::Medium;  // medium / m / 2 / default
+}
+
+const char* chatLogPopupSizeCode(ChatLogPopupSize size) {
+    switch (size) {
+        case ChatLogPopupSize::Small: return "small";
+        case ChatLogPopupSize::Large: return "large";
+        case ChatLogPopupSize::Medium: break;
+    }
+    return "medium";
+}
+
+float chatLogPopupScale(ChatLogPopupSize size) {
+    switch (size) {
+        case ChatLogPopupSize::Small: return 0.80f;
+        case ChatLogPopupSize::Large: return 1.25f;
+        case ChatLogPopupSize::Medium: break;
+    }
+    return 1.0f;  // pre-a44 size
+}
+
+float chatLogPopupWidthMeters(float panelWidthMeters,
+                              ChatLogPopupSize size) {
+    return panelWidthMeters * chatLogPopupScale(size);
+}
+
+int chatPopupTextureWidth(ChatLogPopupSize size) {
+    return (int)std::lround(ChatPopupPanel::kWidth *
+                            chatLogPopupScale(size));
+}
+int chatPopupTextureHeight(ChatLogPopupSize size) {
+    return (int)std::lround(ChatPopupPanel::kHeight *
+                            chatLogPopupScale(size));
+}
+
+ChatFontMetrics chatFontMetrics(ChatLogFontSize size) {
+    // Small is the pre-a43 geometry exactly. Line height
+    // keeps ~1.35x the glyph cell (8*scale) at every step.
+    switch (size) {
+        case ChatLogFontSize::Medium: return {3, 32, 40};
+        case ChatLogFontSize::Large: return {4, 42, 48};
+        case ChatLogFontSize::Small: break;
+    }
+    return {2, 22, 34};
+}
+
+int chatLogSecondsStep(int seconds, int direction) {
+    static const int kPresets[] = {3, 5, 8, 10, 15, 20, 30, 45, 60};
+    seconds = clampChatLogSeconds(seconds);
+    if (direction > 0) {
+        for (int p : kPresets)
+            if (p > seconds) return p;
+        return kChatLogSecondsMax;
+    }
+    for (int i = (int)(sizeof(kPresets) / sizeof(kPresets[0])) - 1;
+         i >= 0; --i)
+        if (kPresets[i] < seconds) return kPresets[i];
+    return kChatLogSecondsMin;
+}
+
+namespace {
+
+// Whitespace-collapsed, length-capped copy for display/diffing.
+// Page text arrives with layout whitespace and sometimes whole
+// markdown documents; a popup only ever shows the head of it.
+std::string normalizeText(const std::string& in) {
+    std::string out;
+    bool pendingSpace = false;
+    for (char ch : in) {
+        unsigned char c = (unsigned char)ch;
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            pendingSpace = !out.empty();
+            continue;
+        }
+        if (pendingSpace) {
+            out += ' ';
+            pendingSpace = false;
+        }
+        out += ch;
+        // a26: cap raised from 600 so an expanded bubble can
+        // show the full text of a typical reply (the page
+        // probe caps at 1500 chars; see browser_adapter.cpp).
+        if (out.size() >= 4500) break;
+    }
+    // Do not split a UTF-8 sequence at the cap.
+    while (!out.empty() &&
+           ((unsigned char)out.back() & 0xC0) == 0x80)
+        out.pop_back();
+    if (!out.empty() && (unsigned char)out.back() >= 0xC0)
+        out.pop_back();
+    return out;
+}
+
+std::vector<ChatMessage> normalizeAll(
+    const std::vector<ChatMessage>& in) {
+    std::vector<ChatMessage> out;
+    for (const ChatMessage& m : in) {
+        std::string t = normalizeText(m.text);
+        if (t.empty()) continue;
+        if (!out.empty() && out.back().role == m.role &&
+            out.back().text == t)
+            continue;  // exact duplicate neighbour
+        out.push_back({m.role, t});
+    }
+    // Only the tail matters for popups; capping also keeps the
+    // diff cheap when a long history is on the page.
+    if (out.size() > 12)
+        out.erase(out.begin(), out.end() - 12);
+    return out;
+}
+
+// True when `next` reads as the same message still streaming:
+// same role and one text is a prefix of the other (the page
+// grows the caption/message in place), or a small edit.
+bool sameStreamingMessage(const ChatMessage& a, const ChatMessage& b) {
+    if (a.role != b.role) return false;
+    const std::string& s = a.text.size() <= b.text.size() ? a.text : b.text;
+    const std::string& l = a.text.size() <= b.text.size() ? b.text : a.text;
+    return l.compare(0, s.size(), s) == 0;
+}
+
+}  // namespace
+
+bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
+                           double now) {
+    std::vector<ChatMessage> snap = normalizeAll(messages);
+    if (baselinePending_) {
+        baselinePending_ = false;
+        lastSnapshot_ = snap;
+        return false;
+    }
+    if (snap == lastSnapshot_) return false;
+
+    // Common prefix: everything before it is old history.
+    size_t common = 0;
+    while (common < snap.size() && common < lastSnapshot_.size() &&
+           snap[common] == lastSnapshot_[common])
+        ++common;
+
+    bool changed = false;
+    if (enabled_) {
+        size_t i = common;
+        // Streaming update of the last known message: refresh
+        // its popup in place instead of stacking a new one per
+        // caption tick.
+        if (common < snap.size() && common < lastSnapshot_.size() &&
+            snap.size() == lastSnapshot_.size() &&
+            sameStreamingMessage(lastSnapshot_[common], snap[common]) &&
+            !entries_.empty() &&
+            entries_.back().role == snap[common].role) {
+            entries_.back().text = snap[common].text;
+            entries_.back().updatedAt = now;
+            changed = true;
+            i = common + 1;
+        }
+        for (; i < snap.size(); ++i) {
+            // A snapshot that shrank / was replaced wholesale
+            // (new chat, page reload) is a fresh baseline, not
+            // a burst of popups: only pop the newest message.
+            if (snap.size() < lastSnapshot_.size() &&
+                i + 1 < snap.size())
+                continue;
+            entries_.push_back({snap[i].role, snap[i].text, now, now});
+            changed = true;
+        }
+        // Oldest fall off past kMaxVisible, except a pinned
+        // (expanded + keep-expanded) entry the user is still
+        // reading: it stays until collapsed, even if that
+        // briefly exceeds the visible count (layout then
+        // drops whatever no longer fits at the top).
+        while (entries_.size() > kMaxVisible) {
+            auto it = std::find_if(
+                entries_.begin(), entries_.end(),
+                [&](const ChatPopupEntry& e) { return !isPinned(e); });
+            if (it == entries_.end()) break;
+            entries_.erase(it);
+        }
+    }
+    lastSnapshot_ = snap;
+    return changed;
+}
+
+bool ChatLogPopups::expire(double now) {
+    size_t before = entries_.size();
+    entries_.erase(
+        std::remove_if(entries_.begin(), entries_.end(),
+                       [&](const ChatPopupEntry& e) {
+                           // a26: expanded entries do not expire
+                           // while keep-expanded is on.
+                           if (isPinned(e)) return false;
+                           return now - e.updatedAt >= seconds_;
+                       }),
+        entries_.end());
+    return entries_.size() != before;
+}
+
+namespace {
+
+// Decode one UTF-8 codepoint; invalid bytes consume one byte.
+uint32_t decodeCp(const std::string& s, size_t& i) {
+    unsigned char b0 = (unsigned char)s[i];
+    if (b0 < 0x80) {
+        ++i;
+        return b0;
+    }
+    int len = (b0 & 0xE0) == 0xC0 ? 2
+              : (b0 & 0xF0) == 0xE0 ? 3
+              : (b0 & 0xF8) == 0xF0 ? 4 : 0;
+    if (len == 0 || i + (size_t)len > s.size()) {
+        ++i;
+        return '?';
+    }
+    uint32_t cp = b0 & (0x7F >> len);
+    for (int k = 1; k < len; ++k) {
+        unsigned char bk = (unsigned char)s[i + k];
+        if ((bk & 0xC0) != 0x80) {
+            ++i;
+            return '?';
+        }
+        cp = (cp << 6) | (bk & 0x3F);
+    }
+    i += (size_t)len;
+    return cp;
+}
+
+// Popup text metrics at the font size's Canvas scale
+// (matches Canvas advances). a28: Japanese mode measures
+// ASCII with the embedded face's proportional advances, like
+// Canvas::charAdvance.
+int cpWidth(uint32_t cp, Language language, int scale) {
+    if (cp >= 0x80) return 8 * scale;
+    // a45: matches Canvas::embeddedLatin (Japanese mode, or
+    // large text in either language).
+    if (language == Language::Japanese || scale >= 4) {
+        int adv = jpLatinAdvancePx(cp, scale);
+        if (adv > 0) return adv;
+    }
+    return 6 * scale;
+}
+
+bool isBreakable(uint32_t cp) {
+    // Spaces and Japanese punctuation allow a line break after
+    // them; other Japanese text may break anywhere (no spaces).
+    return cp == ' ' || cp >= 0x2E80;
+}
+
+// Kinsoku (a27): characters that must not start a line
+// (closing punctuation, small kana, prolonged-sound and
+// iteration marks, middle dot / ellipsis) and opening
+// brackets that must not end a line. Without this a wrap
+// could put 。 or 、 at the head of the next line.
+bool isLineHeadProhibited(uint32_t cp) {
+    switch (cp) {
+        case 0x3001: case 0x3002:  // 、。
+        case 0xFF0C: case 0xFF0E:  // ，．
+        case 0x30FB: case 0x30FC:  // ・ー
+        case 0x3005: case 0x3031: case 0x3032:  // 々〱〲
+        case 0x3033: case 0x3034: case 0x3035:  // 〳〴〵
+        case 0x309D: case 0x309E: case 0x30FD: case 0x30FE:  // ゝゞヽヾ
+        case 0xFF01: case 0xFF1F:  // ！？
+        case 0xFF1A: case 0xFF1B:  // ：；
+        case 0xFF09: case 0x3015:  // ）〕
+        case 0xFF3D: case 0xFF5D:  // ］｝
+        case 0x3009: case 0x300B:  // 〉》
+        case 0x300D: case 0x300F:  // 」』
+        case 0x3011: case 0x3017: case 0x3019: case 0x301B:  // 【〗〙〛
+        case 0x2026: case 0x2025:  // …‥
+        // Small kana (hiragana / katakana / halfwidth).
+        case 0x3041: case 0x3043: case 0x3045: case 0x3047:
+        case 0x3049: case 0x3063: case 0x3083: case 0x3085:
+        case 0x3087: case 0x308E: case 0x3095: case 0x3096:
+        case 0x30A1: case 0x30A3: case 0x30A5: case 0x30A7:
+        case 0x30A9: case 0x30C3: case 0x30E3: case 0x30E5:
+        case 0x30E7: case 0x30EE: case 0x30F5: case 0x30F6:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool isLineEndProhibited(uint32_t cp) {
+    switch (cp) {
+        case 0xFF08: case 0x3014:  // （〔
+        case 0xFF3B: case 0xFF5B:  // ［｛
+        case 0x3008: case 0x300A:  // 〈《
+        case 0x300C: case 0x300E:  // 「『
+        case 0x3010: case 0x3016: case 0x3018: case 0x301A:  // 【〖〘〚
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Last codepoint of `s` and its byte offset (s non-empty).
+uint32_t lastCp(const std::string& s, size_t& bytePos) {
+    bytePos = s.size() - 1;
+    while (bytePos > 0 &&
+           ((unsigned char)s[bytePos] & 0xC0) == 0x80)
+        --bytePos;
+    size_t i = bytePos;
+    return decodeCp(s, i);
+}
+
+}  // namespace
+
+std::vector<std::string> wrapChatText(const std::string& text,
+                                      int maxWidthPx, int maxLines,
+                                      Language language,
+                                      ChatLogFontSize fontSize) {
+    const int scale = chatFontMetrics(fontSize).textScale;
+    std::vector<std::string> lines;
+    std::string line;
+    int lineW = 0;
+    size_t i = 0;
+    size_t lastBreakByte = std::string::npos;  // in `line`
+    int lastBreakW = 0;
+    auto flush = [&](const std::string& s) {
+        // Trim trailing spaces.
+        size_t b = s.find_last_not_of(' ');
+        lines.push_back(b == std::string::npos ? "" : s.substr(0, b + 1));
+    };
+    while (i < text.size()) {
+        size_t start = i;
+        uint32_t cp = decodeCp(text, i);
+        int w = cpWidth(cp, language, scale);
+        // Kinsoku: a line-head-prohibited character (、。 etc.)
+        // is squeezed onto the current line (overflowing by one
+        // cell into the bubble padding) instead of starting
+        // the next line.
+        if (lineW + w > maxWidthPx && !line.empty() &&
+            !isLineHeadProhibited(cp)) {
+            size_t lastByte = 0;
+            uint32_t last = lastCp(line, lastByte);
+            if (isLineEndProhibited(last) && lastByte > 0) {
+                // Kinsoku: an opening bracket must not end a
+                // line; carry it to the next line.
+                std::string carry = line.substr(lastByte);
+                flush(line.substr(0, lastByte));
+                line = carry;
+                lineW = cpWidth(last, language, scale);
+            } else if (lastBreakByte != std::string::npos &&
+                lastBreakByte > 0 && cp < 0x80 && cp != ' ') {
+                // Break at the last space/punctuation; carry
+                // the remainder to the next line.
+                std::string rest = line.substr(lastBreakByte);
+                size_t rb = rest.find_first_not_of(' ');
+                rest = rb == std::string::npos ? "" : rest.substr(rb);
+                flush(line.substr(0, lastBreakByte));
+                line = rest;
+                lineW = 0;
+                size_t j = 0;
+                while (j < line.size()) lineW += cpWidth(decodeCp(line, j), language, scale);
+            } else {
+                flush(line);
+                line.clear();
+                lineW = 0;
+            }
+            lastBreakByte = std::string::npos;
+            if (cp == ' ') continue;  // no leading space
+            if ((int)lines.size() >= maxLines) {
+                // Out of lines: ellipsize the last one.
+                std::string& last = lines.back();
+                while (!last.empty() &&
+                       (int)last.size() > 0) {
+                    int lw = 0;
+                    size_t j = 0;
+                    while (j < last.size())
+                        lw += cpWidth(decodeCp(last, j), language, scale);
+                    if (lw + 8 * scale <= maxWidthPx) break;
+                    // Drop the last codepoint.
+                    size_t k = last.size() - 1;
+                    while (k > 0 &&
+                           ((unsigned char)last[k] & 0xC0) == 0x80)
+                        --k;
+                    last.erase(k);
+                }
+                last += "…";
+                return lines;
+            }
+        }
+        if (cp == ' ' && line.empty()) continue;
+        line.append(text, start, i - start);
+        lineW += w;
+        if (isBreakable(cp)) {
+            lastBreakByte = line.size();
+            lastBreakW = lineW;
+        }
+        (void)lastBreakW;
+    }
+    if (!line.empty() || lines.empty()) flush(line);
+    if ((int)lines.size() > maxLines) lines.resize(maxLines);
+    return lines;
+}
+
+namespace {
+
+// Bubble geometry shared by layout/render/hit-test.
+// Header / line heights come from chatFontMetrics (a43);
+// the arrow row stays one size at every font step.
+// a45: the bubble spans the popup texture width for the
+// view's popup size (minus margins), so a larger popup
+// fits more characters per line at the same glyph size;
+// margins/padding stay fixed pixels, i.e. fixed physical
+// size, at every popup size.
+constexpr int kMargin = 16;
+constexpr int kArrowRowH = 36;  // expand/collapse arrow row
+constexpr int kBottomPad = 10;  // below text (no arrow)
+
+}  // namespace
+
+std::vector<ChatBubbleLayout> chatPopupLayout(
+    const ChatPopupView& v) {
+    std::vector<ChatBubbleLayout> out;
+    // Bubbles stack from the bottom (newest closest to the
+    // wrist panel below). A collapsed long entry shows
+    // exactly kChatCollapsedLines lines (ellipsized); lines
+    // 4+ exist only in the expanded form.
+    const ChatFontMetrics fm = chatFontMetrics(v.fontSize);
+    const int texW = chatPopupTextureWidth(v.popupSize);
+    const int texH = chatPopupTextureHeight(v.popupSize);
+    const int bubbleW = texW - 2 * kMargin;
+    const int textW = bubbleW - 40;
+    // a43: at Medium/Large an expanded bubble holds fewer
+    // lines before it would grow past the top of the strip
+    // (and be dropped entirely); cap it to what fits, so the
+    // newest expanded entry always stays visible. a45: the
+    // strip height follows the popup size, so a larger popup
+    // also holds more expanded lines.
+    const int maxExpandedLines = std::min(
+        kChatMaxExpandedLines,
+        std::max(kChatCollapsedLines + 1,
+                 (texH - 12 - fm.headerHeight - kArrowRowH) /
+                     fm.lineHeight));
+    int bottom = texH - 8;
+    for (int idx = (int)v.entries.size() - 1; idx >= 0; --idx) {
+        const ChatPopupEntry& e = v.entries[idx];
+        std::vector<std::string> full =
+            wrapChatText(e.text, textW, maxExpandedLines,
+                         v.language, v.fontSize);
+        ChatBubbleLayout b;
+        b.entryIndex = idx;
+        b.expandable = (int)full.size() > kChatCollapsedLines;
+        b.expanded = b.expandable && e.expanded;
+        if (b.expanded) {
+            b.lines = full;
+        } else if (b.expandable) {
+            b.lines = wrapChatText(e.text, textW,
+                                   kChatCollapsedLines, v.language,
+                                   v.fontSize);
+        } else {
+            b.lines = full;
+        }
+        b.x = kMargin;
+        b.w = bubbleW;
+        b.h = fm.headerHeight + (int)b.lines.size() * fm.lineHeight +
+              (b.expandable ? kArrowRowH : kBottomPad);
+        b.y = bottom - b.h;
+        if (b.y < 4) break;  // older bubbles fall off the top
+        bottom = b.y - 10;
+        if (b.expandable) {
+            // Arrow pill centered along the bubble's bottom.
+            b.arrowW = 168;
+            b.arrowH = 28;
+            b.arrowX = b.x + (b.w - b.arrowW) / 2;
+            b.arrowY = b.y + b.h - b.arrowH - 6;
+        }
+        out.push_back(std::move(b));
+    }
+    std::reverse(out.begin(), out.end());  // oldest first
+    return out;
+}
+
+int ChatPopupPanel::hitTestArrow(const ChatPopupView& view, int x,
+                                 int y) {
+    for (const ChatBubbleLayout& b : chatPopupLayout(view))
+        if (b.arrowContains(x, y)) return b.entryIndex;
+    return -1;
+}
+
+bool ChatPopupPanel::render(const ChatPopupView& v) {
+    // a45: texture size follows the popup-size setting, so
+    // glyphs keep their physical size (see chat_log.hpp).
+    int w = chatPopupTextureWidth(v.popupSize);
+    int h = chatPopupTextureHeight(v.popupSize);
+    if (w != width_ || h != height_) {
+        width_ = w;
+        height_ = h;
+        pixels_.assign((size_t)w * h * 4, 0);
+        scratch_.assign((size_t)w * h * 4, 0);
+        hasFrame_ = false;  // force present at the new size
+    }
+    std::fill(scratch_.begin(), scratch_.end(), 0);
+    Canvas c{scratch_.data(), width_, height_};
+    c.japaneseLatin = v.language == Language::Japanese;  // a28
+    const UiStrings& ui = uiStrings(v.language);
+    const ChatFontMetrics fm = chatFontMetrics(v.fontSize);  // a43
+
+    for (const ChatBubbleLayout& b : chatPopupLayout(v)) {
+        const ChatPopupEntry& e = v.entries[b.entryIndex];
+        // Fade in quickly, fade out over the last half second.
+        // A pinned (expanded + keep-expanded) entry never
+        // fades out: it stays until collapsed.
+        bool pinned = v.keepExpanded && e.expanded;
+        double age = v.now - e.shownAt;
+        double remain = v.seconds - (v.now - e.updatedAt);
+        float alpha = 1.0f;
+        if (age < 0.25) alpha = std::min(alpha, (float)(age / 0.25));
+        if (!pinned && remain < 0.5)
+            alpha = std::min(alpha, (float)std::max(0.0, remain / 0.5));
+        auto fade = [&](Color col) {
+            col.a = (uint8_t)(col.a * alpha);
+            return col;
+        };
+
+        bool isUser = e.role == "user";
+        Color border = isUser ? Color{96, 165, 250, 255} : kBorder;
+        c.roundedRect(b.x, b.y, b.w, b.h, 18, fade(border));
+        c.roundedRect(b.x + 3, b.y + 3, b.w - 6, b.h - 6, 15,
+                      fade(Color{16, 22, 35, 238}));
+        std::string who = isUser ? ui.chatYou
+                          : !v.museName.empty() ? v.museName
+                                                : ui.chatMuse;
+        // Role label grows with the text (a43), capped at
+        // scale 3 so a long Muse name still fits the bubble.
+        c.text(b.x + 20, b.y + (fm.headerHeight - 7 * fm.textScale) / 2,
+               who, std::min(fm.textScale, 3),
+               fade(isUser ? Color{147, 197, 253, 255} : kAccent));
+        int ty = b.y + fm.headerHeight;
+        for (const std::string& line : b.lines) {
+            c.text(b.x + 20, ty, line, fm.textScale, fade(kText));
+            ty += fm.lineHeight;
+        }
+        if (b.expandable) {
+            // Expand/collapse arrow pill at the bubble bottom:
+            // chevron down + "full text" while collapsed,
+            // chevron up + "collapse" while expanded.
+            bool hover = (v.hoverEntry == b.entryIndex);
+            c.roundedRect(b.arrowX, b.arrowY, b.arrowW, b.arrowH,
+                          14,
+                          fade(hover ? kButtonHover : kButton));
+            if (hover)
+                c.roundedRect(b.arrowX, b.arrowY + b.arrowH - 5,
+                              b.arrowW, 5, 2, fade(kAccent));
+            int cx = b.arrowX + 26;
+            int cy = b.arrowY + b.arrowH / 2;
+            Color chev = fade(kAccent);
+            if (b.expanded) {  // chevron up: fold back
+                c.line(cx - 9, cy + 5, cx, cy - 6, 5, chev);
+                c.line(cx, cy - 6, cx + 9, cy + 5, 5, chev);
+            } else {  // chevron down: show lines 4+
+                c.line(cx - 9, cy - 5, cx, cy + 6, 5, chev);
+                c.line(cx, cy + 6, cx + 9, cy - 5, 5, chev);
+            }
+            c.text(b.arrowX + 46, b.arrowY + 7,
+                   b.expanded ? ui.chatCollapse : ui.chatExpand, 2,
+                   fade(kText));
+        }
+        // Remaining-time bar along the bubble bottom (full and
+        // amber while pinned, so it reads as "not expiring").
+        float frac = pinned ? 1.0f
+                     : v.seconds > 0
+                         ? std::clamp((float)(remain / v.seconds),
+                                      0.0f, 1.0f)
+                         : 0.0f;
+        int barW = (int)((b.w - 40) * frac);
+        if (barW > 0)
+            c.roundedRect(b.x + 20, b.y + b.h - 5, barW, 3, 1,
+                          fade(pinned ? kAccent : border));
+    }
+
+    if (hasFrame_ &&
+        std::memcmp(scratch_.data(), pixels_.data(), pixels_.size()) == 0)
+        return false;
+    pixels_.swap(scratch_);
+    hasFrame_ = true;
+    return true;
+}
+
+}  // namespace muse_voice
