@@ -80,7 +80,7 @@ cp docs/embedded-browser.md docs/github-update.md "$STAGE/docs/"
 # binary_path) so a pre-a18 SteamVR registration auto-launches
 # the renamed exe.
 cp -r assets "$STAGE/"
-cp "$BASE.cfg.example" README.md VERSION "$STAGE/"
+cp "$BASE.cfg.example" README.md CHANGELOG.md VERSION "$STAGE/"
 # OpenVR license, if present in the SDK checkout
 for lic in "$OPENVR_DIR/LICENSE" "$OPENVR_DIR/LICENSE.txt"; do
   [ -f "$lic" ] && cp "$lic" "$STAGE/LICENSE-openvr.txt" && break
