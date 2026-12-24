@@ -35,7 +35,7 @@ Status ConversationState::status() const {
 
 std::string ConversationState::subtitle() const {
     if (muted_) return "MIC MUTED - TAP MIC TO UNMUTE";
-    if (speaking_) return "KLEIA IS SPEAKING...";
+    if (speaking_) return "MUSE IS SPEAKING...";
     if (talkHeld_) return "LISTENING... RELEASE TO SEND";
     if (active_) return "CONVERSATION OPEN - HOLD TALK";
     return "HOLD TALK OR PRESS START";

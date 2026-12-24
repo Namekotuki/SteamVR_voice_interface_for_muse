@@ -23,7 +23,7 @@ if ! [[ "$VERSION" =~ ^a[0-9]+$ ]]; then
   echo "VERSION must look like a<number> (got '$VERSION')" >&2
   exit 1
 fi
-echo "Packaging Kleia VR Overlay $VERSION"
+echo "Packaging SteamVR Voice Interface for Muse $VERSION"
 
 OPENVR_DIR="${KLEIA_OPENVR_DIR:-$HOME/workspace/.cache/openvr-master}"
 if [ ! -d "$OPENVR_DIR/headers" ]; then

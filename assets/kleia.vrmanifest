@@ -8,12 +8,12 @@
       "launch_type": "binary",
       "strings": {
         "en_us": {
-          "description": "Wrist panel to talk to Kleia (Muse) from inside VR.",
-          "name": "Kleia VR Overlay"
+          "description": "Talk to your Muse from inside SteamVR: wrist panel, push-to-talk and dashboard settings.",
+          "name": "SteamVR Voice Interface for Muse"
         },
         "ja_jp": {
-          "description": "VRの中からクレイア（Muse）に話しかけるための手首パネル。",
-          "name": "クレイア VRオーバーレイ"
+          "description": "SteamVRの中からMuseと音声会話するための手首パネルと設定画面。",
+          "name": "SteamVR Voice Interface for Muse"
         }
       }
     }

@@ -95,6 +95,11 @@ struct BrowserConfig {
     // loginSelector overrides the built-in sign-in-form detection.
     std::string startSelector, endSelector, muteSelector,
         unmuteSelector, captionSelector, loginSelector;
+    // a17: element whose text is the connected Muse's name.
+    // When empty, the probe tries conservative heuristics
+    // ("talk to <name>" button labels, page title patterns).
+    std::string nameSelector;
+    bool detectName = true;  // browser_detect_name
     // Comma-separated lowercase substrings matched against button
     // aria-label / title / text (case-insensitive).
     // a13: wider pattern sets. The in-call mute control is an icon
@@ -142,6 +147,10 @@ struct BrowserStatus {
     std::string buttonsDiag;   // "label | label | ..."
     std::string caption;       // latest aria-live text, if any
     std::string pageTitle;
+    // a17: detected Muse name + where it came from
+    // ("selector" | "talk-to" | "title" | ""), for the UI/logs.
+    std::string museName;
+    std::string museNameSource;
     std::string error;         // last error, empty when healthy
     // a11 recovery diagnostics, shown under the BROWSER: line so
     // "NOT REACHABLE" can be told apart on device: window closed /
@@ -172,6 +181,8 @@ struct BrowserPageState {
     // on-device diagnosis of mute-button lookup failures.
     std::string muteLabel, unmuteLabel, endLabel;
     std::string buttons;  // visible button labels, "a | b | c"
+    std::string museName;       // a17, see BrowserStatus
+    std::string museNameSource;
 };
 
 // a13 PTT mute gate (pure, unit-tested): tracks the mic state the
@@ -269,6 +280,9 @@ public:
         return status().detail;
     }
     bool relaunchBrowser() override;
+    std::string museName() const override {
+        return status().museName;
+    }
     BrowserStatus status() const;
 
 private:

@@ -7,7 +7,7 @@
 namespace kleia {
 
 // Integration adapter: the seam between the overlay UI and whatever
-// actually carries the voice conversation with Muse / Kleia.
+// actually carries the voice conversation with the user's Muse.
 //
 // IMPORTANT (honesty note): there is currently no confirmed public API
 // that lets an external app talk directly to the user's Muse instance
@@ -32,6 +32,10 @@ public:
     virtual std::string subtitleOverride() const { return ""; }
     // Short status for the dashboard, e.g. "CONNECTED IN CALL".
     virtual std::string statusLine() const { return ""; }
+    // a17: name of the connected Muse as detected on the web
+    // page ("Kleia"), empty when unknown/not applicable. The
+    // shell resolves it against display_name config.
+    virtual std::string museName() const { return ""; }
     // a14: second diagnostics line for the settings UI (browser
     // recovery / mic-gate detail). Empty when nothing to add.
     virtual std::string detailLine() const { return ""; }

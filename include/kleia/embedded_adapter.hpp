@@ -106,6 +106,9 @@ public:
     // window (or retry creation if it failed). No tabs can pile
     // up: there is exactly one page, owned by this adapter.
     bool relaunchBrowser() override;
+    std::string museName() const override {
+        return status().museName;
+    }
     BrowserStatus status() const;
 
     struct Impl;  // defined in embedded_webview2.cpp

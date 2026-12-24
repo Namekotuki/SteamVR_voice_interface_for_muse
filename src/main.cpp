@@ -1,4 +1,6 @@
-// Kleia VR Overlay — SteamVR wrist panel prototype.
+// SteamVR Voice Interface for Muse — SteamVR wrist panel.
+// (Internal identifiers keep the historical kleia spelling;
+// see include/kleia/branding.hpp.)
 //
 // PC mode (now): OpenVR overlay app attached to the left controller,
 // SteamVR Input actions for push-to-talk / toggle / mute, clickable
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "kleia/adapter.hpp"
+#include "kleia/branding.hpp"
 #include "kleia/browser_adapter.hpp"
 #include "kleia/embedded_adapter.hpp"
 #include "kleia/config.hpp"
@@ -70,6 +73,19 @@ struct App {
     std::string runningInputMode = "actionset";  // mode this process uses
     bool autoLaunch = false;
     std::string browserStatusOverride;  // preview rendering only
+    std::string museNameOverride;       // preview rendering only
+    // a17: resolved display name of the connected Muse:
+    // display_name config > name detected on the web page >
+    // "Muse". ASCII form for the bitmap-font panels.
+    std::string museName() const {
+        std::string detected = museNameOverride;
+        if (detected.empty() && adapter)
+            detected = adapter->museName();
+        return resolveMuseName(cfg.displayName, detected);
+    }
+    std::string museNameAscii() const {
+        return asciiDisplayName(museName());
+    }
     bool desktopWindowVisible = false;  // a8, Windows PC only
     UpdateManager updater;              // a15: GitHub Releases update
     std::string exePath;                // for relaunch after applying
@@ -136,6 +152,10 @@ struct App {
         v.talkHeld = state.talkHeld();
         v.muted = state.muted();
         v.subtitle = state.subtitle();
+        v.museName = museNameAscii();
+        if (v.subtitle == "MUSE IS SPEAKING..." &&
+            v.museName != "MUSE")
+            v.subtitle = v.museName + " IS SPEAKING...";
         if (adapter) {
             std::string override_ = adapter->subtitleOverride();
             if (!override_.empty()) v.subtitle = override_;
@@ -148,6 +168,7 @@ struct App {
     }
     DashboardView dashboardView() const {
         DashboardView v;
+        v.museName = museNameAscii();
         v.version = KLEIA_VERSION_LABEL;
         v.status = state.status();
         v.conversationActive = state.conversationActive();
@@ -231,6 +252,7 @@ int runPreview(const std::string& path, const std::string& stateName) {
             app.diag.scenePid = 1234;
             app.diag.lastEventAgeSec = 12;
             app.cfg.adapter = "embedded";  // a14 preview
+            app.museNameOverride = "Kleia";  // a17 preview
             app.browserStatusOverride = "CONNECTED - READY";
             app.cfg.update.repo = "owner/kleia-vr-overlay";
             app.updater.init(app.cfg.update, KLEIA_VERSION_LABEL, ".");
@@ -310,7 +332,7 @@ int runDemo() {
     App app;
     app.cfg = defaultConfig();
     app.adapter = makeAdapter(app.cfg);
-    std::printf("[kleia] Kleia VR Overlay %s\n", KLEIA_VERSION_LABEL);
+    std::printf("[kleia] %s %s\n", appName(), KLEIA_VERSION_LABEL);
     std::printf("[kleia] headless demo: simulated button sequence\n");
     const UiEvent seq[] = {UiEvent::ToggleConversation, UiEvent::TalkPressed,
                            UiEvent::TalkReleased,       UiEvent::ToggleMute,
@@ -446,7 +468,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     "--preview)\n");
         return 1;
     }
-    std::printf("[kleia] Kleia VR Overlay %s\n", KLEIA_VERSION_LABEL);
+    std::printf("[kleia] %s %s\n", appName(), KLEIA_VERSION_LABEL);
     std::printf("[kleia] OpenVR overlay app started (adapter=%s)\n",
                 app.adapter->name().c_str());
 
@@ -591,11 +613,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             "does not need it (normal-priority actions); leaving it "
             "ON can take bound buttons away from the game in apps "
             "that use the overlay-global priority band. You can "
-            "turn it OFF from the Kleia dashboard tab.\n");
+            "turn it OFF from the Muse dashboard tab.\n");
 
     vr::VROverlayHandle_t overlay = vr::k_ulOverlayHandleInvalid;
     auto oerr = vr::VROverlay()->CreateOverlay(
-        "com.kleia.vr-overlay.panel", "Kleia", &overlay);
+        "com.kleia.vr-overlay.panel", appName(), &overlay);
     if (oerr != vr::VROverlayError_None) {
         std::printf("[kleia] CreateOverlay failed: %d\n", (int)oerr);
         vr::VR_Shutdown();
@@ -690,7 +712,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     if (app.wristVisible) vr::VROverlay()->ShowOverlay(overlay);
 
     // SteamVR dashboard settings panel (a3): CreateDashboardOverlay
-    // puts a Kleia tab (thumbnail) in the SteamVR dashboard; selecting
+    // puts a Muse tab (thumbnail) in the SteamVR dashboard; selecting
     // it shows this settings UI with full laser input focus, so every
     // setting can be changed from inside VR even while controller
     // buttons outside the dashboard are not reaching the app. The
@@ -709,7 +731,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     };
     {
         auto derr = vr::VROverlay()->CreateDashboardOverlay(
-            "com.kleia.vr-overlay.dashboard", "Kleia", &dashOverlay,
+            "com.kleia.vr-overlay.dashboard", appName(), &dashOverlay,
             &dashThumb);
         if (derr != vr::VROverlayError_None) {
             std::printf("[kleia] WARNING: CreateDashboardOverlay failed "
@@ -737,7 +759,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             app.dashDirty = false;
             std::printf("[kleia] dashboard overlay created: open the "
                         "SteamVR dashboard (system button) and pick "
-                        "the Kleia tab.\n");
+                        "the Muse tab.\n");
         }
     }
     // Auto-launch state (dashboard toggle); stored by SteamVR against
@@ -1686,7 +1708,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             for (UiEvent ev : feedback) app.dispatch(ev);
             static std::string lastAdapterStatus;
             std::string status = app.adapter->statusLine() + "|" +
-                                 app.adapter->subtitleOverride();
+                                 app.adapter->subtitleOverride() +
+                                 "|" + app.adapter->museName();
             if (status != lastAdapterStatus) {
                 lastAdapterStatus = status;
                 app.dirty = true;
@@ -1738,7 +1761,8 @@ int main(int argc, char** argv) {
             // process time to exit before registering overlays.
             std::this_thread::sleep_for(std::chrono::milliseconds(2000));
         else if (a == "--version" || a == "-V") {
-            std::printf("kleia-vr-overlay %s\n", KLEIA_VERSION_LABEL);
+            std::printf("%s %s (kleia-vr-overlay)\n", appName(),
+                        KLEIA_VERSION_LABEL);
             return 0;
         }
         else if (a == "--config" && i + 1 < argc) configPath = argv[++i];
@@ -1746,7 +1770,7 @@ int main(int argc, char** argv) {
         else if (a == "--state" && i + 1 < argc) previewState = argv[++i];
         else if (a == "--help" || a == "-h") {
             std::printf(
-                "kleia-vr-overlay %s\n"
+                "%s %s\n"
                 "kleia-vr-overlay [--config kleia.cfg] [--demo] [--version]\n"
                 "                 [--browser-test]  (headless CDP check)\n"
                 "                 [--check-update]  (GitHub release check;\n"
@@ -1754,7 +1778,7 @@ int main(int argc, char** argv) {
                 "                 [--preview out.png [--state "
                 "idle|listening|speaking|muted|grabbing|dashboard|"
                 "dashboard-thumb]]\n",
-                KLEIA_VERSION_LABEL);
+                appName(), KLEIA_VERSION_LABEL);
             return 0;
         }
     }

@@ -1,4 +1,6 @@
-# Kleia VR Overlay config — copy to kleia.cfg next to the executable.
+# SteamVR Voice Interface for Muse config — copy to kleia.cfg
+# next to the executable. (The file name stays kleia.cfg for
+# compatibility with existing installs.)
 # Lines starting with # are comments. Unknown keys are ignored.
 
 # Integration adapter: logging | hotkey | browser | embedded
@@ -21,6 +23,18 @@
 #             including clicking the Muse web UI mute button
 #             (the OS microphone is never muted by this app).
 adapter = logging
+
+# Display name of your Muse in the UI (a17). Empty / auto =
+# detect it from the Muse web page (browser/embedded adapters;
+# e.g. a "talk to <name>" button or the page title), falling
+# back to "Muse". Set a name to always show that instead:
+# display_name = Kleia
+display_name = auto
+# Page element whose text is your Muse's name, if detection
+# misses it (CSS selector). browser_detect_name = false turns
+# page detection off entirely.
+# browser_name_selector =
+browser_detect_name = true
 
 # Browser adapter settings (adapter = browser).
 browser_url = https://muse.ai
@@ -147,5 +161,5 @@ start_visible = true
 # the default offset above (offset_* / tilt_degrees).
 
 # Most settings above can also be changed in VR from the SteamVR
-# dashboard (system button -> Kleia tab, a3); changes there are
+# dashboard (system button -> Muse tab, a3); changes there are
 # saved back into kleia.cfg automatically.

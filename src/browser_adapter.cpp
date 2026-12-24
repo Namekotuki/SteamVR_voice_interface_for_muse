@@ -97,6 +97,8 @@ std::string buildBrowserActionJs(const std::string& action,
           ",mute:" + jsonEscape(cfg.muteSelector) +
           ",unmute:" + jsonEscape(cfg.unmuteSelector) +
           ",caption:" + jsonEscape(cfg.captionSelector) +
+          ",name:" + jsonEscape(cfg.nameSelector) +
+          ",detectName:" + (cfg.detectName ? "true" : "false") +
           ",login:" + jsonEscape(cfg.loginSelector) + "};";
     js += "var PAT={start:" + jsStringArray(cfg.startPatterns) +
           ",end:" + jsStringArray(cfg.endPatterns) +
@@ -141,7 +143,8 @@ function loginState(detail){
     ok:true,detail:detail,loginLikely:true,inCall:false,
     mutedKnown:false,muted:false,caption:'',
     title:document.title,url:location.href,
-    muteLabel:'',unmuteLabel:'',endLabel:'',buttons:''});
+    muteLabel:'',unmuteLabel:'',endLabel:'',buttons:'',
+    museName:'',museNameSource:''});
 }
 var _buttons=null;
 function buttons(){
@@ -233,6 +236,75 @@ function buttonLabels(){
   }
   return out.join(' | ');
 }
+function cleanName(s){
+  s=(s||'').replace(/\s+/g,' ').trim();
+  if(!s||s.length>40) return '';
+  var low=s.toLowerCase();
+  if(low.indexOf('://')>=0||low.indexOf('@')>=0) return '';
+  var generic=['muse','meta ai','meta','assistant','ai','sign in',
+    'log in','login','settings','new chat','home','menu','search',
+    'voice','call','mute','unmute','start','end','back','close'];
+  if(generic.indexOf(low)>=0) return '';
+  return s;
+}
+function museName(){
+  // a17: who is on the other end? The Muse web DOM is not an
+  // API, so this is deliberately conservative, in order:
+  //  1. configured selector (browser_name_selector) - exact.
+  //  2. a "talk to <name>" / "chat with <name>" control label.
+  //  3. page title "<name> | Muse" style patterns.
+  // Anything else reports no name and the UI falls back to
+  // "Muse" (or display_name from kleia.cfg). No storage, cookies
+  // or account data are read; only visible labels/title.
+  if(!SEL.detectName) return ['',''];
+  if(SEL.name){
+    try{
+      var el=document.querySelector(SEL.name);
+      var t=el?cleanName(el.getAttribute&&
+        (el.getAttribute('aria-label')||'')||el.textContent):'';
+      if(t) return [t,'selector'];
+    }catch(e){}
+  }
+  var bs=buttons();
+  for(var i=0;i<bs.length;i++){
+    var l=label(bs[i]);
+    var m=l.match(/^(?:talk to|talk with|chat with|call)\s+(.+)$/);
+    if(m){
+      // label() lowercases; recover original casing from the
+      // element's own label sources when possible.
+      var raw=((bs[i].getAttribute&&
+        bs[i].getAttribute('aria-label'))||bs[i].title||
+        bs[i].textContent||'').replace(/\s+/g,' ').trim();
+      var rm=raw.match(/^(?:talk to|talk with|chat with|call)\s+(.+)$/i);
+      var name=cleanName(rm?rm[1]:m[1]);
+      // Strip trailing action words ("Kleia now", "Kleia - voice").
+      name=name.replace(/\s+(now|voice|chat|call)$/i,'');
+      name=cleanName(name);
+      if(name&&name.split(' ').length<=3) return [name,'talk-to'];
+    }
+  }
+  var title=(document.title||'').replace(/\s+/g,' ').trim();
+  var seps=[' | ',' - ',' \u2013 ',' \u2014 ',': '];
+  for(var j=0;j<seps.length;j++){
+    var pos=title.lastIndexOf(seps[j]);
+    if(pos<0) continue;
+    var tail=title.slice(pos+seps[j].length).toLowerCase();
+    if(tail!=='muse'&&tail!=='meta ai') continue;
+    var head=title.slice(0,pos);
+    var hm=head.match(/^(?:chat with|talk to|talk with|call)\s+(.+)$/i);
+    var cand=cleanName(hm?hm[1]:head);
+    // A bare multi-word head is usually a chat title, not a name.
+    if(cand&&(hm||cand.indexOf(' ')<0)&&cand.length<=24)
+      return [cand,'title'];
+    return ['',''];
+  }
+  var tm=title.match(/^(?:chat with|talk to|talk with)\s+(.+)$/i);
+  if(tm){
+    var tn=cleanName(tm[1]);
+    if(tn&&tn.length<=24) return [tn,'title'];
+  }
+  return ['',''];
+}
 function state(detail){
   var end=find('end'),mute=find('mute'),unmute=find('unmute');
   var inCall=!!(end||mute||unmute);
@@ -241,6 +313,7 @@ function state(detail){
   // aria-pressed instead of becoming an "unmute" button.
   var p=pressed(mute);
   if(p!==null){ mutedKnown=true; muted=p; }
+  var mn=museName();
   return JSON.stringify({
     ok:true,detail:detail||'',loginLikely:false,
     inCall:inCall,mutedKnown:mutedKnown,muted:muted,
@@ -249,7 +322,8 @@ function state(detail){
     muteLabel:mute?label(mute).slice(0,60):'',
     unmuteLabel:unmute?label(unmute).slice(0,60):'',
     endLabel:end?label(end).slice(0,60):'',
-    buttons:inCall?buttonLabels():''});
+    buttons:inCall?buttonLabels():'',
+    museName:mn[0],museNameSource:mn[1]});
 }
 // Login wait: report and get out of the way. Never scan, never
 // click, never touch focus while the user signs in.
@@ -295,6 +369,8 @@ bool parseBrowserPageState(const std::string& json,
     out.unmuteLabel = root["unmuteLabel"].asString();
     out.endLabel = root["endLabel"].asString();
     out.buttons = root["buttons"].asString();
+    out.museName = root["museName"].asString();
+    out.museNameSource = root["museNameSource"].asString();
     return true;
 }
 
@@ -1351,6 +1427,18 @@ void BrowserAdapter::workerMain() {
         st.caption = page.caption;
         st.pageTitle = page.title;
         st.buttonsDiag = page.buttons;
+        if (!page.museName.empty() &&
+            page.museName != st.museName) {
+            std::printf("[kleia][adapter:browser] connected "
+                        "Muse name: %s (via %s)\n",
+                        page.museName.c_str(),
+                        page.museNameSource.c_str());
+            std::fflush(stdout);
+        }
+        if (!page.museName.empty()) {
+            st.museName = page.museName;
+            st.museNameSource = page.museNameSource;
+        }
         if (page.detail.rfind("clicked:", 0) == 0)
             st.lastClicked = page.detail.substr(8);
         // a13: call UI appearing/disappearing drives the gate even
@@ -1409,7 +1497,7 @@ void BrowserAdapter::workerMain() {
                         detail.c_str(), page.inCall ? 1 : 0,
                         page.muted ? 1 : 0, page.loginLikely ? 1 : 0);
         std::fflush(stdout);
-        // Caption changes while in a call approximate "Kleia is
+        // Caption changes while in a call approximate "Muse is
         // speaking" for the panel status pill.
         auto now = std::chrono::steady_clock::now();
         if (page.inCall && !page.caption.empty() &&

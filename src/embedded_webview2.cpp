@@ -125,7 +125,7 @@ Callback<I, HRESULT(A...)>* makeCallback(const IID& iid, F&& fn) {
 }
 
 // ICoreWebView2EnvironmentOptions without WRL. Only the browser
-// arguments matter here: autoplay so Kleia's voice can play
+// arguments matter here: autoplay so the Muse's voice can play
 // without a click in the embedded window (the call itself is
 // started from the controller, which the page cannot see as a
 // user gesture).
@@ -475,6 +475,15 @@ struct EmbeddedAdapter::Impl {
         st.caption = page.caption;
         st.pageTitle = page.title;
         st.buttonsDiag = page.buttons;
+        if (!page.museName.empty() &&
+            page.museName != st.museName)
+            log("connected Muse name: %s (via %s)",
+                page.museName.c_str(),
+                page.museNameSource.c_str());
+        if (!page.museName.empty()) {
+            st.museName = page.museName;
+            st.museNameSource = page.museNameSource;
+        }
         if (page.detail.rfind("clicked:", 0) == 0)
             st.lastClicked = page.detail.substr(8);
         if (page.inCall && !prevInCall) {
@@ -752,7 +761,7 @@ void EmbeddedAdapter::workerMain() {
     RegisterClassW(&wc);
     impl.hwnd = CreateWindowExW(
         0, wc.lpszClassName,
-        L"Kleia Embedded Browser (WebView2) - sign in here",
+        L"SteamVR Voice Interface for Muse - sign in here",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1100,
         800, nullptr, nullptr, inst, nullptr);
     if (!impl.hwnd) {

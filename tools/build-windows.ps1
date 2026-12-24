@@ -1,4 +1,4 @@
-# Build Kleia VR Overlay on Windows (Visual Studio 2022 + CMake required).
+# Build SteamVR Voice Interface for Muse on Windows (Visual Studio 2022 + CMake required).
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 cmake -S . -B build -A x64

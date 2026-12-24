@@ -57,26 +57,26 @@
   ],
   "localization": [
     {
-      "/actions/kleia": "Kleia",
-      "/actions/kleia/in/push_to_talk": "Push to talk to Kleia (hold)",
+      "/actions/kleia": "Muse Voice",
+      "/actions/kleia/in/push_to_talk": "Push to talk to Muse (hold)",
       "/actions/kleia/in/toggle_conversation": "Start / end conversation",
       "/actions/kleia/in/toggle_mute": "Toggle microphone mute",
       "language_tag": "en_us",
       "/actions/kleia_panel/in/grab_panel": "Grab panel (hold, point at grip bar)",
       "/actions/kleia_panel/in/reset_placement": "Reset panel position to default",
       "/actions/kleia_panel/in/grab_distance": "Push/pull grabbed panel (stick)",
-      "/actions/kleia_panel": "Kleia (panel)"
+      "/actions/kleia_panel": "Muse Voice (panel)"
     },
     {
-      "/actions/kleia": "クレイア",
-      "/actions/kleia/in/push_to_talk": "クレイアに話しかける（長押し）",
+      "/actions/kleia": "Muse音声",
+      "/actions/kleia/in/push_to_talk": "Museに話しかける（長押し）",
       "/actions/kleia/in/toggle_conversation": "会話の開始／終了",
       "/actions/kleia/in/toggle_mute": "マイクのミュート切り替え",
       "language_tag": "ja_jp",
       "/actions/kleia_panel/in/grab_panel": "パネルを掴む（長押し、グリップバーをポイント）",
       "/actions/kleia_panel/in/reset_placement": "パネル位置を既定に戻す",
       "/actions/kleia_panel/in/grab_distance": "掴んだパネルの距離調整（スティック）",
-      "/actions/kleia_panel": "クレイア（パネル操作）"
+      "/actions/kleia_panel": "Muse音声（パネル操作）"
     }
   ]
 }

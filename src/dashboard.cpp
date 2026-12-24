@@ -177,9 +177,14 @@ bool DashboardPanel::render(const DashboardView& v) {
 
     // Header: medallion, title, version, status pill.
     pantherMedallion(c, 64, 56, 34);
-    c.text(116, 30, "KLEIA SETTINGS", 5, kText);
-    c.text(118, 72, "STEAMVR DASHBOARD  VERSION " + v.version, 2,
-           kMutedText);
+    // a17: project name as the heading; the connected Muse's
+    // name rides in the subtitle ("CONNECTED: KLEIA").
+    c.text(116, 30, "STEAMVR VOICE INTERFACE", 4, kText);
+    std::string sub = "FOR MUSE";
+    if (!v.museName.empty() && v.museName != "MUSE")
+        sub += "  CONNECTED: " + v.museName;
+    sub += "  VERSION " + v.version;
+    c.text(118, 72, sub.substr(0, 52), 2, kMutedText);
     std::string st = toString(v.status);
     int pillW = c.textWidth(st, 3) + 60;
     int pillX = kWidth - 32 - pillW;
@@ -212,7 +217,7 @@ bool DashboardPanel::render(const DashboardView& v) {
     button(DashboardButton::ToggleMute, v.muted ? "UNMUTE" : "MUTE",
            v.muted, v.muted ? kDanger : kButton);
 
-    sectionLabel(32, 190, "ADAPTER (HOW EVENTS REACH KLEIA)");
+    sectionLabel(32, 190, "ADAPTER (HOW EVENTS REACH MUSE)");
     button(DashboardButton::AdapterLogging, "LOGGING",
            v.adapter == "logging", kButton, 2);
     button(DashboardButton::AdapterHotkey, "HOTKEY",
@@ -355,7 +360,10 @@ bool DashboardPanel::render(const DashboardView& v) {
     }
 
     y = infoBox(320, 128, "BUTTON BINDINGS (DEFAULT)");
-    line(548, y, "L BUMPER HOLD   TALK TO KLEIA");
+    line(548, y,
+         "L BUMPER HOLD   TALK TO " +
+             (v.museName.empty() ? std::string("MUSE")
+                                 : v.museName.substr(0, 12)));
     line(548, y + 17, "L DPAD UP       START / END");
     line(548, y + 34, "L DPAD DOWN     MUTE");
     line(548, y + 51, "R TRIGGER       GRAB GRIP BAR");
@@ -426,7 +434,7 @@ bool DashboardPanel::render(const DashboardView& v) {
            v.input.globalInputOn,
            v.input.globalInputOn ? kButton : kDanger);
 
-    c.text(32, 692, "SETTINGS SAVE TO KLEIA.CFG AUTOMATICALLY", 2,
+    c.text(32, 692, "SETTINGS SAVE AUTOMATICALLY (KLEIA.CFG)", 2,
            kMutedText);
     // Release label in the bottom-right corner (also in the header).
     std::string ver = "VERSION " + v.version;

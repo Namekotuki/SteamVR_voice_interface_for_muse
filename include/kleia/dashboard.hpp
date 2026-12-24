@@ -108,6 +108,9 @@ struct InputDiagnostics {
 };
 
 struct DashboardView {
+    // a17: ASCII display name of the connected Muse ("KLEIA"),
+    // resolved by the shell; empty = plain "MUSE".
+    std::string museName;
     std::string version = "a0-dev";  // from VERSION file via the shell
     Status status = Status::Idle;
     bool conversationActive = false;

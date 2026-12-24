@@ -9,6 +9,10 @@
 namespace kleia {
 
 struct Config {
+    // a17: display name of the connected Muse. Empty or "auto" =
+    // detect it from the Muse web page, falling back to "Muse";
+    // any other value is shown as-is (display_name in kleia.cfg).
+    std::string displayName;
     std::string adapter = "logging";  // logging|hotkey|browser|embedded
     BrowserConfig browser;            // a8: CDP browser adapter
     EmbeddedConfig embedded;          // a14: WebView2 embedded

@@ -75,8 +75,8 @@
   },
   "category": "steamvr_input",
   "controller_type": "knuckles",
-  "description": "Kleia VR Overlay default bindings. Rebind freely in SteamVR controller bindings.",
-  "name": "Kleia (Index)",
+  "description": "SteamVR Voice Interface for Muse default bindings. Rebind freely in SteamVR controller bindings.",
+  "name": "Muse Voice (Index)",
   "options": {},
   "simulated_actions": [],
   "app_key": "com.kleia.vr-overlay"

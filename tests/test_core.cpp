@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "kleia/adapter.hpp"
+#include "kleia/branding.hpp"
 #include "kleia/browser_adapter.hpp"
 #include "kleia/browser_launch.hpp"
 #include "kleia/config.hpp"
@@ -1452,6 +1453,96 @@ static void testUpdater() {
     CHECK(dash.render(v));
 }
 
+static void testBranding() {
+    // a17: project name + connected-Muse display name.
+    CHECK(std::string(appName()) ==
+          "SteamVR Voice Interface for Muse");
+    // Resolution: config > detected > "Muse"; "auto" = detect.
+    CHECK(resolveMuseName("", "") == "Muse");
+    CHECK(resolveMuseName("auto", "Kleia") == "Kleia");
+    CHECK(resolveMuseName("", "Kleia") == "Kleia");
+    CHECK(resolveMuseName("Nair", "Kleia") == "Nair");
+    CHECK(resolveMuseName("  Kleia  ", "") == "Kleia");
+    CHECK(resolveMuseName("", "Muse") == "Muse");
+    CHECK(resolveMuseName("", "Sign in") == "Muse");
+    CHECK(resolveMuseName("https://example.com", "") == "Muse");
+    // Sanitizing / generic rejection.
+    CHECK(sanitizeMuseName("  Kleia   the  Panther ") ==
+          "Kleia the Panther");
+    CHECK(sanitizeMuseName("").empty());
+    CHECK(sanitizeMuseName(std::string(41, 'x')).empty());
+    CHECK(isGenericMuseName("Muse"));
+    CHECK(isGenericMuseName("Meta AI"));
+    CHECK(!isGenericMuseName("Kleia"));
+    // Page-title extraction is conservative: chat titles are not
+    // assistant names.
+    CHECK(museNameFromPageTitle("Kleia | Muse") == "Kleia");
+    CHECK(museNameFromPageTitle("Chat with Kleia - Muse") ==
+          "Kleia");
+    CHECK(museNameFromPageTitle("Talk to Kleia") == "Kleia");
+    CHECK(museNameFromPageTitle("Muse").empty());
+    CHECK(museNameFromPageTitle("Weekly shopping list | Muse")
+              .empty());
+    CHECK(museNameFromPageTitle("Sign in | Muse").empty());
+    // ASCII reduction for the bitmap-font panels.
+    CHECK(asciiDisplayName("Kleia") == "KLEIA");
+    CHECK(asciiDisplayName("Muse") == "MUSE");
+    CHECK(asciiDisplayName("\xe3\x82\xaf\xe3\x83\xac\xe3\x82\xa4\xe3\x82\xa2") ==
+          "MUSE");  // Japanese-only name: panel fallback
+    CHECK(asciiDisplayName("Kleia (Panther)") == "KLEIA PANTHER");
+    // Probe JS carries name detection + selector, and the page
+    // state parser reads the result back.
+    BrowserConfig bc;
+    bc.nameSelector = "#muse-name";
+    std::string js = buildBrowserActionJs("state", bc);
+    CHECK(js.find("#muse-name") != std::string::npos);
+    CHECK(js.find("museName") != std::string::npos);
+    CHECK(js.find("talk to") != std::string::npos);
+    bc.detectName = false;
+    CHECK(buildBrowserActionJs("state", bc)
+              .find("detectName:false") != std::string::npos);
+    BrowserPageState page;
+    CHECK(parseBrowserPageState(
+        "{\"ok\":true,\"museName\":\"Kleia\","
+        "\"museNameSource\":\"talk-to\"}",
+        page));
+    CHECK(page.museName == "Kleia");
+    CHECK(page.museNameSource == "talk-to");
+    // Config keys round-trip.
+    const char* path = "kleia_test_branding.cfg";
+    {
+        FILE* f = std::fopen(path, "w");
+        std::fputs("display_name = Kleia\n"
+                   "browser_name_selector = #who\n"
+                   "browser_detect_name = false\n",
+                   f);
+        std::fclose(f);
+    }
+    Config cfg;
+    std::string err;
+    CHECK(loadConfig(path, cfg, err));
+    CHECK(cfg.displayName == "Kleia");
+    CHECK(cfg.browser.nameSelector == "#who");
+    CHECK(!cfg.browser.detectName);
+    CHECK(defaultConfig().displayName.empty());
+    CHECK(defaultConfig().browser.detectName);
+    std::remove(path);
+    // Panel/dashboard headings react to the name as a visual
+    // change (frame gate), and identical views do not re-render.
+    Panel panel;
+    PanelView pv;
+    CHECK(panel.render(pv));
+    pv.museName = "KLEIA";
+    CHECK(panel.render(pv));
+    CHECK(!panel.render(pv));
+    DashboardPanel dash;
+    DashboardView dv;
+    CHECK(dash.render(dv));
+    dv.museName = "KLEIA";
+    CHECK(dash.render(dv));
+    CHECK(!dash.render(dv));
+}
+
 int main() {
     testStateMachine();
     testHotkeyParsing();
@@ -1469,6 +1560,7 @@ int main() {
     testBrowserLaunch();
     testEmbeddedAdapter();
     testUpdater();
+    testBranding();
     std::printf("[kleia_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

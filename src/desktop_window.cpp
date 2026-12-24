@@ -166,7 +166,9 @@ bool DesktopSettingsWindow::create() {
     wc.lpszClassName = className;
     RegisterClassA(&wc);  // already-registered is fine
 
-    std::string title = "Kleia Settings " + impl_->version;
+    std::string title =
+        "SteamVR Voice Interface for Muse Settings " +
+        impl_->version;
     RECT want{0, 0, DashboardPanel::kWidth, DashboardPanel::kHeight};
     DWORD style = WS_OVERLAPPEDWINDOW;
     AdjustWindowRect(&want, style, FALSE);
@@ -189,7 +191,8 @@ bool DesktopSettingsWindow::create() {
     impl_->tray.uCallbackMessage = Impl::kTrayMessage;
     impl_->tray.hIcon = LoadIconA(nullptr, IDI_APPLICATION);
     std::snprintf(impl_->tray.szTip, sizeof(impl_->tray.szTip),
-                  "Kleia VR Overlay %s - click for settings",
+                  "SteamVR Voice Interface for Muse %s - "
+                  "click for settings",
                   impl_->version.c_str());
     impl_->trayAdded =
         Shell_NotifyIconA(NIM_ADD, &impl_->tray) != FALSE;

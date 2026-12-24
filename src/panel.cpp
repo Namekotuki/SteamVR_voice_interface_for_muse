@@ -90,9 +90,19 @@ bool Panel::render(const PanelView& v) {
     c.ellipse(104, 84, 3, 6, kBlack);
     c.triangle(82, 104, 94, 104, 88, 112, Color{70, 40, 48, 255});  // nose
 
-    // Title + status pill
-    c.text(168, 44, "KLEIA", 7, kText);
-    c.text(170, 104, "MUSE COMPANION", 2, kMutedText);
+    // Title + status pill (a17): the connected Muse's name when
+    // known ("KLEIA"), else the product name. Subtitle carries
+    // the project name either way.
+    std::string title = v.museName.empty() ? "MUSE" : v.museName;
+    int titleScale = title.size() <= 8 ? 7
+                     : title.size() <= 12 ? 5
+                     : title.size() <= 18 ? 4 : 3;
+    if (title.size() > 24) title = title.substr(0, 24);
+    c.text(168, 44 + (7 - titleScale) * 4, title, titleScale, kText);
+    c.text(170, 104,
+           title == "MUSE" ? "STEAMVR VOICE INTERFACE"
+                           : "STEAMVR VOICE FOR MUSE",
+           2, kMutedText);
     std::string st = toString(v.status);
     int pillW = c.textWidth(st, 3) + 60;
     int pillX = kWidth - 32 - pillW;

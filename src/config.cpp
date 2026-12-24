@@ -46,7 +46,8 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             }
             return true;
         };
-        if (key == "adapter") cfg.adapter = val;
+        if (key == "display_name") cfg.displayName = val;
+        else if (key == "adapter") cfg.adapter = val;
         // a7: the config key was renamed from input_mode to
         // button_input_mode. a5 defaulted to legacy polling, which
         // never delivered buttons on Steam Frame (RAW stayed OFF),
@@ -106,6 +107,11 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.browser.unmuteSelector = val;
         else if (key == "browser_caption_selector")
             cfg.browser.captionSelector = val;
+        // a17: Muse display-name detection on the page.
+        else if (key == "browser_name_selector")
+            cfg.browser.nameSelector = val;
+        else if (key == "browser_detect_name")
+            cfg.browser.detectName = (val == "true" || val == "1");
         else if (key == "browser_start_patterns")
             cfg.browser.startPatterns = val;
         else if (key == "browser_end_patterns")
@@ -196,7 +202,8 @@ static bool saveKeyValues(const std::string& path,
         }
     }
     if (!kv.empty() && lines.empty())
-        lines.push_back("# Kleia VR Overlay config (saved automatically)");
+        lines.push_back("# SteamVR Voice Interface for Muse config "
+                            "(saved automatically)");
     for (const auto& [key, val] : kv) lines.push_back(key + " = " + val);
 
     std::ofstream out(path, std::ios::trunc);

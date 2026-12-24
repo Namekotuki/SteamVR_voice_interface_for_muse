@@ -75,8 +75,8 @@
   },
   "category": "steamvr_input",
   "controller_type": "frame_controller",
-  "description": "Kleia VR Overlay default bindings. Rebind freely in SteamVR controller bindings.",
-  "name": "Kleia (Steam Frame)",
+  "description": "SteamVR Voice Interface for Muse default bindings. Rebind freely in SteamVR controller bindings.",
+  "name": "Muse Voice (Steam Frame)",
   "options": {},
   "simulated_actions": [],
   "app_key": "com.kleia.vr-overlay"

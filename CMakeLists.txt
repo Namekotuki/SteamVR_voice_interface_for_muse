@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
+# Project: SteamVR Voice Interface for Muse (a17). Internal
+# target/file names keep the historical kleia-vr-overlay spelling
+# for compatibility (manifest, shortcuts, updater asset pattern).
 project(kleia-vr-overlay VERSION 0.2.2 LANGUAGES CXX)
 
 # Single source of truth for the release label: the VERSION file at the
@@ -10,7 +13,7 @@ string(STRIP "${KLEIA_VERSION_LABEL}" KLEIA_VERSION_LABEL)
 if(NOT KLEIA_VERSION_LABEL MATCHES "^a[0-9]+$")
   message(FATAL_ERROR "VERSION must look like a<number> (got '${KLEIA_VERSION_LABEL}')")
 endif()
-message(STATUS "Kleia VR Overlay version: ${KLEIA_VERSION_LABEL}")
+message(STATUS "SteamVR Voice Interface for Muse version: ${KLEIA_VERSION_LABEL}")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +23,7 @@ endif()
 
 # ---- Platform-independent core (Windows / Linux / SteamOS ARM64) ----
 add_library(kleia_core STATIC
+  src/branding.cpp
   src/state.cpp
   src/adapter.cpp
   src/browser_adapter.cpp
