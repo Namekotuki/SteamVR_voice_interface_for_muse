@@ -1,0 +1,22 @@
+{
+  "applications": [
+    {
+      "app_key": "com.kleia.vr-overlay",
+      "binary_path_linux": "kleia-vr-overlay",
+      "binary_path_windows": "kleia-vr-overlay.exe",
+      "is_dashboard_overlay": true,
+      "launch_type": "binary",
+      "strings": {
+        "en_us": {
+          "description": "Wrist panel to talk to Kleia (Muse) from inside VR.",
+          "name": "Kleia VR Overlay"
+        },
+        "ja_jp": {
+          "description": "VRの中からクレイア（Muse）に話しかけるための手首パネル。",
+          "name": "クレイア VRオーバーレイ"
+        }
+      }
+    }
+  ],
+  "source": "builtin"
+}

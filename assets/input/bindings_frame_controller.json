@@ -1,0 +1,83 @@
+{
+  "action_manifest_version": 0,
+  "alias_info": {},
+  "bindings": {
+    "/actions/kleia": {
+      "chords": [],
+      "haptics": [],
+      "poses": [],
+      "skeleton": [],
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/kleia/in/push_to_talk"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/bumper"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/kleia/in/toggle_conversation"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/dpad_up"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/kleia/in/toggle_mute"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/dpad_down"
+        }
+      ]
+    },
+    "/actions/kleia_panel": {
+      "chords": [],
+      "haptics": [],
+      "poses": [],
+      "skeleton": [],
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/kleia_panel/in/grab_panel"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/trigger"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/kleia_panel/in/reset_placement"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/dpad_left"
+        },
+        {
+          "inputs": {
+            "position": {
+              "output": "/actions/kleia_panel/in/grab_distance"
+            }
+          },
+          "mode": "joystick",
+          "path": "/user/hand/right/input/joystick"
+        }
+      ]
+    }
+  },
+  "category": "steamvr_input",
+  "controller_type": "frame_controller",
+  "description": "Kleia VR Overlay default bindings. Rebind freely in SteamVR controller bindings.",
+  "name": "Kleia (Steam Frame)",
+  "options": {},
+  "simulated_actions": [],
+  "app_key": "com.kleia.vr-overlay"
+}

@@ -1,0 +1,50 @@
+#pragma once
+// Windows-desktop settings window (a8).
+//
+// Shows exactly the SteamVR dashboard settings UI (same software
+// rendering, same buttons) in a normal Win32 window, so settings
+// can be changed with the mouse without putting the headset on.
+// Both surfaces drive the same App state, so changes reflect on
+// each other immediately.
+//
+// PLATFORM NOTE: this is Windows-PC-only by design. A future Steam
+// Frame standalone build omits this file entirely (it is only added
+// to the executable on WIN32 in CMakeLists.txt); the dashboard UI
+// in VR remains the settings surface there.
+#ifdef _WIN32
+#include <functional>
+#include <string>
+#include "kleia/dashboard.hpp"
+
+namespace kleia {
+
+class DesktopSettingsWindow {
+public:
+    using ViewProvider = std::function<DashboardView()>;
+    using ButtonHandler = std::function<void(DashboardButton)>;
+
+    DesktopSettingsWindow(ViewProvider view, ButtonHandler onButton,
+                          std::string version);
+    ~DesktopSettingsWindow();
+    DesktopSettingsWindow(const DesktopSettingsWindow&) = delete;
+    DesktopSettingsWindow& operator=(const DesktopSettingsWindow&) =
+        delete;
+
+    // Creates the window (hidden) + tray icon. Returns false on
+    // failure; the app keeps running without the desktop window.
+    bool create();
+    void show();
+    void hide();
+    bool visible() const;
+    // Pumps Win32 messages; call every frame from the main loop.
+    // Closing the window only hides it (tray icon / dashboard
+    // button reopens); it never quits the app.
+    void pump();
+
+private:
+    struct Impl;
+    Impl* impl_;
+};
+
+}  // namespace kleia
+#endif  // _WIN32

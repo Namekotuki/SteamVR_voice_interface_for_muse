@@ -1,0 +1,82 @@
+{
+  "action_sets": [
+    {
+      "name": "/actions/kleia",
+      "usage": "leftright"
+    },
+    {
+      "name": "/actions/kleia_panel",
+      "usage": "leftright"
+    }
+  ],
+  "actions": [
+    {
+      "name": "/actions/kleia/in/push_to_talk",
+      "requirement": "suggested",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/kleia/in/toggle_conversation",
+      "requirement": "suggested",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/kleia/in/toggle_mute",
+      "requirement": "optional",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/kleia_panel/in/grab_panel",
+      "requirement": "suggested",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/kleia_panel/in/reset_placement",
+      "requirement": "optional",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/kleia_panel/in/grab_distance",
+      "requirement": "optional",
+      "type": "vector2"
+    }
+  ],
+  "default_bindings": [
+    {
+      "binding_url": "bindings_frame_controller.json",
+      "controller_type": "frame_controller"
+    },
+    {
+      "binding_url": "bindings_oculus_touch.json",
+      "controller_type": "oculus_touch"
+    },
+    {
+      "binding_url": "bindings_knuckles.json",
+      "controller_type": "knuckles"
+    }
+  ],
+  "localization": [
+    {
+      "/actions/kleia": "Kleia",
+      "/actions/kleia/in/push_to_talk": "Push to talk to Kleia (hold)",
+      "/actions/kleia/in/toggle_conversation": "Start / end conversation",
+      "/actions/kleia/in/toggle_mute": "Toggle microphone mute",
+      "language_tag": "en_us",
+      "/actions/kleia_panel/in/grab_panel": "Grab panel (hold, point at grip bar)",
+      "/actions/kleia_panel/in/reset_placement": "Reset panel position to default",
+      "/actions/kleia_panel/in/grab_distance": "Push/pull grabbed panel (stick)",
+      "/actions/kleia_panel": "Kleia (panel)"
+    },
+    {
+      "/actions/kleia": "クレイア",
+      "/actions/kleia/in/push_to_talk": "クレイアに話しかける（長押し）",
+      "/actions/kleia/in/toggle_conversation": "会話の開始／終了",
+      "/actions/kleia/in/toggle_mute": "マイクのミュート切り替え",
+      "language_tag": "ja_jp",
+      "/actions/kleia_panel/in/grab_panel": "パネルを掴む（長押し、グリップバーをポイント）",
+      "/actions/kleia_panel/in/reset_placement": "パネル位置を既定に戻す",
+      "/actions/kleia_panel/in/grab_distance": "掴んだパネルの距離調整（スティック）",
+      "/actions/kleia_panel": "クレイア（パネル操作）"
+    }
+  ]
+}

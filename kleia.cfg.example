@@ -1,0 +1,151 @@
+# Kleia VR Overlay config — copy to kleia.cfg next to the executable.
+# Lines starting with # are comments. Unknown keys are ignored.
+
+# Integration adapter: logging | hotkey | browser | embedded
+#   logging = only record/print events (safe default, talks to nothing)
+#   hotkey  = send the OS hotkeys below (Windows: real SendInput).
+#             Intended to drive a Muse web voice window you opened and
+#             pinned in VR. Set the hotkeys to whatever that window /
+#             your macro tool listens to. Empty value disables a hotkey.
+#   browser = (a8) launch a Chromium-family browser (Chromium /
+#             Chrome / Edge, a10) with a dedicated profile and
+#             drive Muse web over the Chrome DevTools Protocol.
+#             Log in yourself in that browser window on first use;
+#             the app never sees your credentials. Do not use that
+#             profile for other sites (local debug port, see README).
+#   embedded = (a14, Windows only) Muse web inside the app
+#             itself via WebView2 (Edge/Chromium engine, own
+#             window + dedicated profile, no debug port).
+#             Sign in in the embedded window on first use.
+#             Page control reuses the browser_* settings below,
+#             including clicking the Muse web UI mute button
+#             (the OS microphone is never muted by this app).
+adapter = logging
+
+# Browser adapter settings (adapter = browser).
+browser_url = https://muse.ai
+# Which Chromium-family browser (a10): auto | chromium | chrome | edge
+#   auto = Windows: Edge > Chrome > Chromium (keeps the signed-in
+#          Edge profile from a8/a9); Linux/SteamOS: Chromium >
+#          Chrome > Edge (Steam Frame standalone target).
+# Each kind has its OWN dedicated profile and CDP port, so switching
+# kind means signing in again in the new browser. Also switchable in
+# the dashboard / desktop settings UI (BROWSER KIND row).
+browser_kind = auto
+# Explicit executable path (any Chromium-family build). Wins over
+# kind-based detection. KLEIA_BROWSER_EXECUTABLE env var also works.
+# browser_executable = C:\Program Files\Chromium\Application\chrome.exe
+# browser_path = (legacy a8/a9 alias of browser_executable)
+# browser_profile_dir = (default: per-kind under %LOCALAPPDATA%\KleiaVROverlay\
+#                        browser-profile[-chromium|-chrome]; Edge keeps the
+#                        a8/a9 "browser-profile" so its login carries over)
+# Base CDP port; per kind: edge +0, chrome +1, chromium +2, custom +3.
+browser_debug_port = 9333
+# Extra browser launch flags, space-separated (SteamOS/Chromium
+# quirks escape hatch; appended before the URL).
+# browser_extra_args =
+browser_auto_launch = true
+# a11 recovery: automatic relaunches allowed between successful
+# connections, and the minimum gap between launches. When the
+# limit is hit (or the profile is held by a browser started
+# without a debug port), use RELAUNCH BROWSER in the settings UI;
+# it escalates to a recovery profile/port (sign-in required).
+browser_max_launch_attempts = 5
+browser_relaunch_cooldown_seconds = 20
+# Push-to-talk emulation: mute = unmute while held, mute on release.
+# none = ignore push-to-talk in the browser.
+browser_ptt_mode = mute
+# a13: in PTT mode a freshly opened call starts muted, and the
+# adapter keeps enforcing the desired mic state (muted unless talk
+# is held / explicitly unmuted). Set false to enter calls open.
+browser_start_muted = true
+# Page-state probe cadence (a9). While the sign-in form is shown the
+# adapter backs off to browser_login_poll_seconds (never under 5)
+# and never clicks or scans the page, so typing is left alone.
+browser_poll_seconds = 1
+browser_login_poll_seconds = 10
+# Optional sign-in form selector (default: email/password input).
+# browser_login_selector =
+# Optional CSS selectors (win over the text patterns below). Use
+# these if a Muse web redesign breaks the pattern matching.
+# browser_start_selector =
+# browser_end_selector =
+# browser_mute_selector =
+# browser_unmute_selector =
+# browser_caption_selector =
+# Comma-separated lowercase substrings matched against button
+# aria-label / title / text.
+# browser_start_patterns = start voice,voice chat,talk to,call
+# browser_end_patterns = end call,hang up,end conversation
+# browser_mute_patterns = mute,ミュート,マイクをオフ,mic off
+# browser_unmute_patterns = unmute,ミュートを解除,解除,マイクをオン,mic on
+# (defaults already include these and more; the console log prints
+# the visible button labels during a call if lookup ever fails)
+
+# Embedded adapter settings (adapter = embedded, a14).
+# embedded_profile_dir = (default: %LOCALAPPDATA%\KleiaVROverlay\
+#                         embedded-profile; separate sign-in)
+embedded_show_window = true
+# Microphone permission for the Muse origin:
+#   prompt = WebView2 permission prompt in the embedded window
+#   allow  = auto-allow mic for the Muse origin only
+#   deny   = always deny (voice will not work)
+embedded_mic_permission = prompt
+
+# Windows desktop settings window (a8, Windows PC only; omitted in a
+# future Steam Frame standalone build). Same UI as the SteamVR
+# dashboard. Closing it only hides it; reopen from the tray icon or
+# the dashboard DESKTOP UI button.
+desktop_settings_window = true
+
+# GitHub Releases self-update (a15, default repo since a16).
+# Works out of the box against the official public repository. The repository must be PUBLIC: the app reads releases
+# anonymously over HTTPS and needs no GitHub account or token
+# (account access is only needed on the publishing side).
+# Setting screen UPDATE row: CHECK UPDATE -> DOWNLOAD (SHA-256
+# verified, staged under updates/) -> APPLY + RESTART (kleia.cfg
+# is preserved; replaced binaries remain as .kleia-old).
+update_repo = Namekotuki/SteamVR_voice_interface_for_muse
+update_check_on_start = true
+update_auto_download = false
+update_asset_pattern = kleia-vr-overlay-win64-*.zip
+talk_hotkey = ctrl+shift+k
+toggle_conversation_hotkey = ctrl+shift+j
+toggle_mute_hotkey = ctrl+shift+m
+
+# Controller button input mode: actionset | legacy
+#   actionset = SteamVR Input actions (default, conversation set at
+#               priority 100 like Desktop+, below the overlay-global
+#               band). Rebindable in SteamVR.
+#               "Enable global input from overlays" is NOT needed.
+#   legacy    = poll raw button state without consuming it. Note the
+#               legacy lane only carries the controller profile's
+#               legacy_binding mapping, which may not include the
+#               bumper/dpad on frame_controller.
+# Switching needs an app restart. Also switchable in the dashboard.
+# a7: the key was renamed from input_mode to button_input_mode; an
+# old "input_mode = legacy" line from a5/a6 is ignored on purpose.
+button_input_mode = actionset
+
+# Which wrist the panel follows: left | right
+hand = left
+
+# Panel size and placement relative to the controller (tune on device).
+panel_width_meters = 0.32
+offset_x = 0.0
+offset_y = 0.04
+offset_z = 0.02
+tilt_degrees = -55
+
+start_visible = true
+
+# The panel always follows the wrist controller. Grab its grip bar
+# (bottom strip), drag, and release to change where it sits relative
+# to the controller. That offset is saved here automatically as
+# wrist_offset_pos_* / wrist_offset_quat_* and restored next launch.
+# Use the panel's RESET button (or delete those lines) to return to
+# the default offset above (offset_* / tilt_degrees).
+
+# Most settings above can also be changed in VR from the SteamVR
+# dashboard (system button -> Kleia tab, a3); changes there are
+# saved back into kleia.cfg automatically.
