@@ -1,6 +1,0 @@
-# Renamed in a18: the config example is now
-# steamvr-voice-interface-for-muse.cfg.example, and the config
-# file itself is steamvr-voice-interface-for-muse.cfg (next to
-# the executable). An existing kleia.cfg is copied to the new
-# name automatically on first start; the legacy file is kept.
-# This stub stays so old links/bookmarks land somewhere useful.
