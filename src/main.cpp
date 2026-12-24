@@ -1,7 +1,6 @@
 // SteamVR Voice Interface for Muse — SteamVR wrist panel.
-// (a18: user-visible files carry the project name; identifiers
-// SteamVR keys user state by and internal names keep the
-// historical kleia spelling. See include/kleia/naming.hpp.)
+// (a20: all names follow the project name; see
+// include/muse_voice/naming.hpp.)
 //
 // PC mode (now): OpenVR overlay app attached to the left controller,
 // SteamVR Input actions for push-to-talk / toggle / mute, clickable
@@ -25,18 +24,18 @@
 #include <thread>
 #include <vector>
 
-#include "kleia/adapter.hpp"
-#include "kleia/branding.hpp"
-#include "kleia/browser_adapter.hpp"
-#include "kleia/embedded_adapter.hpp"
-#include "kleia/config.hpp"
-#include "kleia/dashboard.hpp"
-#include "kleia/legacy_input.hpp"
-#include "kleia/naming.hpp"
-#include "kleia/panel.hpp"
-#include "kleia/placement.hpp"
-#include "kleia/state.hpp"
-#include "kleia/updater.hpp"
+#include "muse_voice/adapter.hpp"
+#include "muse_voice/branding.hpp"
+#include "muse_voice/browser_adapter.hpp"
+#include "muse_voice/embedded_adapter.hpp"
+#include "muse_voice/config.hpp"
+#include "muse_voice/dashboard.hpp"
+#include "muse_voice/legacy_input.hpp"
+#include "muse_voice/naming.hpp"
+#include "muse_voice/panel.hpp"
+#include "muse_voice/placement.hpp"
+#include "muse_voice/state.hpp"
+#include "muse_voice/updater.hpp"
 #ifdef _WIN32
 #include "desktop_window.hpp"  // a8, Windows PC only
 #ifndef WIN32_LEAN_AND_MEAN
@@ -47,21 +46,21 @@
 #include <unistd.h>
 #endif
 
-#ifdef KLEIA_HAVE_OPENVR
+#ifdef MUSE_VOICE_HAVE_OPENVR
 #include <openvr.h>
 #endif
 
-#if defined(_WIN32) && defined(KLEIA_HAVE_OPENVR)
-#define KLEIA_HAVE_D3D11 1
+#if defined(_WIN32) && defined(MUSE_VOICE_HAVE_OPENVR)
+#define MUSE_VOICE_HAVE_D3D11 1
 #include <d3d11.h>
 #include <dxgi.h>
 #endif
 
 namespace fs = std::filesystem;
-using namespace kleia;
+using namespace muse_voice;
 
-#ifndef KLEIA_VERSION_LABEL
-#define KLEIA_VERSION_LABEL "a0-dev"
+#ifndef MUSE_VOICE_VERSION_LABEL
+#define MUSE_VOICE_VERSION_LABEL "a0-dev"
 #endif
 
 namespace {
@@ -127,7 +126,7 @@ struct App {
         if (state.muted()) adapter->onEvent(AdapterEvent::MuteOn);
         dirty = true;
         dashDirty = true;
-        std::printf("[kleia] adapter switched to %s\n", name.c_str());
+        std::printf("[muse-voice] adapter switched to %s\n", name.c_str());
     }
     // a10: switch the Chromium-family browser kind. Each kind has
     // its own dedicated profile and CDP port, so switching means
@@ -137,7 +136,7 @@ struct App {
     void setBrowserKind(const std::string& kind) {
         if (cfg.browser.kind == kind) return;
         cfg.browser.kind = kind;
-        std::printf("[kleia] browser kind set to %s (separate "
+        std::printf("[muse-voice] browser kind set to %s (separate "
                     "profile: sign-in required in the new "
                     "browser)\n",
                     kind.c_str());
@@ -171,7 +170,7 @@ struct App {
             if (!override_.empty()) v.subtitle = override_;
         }
         v.hover = hover.button();
-        v.version = KLEIA_VERSION_LABEL;
+        v.version = MUSE_VOICE_VERSION_LABEL;
         v.grabbing = placement.grabbing();
         v.offsetCustomized = placement.isCustomized();
         return v;
@@ -179,7 +178,7 @@ struct App {
     DashboardView dashboardView() const {
         DashboardView v;
         v.museName = museNameAscii();
-        v.version = KLEIA_VERSION_LABEL;
+        v.version = MUSE_VOICE_VERSION_LABEL;
         v.status = state.status();
         v.conversationActive = state.conversationActive();
         v.muted = state.muted();
@@ -260,13 +259,13 @@ int runPreview(const std::string& path, const std::string& stateName) {
             // Generic name in the preview image (a19).
             app.browserStatusOverride = "CONNECTED - READY";
             app.cfg.update.repo = "owner/steamvr-voice-interface-for-muse";
-            app.updater.init(app.cfg.update, KLEIA_VERSION_LABEL, ".");
+            app.updater.init(app.cfg.update, MUSE_VOICE_VERSION_LABEL, ".");
             app.dashboard.render(app.dashboardView());
             if (!writePng(path, app.dashboard.data(),
                           DashboardPanel::kWidth, DashboardPanel::kHeight))
                 return 1;
         }
-        std::printf("[kleia] preview written: %s (state=%s)\n", path.c_str(),
+        std::printf("[muse-voice] preview written: %s (state=%s)\n", path.c_str(),
                     stateName.c_str());
         return 0;
     }
@@ -283,10 +282,10 @@ int runPreview(const std::string& path, const std::string& stateName) {
     }
     app.panel.render(app.view());
     if (!writePng(path, app.panel.data(), Panel::kWidth, Panel::kHeight)) {
-        std::printf("[kleia] failed to write preview: %s\n", path.c_str());
+        std::printf("[muse-voice] failed to write preview: %s\n", path.c_str());
         return 1;
     }
-    std::printf("[kleia] preview written: %s (state=%s)\n", path.c_str(),
+    std::printf("[muse-voice] preview written: %s (state=%s)\n", path.c_str(),
                 stateName.c_str());
     return 0;
 }
@@ -303,7 +302,7 @@ int runBrowserTest(const Config& cfg) {
             if (adapter.status().connected) break;
         }
         BrowserStatus s = adapter.status();
-        std::printf("[kleia][browser-test] connected=%d inCall=%d "
+        std::printf("[muse-voice][browser-test] connected=%d inCall=%d "
                     "muted=%d login=%d status=%s error=%s\n",
                     s.connected ? 1 : 0, s.inCall ? 1 : 0,
                     s.muted ? 1 : 0, s.loginLikely ? 1 : 0,
@@ -314,7 +313,7 @@ int runBrowserTest(const Config& cfg) {
     BrowserStatus s = waitStatus(15);
     if (!s.connected) return 1;
     if (s.loginLikely) {
-        std::printf("[kleia][browser-test] login wait: sign in in "
+        std::printf("[muse-voice][browser-test] login wait: sign in in "
                     "the browser window first; no buttons will be "
                     "clicked on the login page\n");
         return 2;
@@ -325,7 +324,7 @@ int runBrowserTest(const Config& cfg) {
                                 AdapterEvent::MuteOff,
                                 AdapterEvent::ConversationStopped};
     for (AdapterEvent ev : seq) {
-        std::printf("[kleia][browser-test] -> %s\n", toString(ev));
+        std::printf("[muse-voice][browser-test] -> %s\n", toString(ev));
         adapter.onEvent(ev);
         std::this_thread::sleep_for(std::chrono::milliseconds(1200));
         waitStatus(1);
@@ -338,8 +337,8 @@ int runDemo() {
     app.cfg = defaultConfig();
     // Headless demo: record events only, open no connection.
     app.adapter = std::make_unique<LoggingAdapter>();
-    std::printf("[kleia] %s %s\n", appName(), KLEIA_VERSION_LABEL);
-    std::printf("[kleia] headless demo: simulated button sequence\n");
+    std::printf("[muse-voice] %s %s\n", appName(), MUSE_VOICE_VERSION_LABEL);
+    std::printf("[muse-voice] headless demo: simulated button sequence\n");
     const UiEvent seq[] = {UiEvent::ToggleConversation, UiEvent::TalkPressed,
                            UiEvent::TalkReleased,       UiEvent::ToggleMute,
                            UiEvent::ToggleMute,         UiEvent::TalkPressed,
@@ -347,14 +346,14 @@ int runDemo() {
     for (UiEvent ev : seq) {
         app.dispatch(ev);
         app.panel.render(app.view());
-        std::printf("[kleia] status=%s subtitle=\"%s\"\n",
+        std::printf("[muse-voice] status=%s subtitle=\"%s\"\n",
                     toString(app.state.status()),
                     app.state.subtitle().c_str());
     }
     return 0;
 }
 
-#ifdef KLEIA_HAVE_OPENVR
+#ifdef MUSE_VOICE_HAVE_OPENVR
 std::string findAsset(const std::string& exeDir, const std::string& rel) {
     for (const std::string& base : {exeDir, exeDir + "/..", std::string(".")}) {
         fs::path p = fs::path(base) / rel;
@@ -388,7 +387,7 @@ bool devicePose(vr::TrackedDeviceIndex_t idx, Transform& out) {
     return true;
 }
 
-#ifdef KLEIA_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_D3D11
 // Persistent D3D11 texture updated in place and handed to SteamVR as a
 // DXGI shared handle (v0.2.2).
 //
@@ -419,7 +418,7 @@ struct D3DPanelTexture {
             ARRAYSIZE(levels), D3D11_SDK_VERSION, &device, nullptr,
             &context);
         if (FAILED(hr)) {
-            std::printf("[kleia] D3D11CreateDevice failed: 0x%08lx\n",
+            std::printf("[muse-voice] D3D11CreateDevice failed: 0x%08lx\n",
                         (unsigned long)hr);
             return false;
         }
@@ -435,7 +434,7 @@ struct D3DPanelTexture {
         desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
         hr = device->CreateTexture2D(&desc, nullptr, &texture);
         if (FAILED(hr)) {
-            std::printf("[kleia] CreateTexture2D failed: 0x%08lx\n",
+            std::printf("[muse-voice] CreateTexture2D failed: 0x%08lx\n",
                         (unsigned long)hr);
             return false;
         }
@@ -447,7 +446,7 @@ struct D3DPanelTexture {
             resource->Release();
         }
         if (FAILED(hr) || !sharedHandle) {
-            std::printf("[kleia] GetSharedHandle failed: 0x%08lx\n",
+            std::printf("[muse-voice] GetSharedHandle failed: 0x%08lx\n",
                         (unsigned long)hr);
             return false;
         }
@@ -461,21 +460,21 @@ struct D3DPanelTexture {
         context->Flush();
     }
 };
-#endif  // KLEIA_HAVE_D3D11
+#endif  // MUSE_VOICE_HAVE_D3D11
 
 int runOverlay(const std::string& exeDir, const std::string& configPath,
                App& app) {
     vr::EVRInitError err = vr::VRInitError_None;
     vr::VR_Init(&err, vr::VRApplication_Overlay);
     if (err != vr::VRInitError_None) {
-        std::printf("[kleia] VR_Init failed: %s\n",
+        std::printf("[muse-voice] VR_Init failed: %s\n",
                     vr::VR_GetVRInitErrorAsEnglishDescription(err));
-        std::printf("[kleia] Is SteamVR running? (headless: use --demo / "
+        std::printf("[muse-voice] Is SteamVR running? (headless: use --demo / "
                     "--preview)\n");
         return 1;
     }
-    std::printf("[kleia] %s %s\n", appName(), KLEIA_VERSION_LABEL);
-    std::printf("[kleia] OpenVR overlay app started (adapter=%s)\n",
+    std::printf("[muse-voice] %s %s\n", appName(), MUSE_VOICE_VERSION_LABEL);
+    std::printf("[muse-voice] OpenVR overlay app started (adapter=%s)\n",
                 app.adapter->name().c_str());
 
     // a15 self-update: only when update_repo is configured (public
@@ -487,11 +486,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         std::error_code ec;
         std::string installDir = fs::absolute(exeDir, ec).string();
         if (installDir.empty()) installDir = exeDir;
-        // Relaunch target after applying an update: always the
-        // renamed exe, even if this process was started through
-        // the legacy-name forwarder.
+        // Relaunch target after applying an update.
         app.exePath = installDir + "/" + exeFileName();
-        app.updater.init(app.cfg.update, KLEIA_VERSION_LABEL, installDir);
+        app.updater.init(app.cfg.update, MUSE_VOICE_VERSION_LABEL, installDir);
         if (app.updater.enabled() && app.cfg.update.checkOnStart)
             app.updater.checkAsync();
     }
@@ -509,35 +506,30 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     const bool legacyMode = (app.cfg.inputMode == "legacy");
     app.runningInputMode = legacyMode ? "legacy" : "actionset";
     app.diag.legacyMode = legacyMode;
-    std::printf("[kleia] button input mode: %s\n",
+    std::printf("[muse-voice] button input mode: %s\n",
                 app.runningInputMode.c_str());
 
     // Register app manifest (lets SteamVR show bindings when app
-    // is off). a18 name first; the legacy alias file (shipped
-    // with the new binary_path) is the fallback, and also keeps
-    // a pre-a18 SteamVR registration auto-launching this exe.
-    // The app_key inside is unchanged, so saved bindings and
-    // the auto-launch flag carry over.
+    // is off). a20 changed the app_key, so bindings/auto-launch
+    // from a19 and earlier do not carry over (one-time reset).
     std::string vrmanifest =
         findAsset(exeDir, manifestRelPath(legacyMode));
-    if (vrmanifest.empty())
-        vrmanifest = findAsset(exeDir, legacyManifestRelPath(legacyMode));
     if (!vrmanifest.empty() && vr::VRApplications()) {
         auto e = vr::VRApplications()->AddApplicationManifest(
             vrmanifest.c_str(), false);
-        std::printf("[kleia] AddApplicationManifest -> %d\n", (int)e);
+        std::printf("[muse-voice] AddApplicationManifest -> %d\n", (int)e);
     }
 
     // SteamVR Input actions (push-to-talk etc.). Absolute path required.
     //
-    // Two action sets (a2): conversation actions live in /actions/kleia
+    // Two action sets (a2): conversation actions live in /actions/muse_voice
     // and are activated at overlay-global priority, so the buttons work
     // even when the laser pointer is NOT on the panel. At priority 0 an
     // overlay app only receives SteamVR Input while it has input focus
     // (laser intersecting the panel), which was the a1 bug: controller
     // buttons did nothing unless pointing at the panel.
     // Panel actions (grab/reset/distance) stay at normal priority in
-    // /actions/kleia_panel so e.g. the right trigger is not taken away
+    // /actions/muse_voice_panel so e.g. the right trigger is not taken away
     // from the scene app when it is not being used to drag the panel.
     vr::VRActionSetHandle_t actionSet = vr::k_ulInvalidActionSetHandle;
     vr::VRActionSetHandle_t panelActionSet = vr::k_ulInvalidActionSetHandle;
@@ -559,30 +551,30 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // include bumper/dpad at all.
     std::string actions = findAsset(exeDir, "assets/input/actions.json");
     if (legacyMode) {
-        std::printf("[kleia] legacy polling: action manifest not set, "
+        std::printf("[muse-voice] legacy polling: action manifest not set, "
                     "buttons are read without consuming them (game "
                     "keeps its buttons).\n");
     } else if (!actions.empty() && vr::VRInput()) {
         auto e = vr::VRInput()->SetActionManifestPath(actions.c_str());
-        std::printf("[kleia] SetActionManifestPath(%s) -> %d\n",
+        std::printf("[muse-voice] SetActionManifestPath(%s) -> %d\n",
                     actions.c_str(), (int)e);
-        vr::VRInput()->GetActionSetHandle("/actions/kleia", &actionSet);
-        vr::VRInput()->GetActionSetHandle("/actions/kleia_panel",
+        vr::VRInput()->GetActionSetHandle("/actions/muse_voice", &actionSet);
+        vr::VRInput()->GetActionSetHandle("/actions/muse_voice_panel",
                                           &panelActionSet);
-        vr::VRInput()->GetActionHandle("/actions/kleia/in/push_to_talk",
+        vr::VRInput()->GetActionHandle("/actions/muse_voice/in/push_to_talk",
                                        &actTalk);
-        vr::VRInput()->GetActionHandle("/actions/kleia/in/toggle_conversation",
+        vr::VRInput()->GetActionHandle("/actions/muse_voice/in/toggle_conversation",
                                        &actToggle);
-        vr::VRInput()->GetActionHandle("/actions/kleia/in/toggle_mute",
+        vr::VRInput()->GetActionHandle("/actions/muse_voice/in/toggle_mute",
                                        &actMute);
-        vr::VRInput()->GetActionHandle("/actions/kleia_panel/in/grab_panel",
+        vr::VRInput()->GetActionHandle("/actions/muse_voice_panel/in/grab_panel",
                                        &actGrab);
-        vr::VRInput()->GetActionHandle("/actions/kleia_panel/in/reset_placement",
+        vr::VRInput()->GetActionHandle("/actions/muse_voice_panel/in/reset_placement",
                                        &actReset);
-        vr::VRInput()->GetActionHandle("/actions/kleia_panel/in/grab_distance",
+        vr::VRInput()->GetActionHandle("/actions/muse_voice_panel/in/grab_distance",
                                        &actDistance);
     } else {
-        std::printf("[kleia] WARNING: actions.json not found; controller "
+        std::printf("[muse-voice] WARNING: actions.json not found; controller "
                     "buttons disabled, panel clicks still work.\n");
     }
     // Overlay-global priority is gated by a SteamVR developer setting
@@ -609,7 +601,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         bool known = (serr == vr::VRSettingsError_None);
         if (logAlways || known != app.diag.globalInputKnown ||
             on != app.diag.globalInputOn) {
-            std::printf("[kleia] SteamVR global overlay input "
+            std::printf("[muse-voice] SteamVR global overlay input "
                         "(globalActionSetPriority): %s (err=%d)\n",
                         on ? "ON" : "OFF", (int)serr);
             app.dashDirty = true;
@@ -620,7 +612,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     refreshGlobalInput(true);
     if (app.diag.globalInputOn)
         std::printf(
-            "[kleia] NOTE: SteamVR global overlay input is ON. a6 "
+            "[muse-voice] NOTE: SteamVR global overlay input is ON. a6 "
             "does not need it (normal-priority actions); leaving it "
             "ON can take bound buttons away from the game in apps "
             "that use the overlay-global priority band. You can "
@@ -628,9 +620,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 
     vr::VROverlayHandle_t overlay = vr::k_ulOverlayHandleInvalid;
     auto oerr = vr::VROverlay()->CreateOverlay(
-        "com.kleia.vr-overlay.panel", appName(), &overlay);
+        "com.namekotuki.steamvr-voice-interface-for-muse.panel", appName(), &overlay);
     if (oerr != vr::VROverlayError_None) {
-        std::printf("[kleia] CreateOverlay failed: %d\n", (int)oerr);
+        std::printf("[muse-voice] CreateOverlay failed: %d\n", (int)oerr);
         vr::VR_Shutdown();
         return 1;
     }
@@ -661,14 +653,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // path blinks briefly on content change, which is exactly the bug
     // this avoids, so log clearly which path is active. The wrist
     // panel and the dashboard panel each get their own texture.
-#ifdef KLEIA_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_D3D11
     D3DPanelTexture gpuTexture;
     bool useGpuTexture = gpuTexture.init(Panel::kWidth, Panel::kHeight);
     D3DPanelTexture dashGpuTexture;
     bool useDashGpuTexture =
         dashGpuTexture.init(DashboardPanel::kWidth, DashboardPanel::kHeight);
     if (!useGpuTexture || !useDashGpuTexture)
-        std::printf("[kleia] WARNING: D3D11 texture unavailable; falling "
+        std::printf("[muse-voice] WARNING: D3D11 texture unavailable; falling "
                     "back to SetOverlayRaw (panel may blink on content "
                     "change).\n");
 #else
@@ -678,12 +670,12 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     auto present = [&](vr::VROverlayHandle_t handle,
                        const uint8_t* data, int w, int h,
                        bool& useGpu
-#ifdef KLEIA_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_D3D11
                        ,
                        D3DPanelTexture& gpu
 #endif
                        ) {
-#ifdef KLEIA_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_D3D11
         if (useGpu) {
             gpu.upload(data, (uint32_t)w);
             vr::Texture_t tex{};
@@ -692,7 +684,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             tex.eColorSpace = vr::ColorSpace_Auto;
             auto e = vr::VROverlay()->SetOverlayTexture(handle, &tex);
             if (e == vr::VROverlayError_None) return;
-            std::printf("[kleia] WARNING: SetOverlayTexture failed (%d); "
+            std::printf("[muse-voice] WARNING: SetOverlayTexture failed (%d); "
                         "falling back to SetOverlayRaw.\n",
                         (int)e);
             useGpu = false;
@@ -705,7 +697,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     auto presentPanel = [&]() {
         present(overlay, app.panel.data(), Panel::kWidth, Panel::kHeight,
                 useGpuTexture
-#ifdef KLEIA_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_D3D11
                 ,
                 gpuTexture
 #endif
@@ -716,7 +708,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     app.panel.render(app.view());
     presentPanel();
     app.dirty = false;
-    std::printf("[kleia] panel texture path: %s\n",
+    std::printf("[muse-voice] panel texture path: %s\n",
                 useGpuTexture ? "D3D11 shared handle (in-place updates)"
                               : "SetOverlayRaw (fallback)");
     app.wristVisible = app.cfg.startVisible;
@@ -734,7 +726,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (dashOverlay == vr::k_ulOverlayHandleInvalid) return;
         present(dashOverlay, app.dashboard.data(), DashboardPanel::kWidth,
                 DashboardPanel::kHeight, useDashGpuTexture
-#ifdef KLEIA_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_D3D11
                 ,
                 dashGpuTexture
 #endif
@@ -742,10 +734,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     };
     {
         auto derr = vr::VROverlay()->CreateDashboardOverlay(
-            "com.kleia.vr-overlay.dashboard", appName(), &dashOverlay,
+            "com.namekotuki.steamvr-voice-interface-for-muse.dashboard", appName(), &dashOverlay,
             &dashThumb);
         if (derr != vr::VROverlayError_None) {
-            std::printf("[kleia] WARNING: CreateDashboardOverlay failed "
+            std::printf("[muse-voice] WARNING: CreateDashboardOverlay failed "
                         "(%d); dashboard settings unavailable, wrist "
                         "panel only.\n",
                         (int)derr);
@@ -768,7 +760,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             app.dashboard.render(app.dashboardView());
             presentDashboard();
             app.dashDirty = false;
-            std::printf("[kleia] dashboard overlay created: open the "
+            std::printf("[muse-voice] dashboard overlay created: open the "
                         "SteamVR dashboard (system button) and pick "
                         "the Muse tab.\n");
         }
@@ -811,7 +803,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     app.placement = PanelPlacement(defaultWristOffset(app.cfg));
     if (app.cfg.hasSavedOffset) {
         app.placement.setOffset(app.cfg.savedOffset);
-        std::printf("[kleia] restored saved wrist offset\n");
+        std::printf("[muse-voice] restored saved wrist offset\n");
     }
     app.dirty = true;  // view may differ now placement is known
     Transform lastWristPose;  // for endGrab if the pose drops out
@@ -824,20 +816,20 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 
     auto saveOffset = [&]() {
         if (saveOffsetToConfig(configPath, app.placement.offset()))
-            std::printf("[kleia] wrist offset saved to %s\n",
+            std::printf("[muse-voice] wrist offset saved to %s\n",
                         configPath.c_str());
         else
-            std::printf("[kleia] WARNING: could not save wrist offset "
+            std::printf("[muse-voice] WARNING: could not save wrist offset "
                         "to %s\n",
                         configPath.c_str());
     };
     auto saveSettings = [&]() {
         app.cfg.startVisible = app.wristVisible;
         if (saveSettingsToConfig(configPath, app.cfg))
-            std::printf("[kleia] settings saved to %s\n",
+            std::printf("[muse-voice] settings saved to %s\n",
                         configPath.c_str());
         else
-            std::printf("[kleia] WARNING: could not save settings "
+            std::printf("[muse-voice] WARNING: could not save settings "
                         "to %s\n",
                         configPath.c_str());
     };
@@ -860,14 +852,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (app.placement.grabbing()) return;
         Transform pointer;
         if (!devicePose(pointerIdx, pointer)) {
-            std::printf("[kleia] grab: pointer pose unavailable\n");
+            std::printf("[muse-voice] grab: pointer pose unavailable\n");
             return;
         }
         app.placement.beginGrab(pointer, currentPanelTransform());
         grabSource = source;
         grabDevice = pointerIdx;
         app.dirty = true;
-        std::printf("[kleia] grab started (drag the panel; on release "
+        std::printf("[muse-voice] grab started (drag the panel; on release "
                     "that spot becomes its new wrist offset)\n");
     };
     auto endGrab = [&](GrabSource source) {
@@ -881,7 +873,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         } else if (haveWristPose) {
             wrist = lastWristPose;
         } else {
-            std::printf("[kleia] grab cancelled: no wrist pose\n");
+            std::printf("[muse-voice] grab cancelled: no wrist pose\n");
             app.placement.cancelGrab();
             grabSource = GrabSource::None;
             placementDirty = true;
@@ -895,7 +887,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         app.dirty = true;
         app.dashDirty = true;
         saveOffset();
-        std::printf("[kleia] grab ended: new wrist offset "
+        std::printf("[muse-voice] grab ended: new wrist offset "
                     "(%.2f, %.2f, %.2f) m\n",
                     off.position.x, off.position.y, off.position.z);
     };
@@ -906,7 +898,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         app.dirty = true;
         app.dashDirty = true;
         saveOffset();
-        std::printf("[kleia] wrist offset reset to default\n");
+        std::printf("[muse-voice] wrist offset reset to default\n");
     };
 
     // Shared settings-button handler: SteamVR dashboard laser clicks
@@ -992,7 +984,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                             std::chrono::seconds(2);
                     placementDirty = true;
                     std::printf(
-                        "[kleia] wrist panel hand: %s\n",
+                        "[muse-voice] wrist panel hand: %s\n",
                         hand.c_str());
                     saveSettings();
                 }
@@ -1009,7 +1001,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     app.cfg.panelWidthMeters + delta);
                 vr::VROverlay()->SetOverlayWidthInMeters(
                     overlay, app.cfg.panelWidthMeters);
-                std::printf("[kleia] panel width: %.2f m\n",
+                std::printf("[muse-voice] panel width: %.2f m\n",
                             (double)app.cfg.panelWidthMeters);
                 saveSettings();
                 break;
@@ -1023,7 +1015,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     vr::VROverlay()->ShowOverlay(overlay);
                 else
                     vr::VROverlay()->HideOverlay(overlay);
-                std::printf("[kleia] wrist panel %s\n",
+                std::printf("[muse-voice] wrist panel %s\n",
                             app.wristVisible ? "shown"
                                              : "hidden");
                 saveSettings();
@@ -1039,7 +1031,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                             ->GetApplicationAutoLaunch(
                                 steamVrAppKey());
                     std::printf(
-                        "[kleia] auto-launch with SteamVR: "
+                        "[muse-voice] auto-launch with SteamVR: "
                         "%s (err=%d)\n",
                         app.autoLaunch ? "ON" : "OFF",
                         (int)e);
@@ -1056,7 +1048,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     app.cfg.inputMode = mode;
                     saveSettings();
                     std::printf(
-                        "[kleia] button input mode set "
+                        "[muse-voice] button input mode set "
                         "to %s (restart the app to "
                         "apply)\n",
                         mode.c_str());
@@ -1077,7 +1069,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         vr::k_pch_SteamVR_AllowGlobalActionSetPriority,
                         target, &serr);
                     std::printf(
-                        "[kleia] global overlay input "
+                        "[muse-voice] global overlay input "
                         "set to %s via dashboard "
                         "(err=%d)\n",
                         target ? "ON" : "OFF",
@@ -1088,7 +1080,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     if (target &&
                         app.diag.globalInputOn)
                         std::printf(
-                            "[kleia] if buttons are "
+                            "[muse-voice] if buttons are "
                             "still inactive with the "
                             "laser off the panel, "
                             "restart this app (SteamVR "
@@ -1119,10 +1111,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 if (app.updater.pressButton(error)) {
                     std::string relaunchError;
                     if (relaunchExecutable(app.exePath, relaunchError))
-                        std::printf("[kleia][update] new version "
+                        std::printf("[muse-voice][update] new version "
                                     "launched; exiting this one\n");
                     else
-                        std::printf("[kleia][update] applied, but "
+                        std::printf("[muse-voice][update] applied, but "
                                     "relaunch failed: %s (restart "
                                     "the app manually)\n",
                                     relaunchError.c_str());
@@ -1146,14 +1138,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             return v;
         },
         [&](DashboardButton btn) { handleDashboardButton(btn); },
-        KLEIA_VERSION_LABEL);
+        MUSE_VOICE_VERSION_LABEL);
     if (desktopWindow->create() && app.cfg.desktopSettingsWindow)
         desktopWindow->show();
 #endif
 
-    std::printf("[kleia] panel on %s controller. Ctrl+C to quit.\n",
+    std::printf("[muse-voice] panel on %s controller. Ctrl+C to quit.\n",
                 app.cfg.hand.c_str());
-    std::printf("[kleia] drag: point at the grip bar, hold trigger/grip, "
+    std::printf("[muse-voice] drag: point at the grip bar, hold trigger/grip, "
                 "move, release.\n");
     while (true) {
         if (app.restartForUpdate) {
@@ -1182,7 +1174,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             if (idx != device) {
                 device = idx;
                 placementDirty = true;
-                std::printf("[kleia] wrist controller: %u\n", device);
+                std::printf("[muse-voice] wrist controller: %u\n", device);
             }
             pointerDevice =
                 vr::VRSystem()->GetTrackedDeviceIndexForControllerRole(
@@ -1239,7 +1231,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 m.m[1][3] = 1.35f; m.m[2][3] = -0.8f;
                 vr::VROverlay()->SetOverlayTransformAbsolute(
                     overlay, vr::TrackingUniverseStanding, &m);
-                std::printf("[kleia] no controller; panel at fixed "
+                std::printf("[muse-voice] no controller; panel at fixed "
                             "fallback position\n");
             }
         }
@@ -1280,7 +1272,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 app.dashDirty = true;
                 if (!laserInteractive && app.hover.clear())
                     app.dirty = true;
-                std::printf("[kleia] laser interactive: %s\n",
+                std::printf("[muse-voice] laser interactive: %s\n",
                             laserInteractive ? "ON (aiming at panel)"
                                              : "OFF (buttons free)");
             }
@@ -1302,7 +1294,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     const char* name =
                         legacyButtonName((int)sev.data.controller.button);
                     std::printf(
-                        "[kleia] system event: device=%u button=%s %s "
+                        "[muse-voice] system event: device=%u button=%s %s "
                         "(laser %s)\n",
                         sev.trackedDeviceIndex,
                         name ? name : "?", 
@@ -1356,7 +1348,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             app.diag.rawPressed = describeLegacyPressed(
                 readLegacy(leftIdx), readLegacy(rightIdx));
             auto noteEvent = [&](const char* name, bool pressed) {
-                std::printf("[kleia] legacy %s: %s (raw %s)\n", name,
+                std::printf("[muse-voice] legacy %s: %s (raw %s)\n", name,
                             pressed ? "pressed" : "released",
                             app.diag.rawPressed.c_str());
                 app.diag.lastEvent = std::string(name) +
@@ -1428,7 +1420,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             static bool loggedUpdateError = false;
             if (uerr != vr::VRInputError_None && !loggedUpdateError) {
                 loggedUpdateError = true;
-                std::printf("[kleia] WARNING: UpdateActionState -> %d\n",
+                std::printf("[muse-voice] WARNING: UpdateActionState -> %d\n",
                             (int)uerr);
             }
             // Returns bActive too, and logs active/inactive transitions
@@ -1464,14 +1456,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         seen[slot] = h;
                         if (lastActive[slot] != (isActive ? 1 : 0)) {
                             lastActive[slot] = isActive ? 1 : 0;
-                            std::printf("[kleia] input %s: %s\n", logName,
+                            std::printf("[muse-voice] input %s: %s\n", logName,
                                         isActive ? "ACTIVE (buttons "
                                                    "reach the app)"
                                                  : "inactive");
                         }
                     }
                     if (changed) {
-                        std::printf("[kleia] input %s: %s\n", logName,
+                        std::printf("[muse-voice] input %s: %s\n", logName,
                                     state ? "pressed" : "released");
                         app.diag.lastEvent =
                             std::string(logName) +
@@ -1526,7 +1518,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         auto be = vr::VRInput()->GetActionBindingInfo(
                             h, info, sizeof(info[0]), 4, &returned);
                         std::printf(
-                            "[kleia][diag] %s active=%d origins=%d "
+                            "[muse-voice][diag] %s active=%d origins=%d "
                             "(err=%d) bindings=%u (err=%d)",
                             name, activeFlag ? 1 : 0, originCount,
                             (int)oe, returned, (int)be);
@@ -1545,7 +1537,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                             device, vr::Prop_ControllerType_String,
                             typeBuf, sizeof(typeBuf), &perr);
                     std::printf(
-                        "[kleia][diag] mode=%s priority=100/0 "
+                        "[muse-voice][diag] mode=%s priority=100/0 "
                         "laserInteractive=%d dashboard=%d "
                         "globalInput=%s legacyInput=%d "
                         "scenePid=%d wristDevice=%u type=%s\n",
@@ -1597,7 +1589,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 vr::VROverlay()->SetOverlayTransformAbsolute(
                     overlay, vr::TrackingUniverseStanding, &m);
             } else {
-                std::printf("[kleia] grab cancelled: pointer lost\n");
+                std::printf("[muse-voice] grab cancelled: pointer lost\n");
                 app.placement.cancelGrab();
                 grabSource = GrabSource::None;
                 placementDirty = true;
@@ -1614,7 +1606,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             if (dashVisible != app.diag.dashboardVisible) {
                 app.diag.dashboardVisible = dashVisible;
                 app.dashDirty = true;
-                std::printf("[kleia] dashboard %s\n",
+                std::printf("[muse-voice] dashboard %s\n",
                             dashVisible ? "opened" : "closed");
             }
         }
@@ -1754,7 +1746,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         std::this_thread::sleep_for(std::chrono::milliseconds(11));
     }
 }
-#endif  // KLEIA_HAVE_OPENVR
+#endif  // MUSE_VOICE_HAVE_OPENVR
 
 }  // namespace
 
@@ -1818,74 +1810,9 @@ std::wstring quoteArg(const std::string& arg) {
 }
 #endif
 
-// a18 rename: when started under the legacy exe name
-// (kleia-vr-overlay.exe -- an old shortcut, a pre-a18 SteamVR
-// auto-launch registration, or the a17 updater relaunching after
-// applying the legacy-name zip) and the renamed exe sits next to
-// it, forward to the renamed exe with the same arguments, wait
-// for it, and propagate its exit code. The legacy copy therefore
-// never runs stale code. Returns -1 to continue in this process
-// (normal start, no renamed sibling, forwarding disabled with
-// --no-legacy-forward / STEAMVR_VOICE_INTERFACE_NO_LEGACY_FORWARD,
-// or the forward itself failed -- running this build beats not
-// running at all).
-int forwardLegacyExeIfNeeded(int argc, char** argv) {
-    for (int i = 1; i < argc; ++i)
-        if (std::string(argv[i]) == "--no-legacy-forward") return -1;
-    if (std::getenv("STEAMVR_VOICE_INTERFACE_NO_LEGACY_FORWARD"))
-        return -1;
-    std::string self = currentExePath(argc > 0 ? argv[0] : "");
-    if (self.empty()) return -1;
-    fs::path selfPath(self);
-    fs::path sibling = selfPath.parent_path() / exeFileName();
-    std::error_code ec;
-    if (!shouldForwardLegacyExe(selfPath.filename().string(),
-                                fs::is_regular_file(sibling, ec)))
-        return -1;
-    std::printf("[kleia] started as %s; forwarding to %s "
-                "(--no-legacy-forward runs this copy instead)\n",
-                legacyExeFileName(), sibling.string().c_str());
-    std::fflush(stdout);
-#ifdef _WIN32
-    std::wstring cmdLine = quoteArg(sibling.string());
-    for (int i = 1; i < argc; ++i) cmdLine += L" " + quoteArg(argv[i]);
-    std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
-    cmdBuf.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(widenUtf8(sibling.string()).c_str(),
-                        cmdBuf.data(), nullptr, nullptr, FALSE, 0,
-                        nullptr, nullptr, &si, &pi)) {
-        std::printf("[kleia] forward failed (CreateProcess error %lu); "
-                    "running this copy instead\n",
-                    (unsigned long)GetLastError());
-        return -1;
-    }
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return (int)code;
-#else
-    std::vector<char*> args;
-    std::string siblingStr = sibling.string();
-    args.push_back(siblingStr.data());
-    for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
-    args.push_back(nullptr);
-    execv(siblingStr.c_str(), args.data());
-    std::printf("[kleia] forward failed; running this copy instead\n");
-    return -1;
-#endif
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (int forwarded = forwardLegacyExeIfNeeded(argc, argv);
-        forwarded >= 0)
-        return forwarded;
     std::string configPath;  // empty = default (see below)
     bool explicitConfig = false;
     std::string previewPath, previewState = "idle";
@@ -1902,7 +1829,7 @@ int main(int argc, char** argv) {
             // process time to exit before registering overlays.
             std::this_thread::sleep_for(std::chrono::milliseconds(2000));
         else if (a == "--version" || a == "-V") {
-            std::printf("%s %s (%s)\n", appName(), KLEIA_VERSION_LABEL,
+            std::printf("%s %s (%s)\n", appName(), MUSE_VOICE_VERSION_LABEL,
                         appBaseName());
             return 0;
         }
@@ -1919,14 +1846,13 @@ int main(int argc, char** argv) {
                 "[--demo] [--version]\n"
                 "  default config: steamvr-voice-interface-for-muse.cfg "
                 "next to the exe\n"
-                "  (a legacy kleia.cfg there is migrated automatically)\n"
                 "                 [--browser-test]  (headless CDP check)\n"
                 "                 [--check-update]  (GitHub release check;\n"
                 "                                    needs update_repo)\n"
                 "                 [--preview out.png [--state "
                 "idle|listening|speaking|muted|grabbing|dashboard|"
                 "dashboard-thumb]]\n",
-                appName(), KLEIA_VERSION_LABEL);
+                appName(), MUSE_VOICE_VERSION_LABEL);
             return 0;
         }
     }
@@ -1938,14 +1864,14 @@ int main(int argc, char** argv) {
     std::string exePath = currentExePath(argv[0]);
     std::string exeDir = fs::path(exePath).parent_path().string();
     if (exeDir.empty()) exeDir = ".";
-    // Default config: the project-name file next to the exe,
-    // migrating a legacy kleia.cfg on first start (naming.hpp).
-    // An explicit --config is used exactly as given.
+    // Default config: the project-name file next to the exe
+    // (or in the CWD). An explicit --config is used as given.
+    // Pre-a20 config files are not migrated.
     std::string cfgToLoad =
         explicitConfig ? configPath
                        : resolveConfigPath(exeDir, ".").path;
     if (!loadConfig(cfgToLoad, app.cfg, error)) {
-        std::printf("[kleia] config error: %s\n", error.c_str());
+        std::printf("[muse-voice] config error: %s\n", error.c_str());
         return 1;
     }
     if (browserTest) return runBrowserTest(app.cfg);
@@ -1955,10 +1881,10 @@ int main(int argc, char** argv) {
         std::error_code ec;
         std::string installDir = fs::absolute(exeDir, ec).string();
         UpdateManager updater;
-        updater.init(app.cfg.update, KLEIA_VERSION_LABEL,
+        updater.init(app.cfg.update, MUSE_VOICE_VERSION_LABEL,
                      installDir.empty() ? exeDir : installDir);
         if (!updater.enabled()) {
-            std::printf("[kleia][update] disabled: set "
+            std::printf("[muse-voice][update] disabled: set "
                         "update_repo = owner/repo in %s "
                         "(public GitHub repo; no account needed "
                         "on the app side)\n",
@@ -1966,16 +1892,16 @@ int main(int argc, char** argv) {
             return 1;
         }
         UpdateStatus st = updater.checkSync();
-        std::printf("[kleia][update] %s\n", st.message.c_str());
+        std::printf("[muse-voice][update] %s\n", st.message.c_str());
         return st.state == UpdateState::Error ? 1 : 0;
     }
     app.adapter = makeAdapter(app.cfg);
 
-#ifdef KLEIA_HAVE_OPENVR
+#ifdef MUSE_VOICE_HAVE_OPENVR
     return runOverlay(exeDir, cfgToLoad, app);
 #else
-    std::printf("[kleia] built WITHOUT OpenVR (KLEIA_WITH_OPENVR=OFF or SDK "
-                "unavailable).\n[kleia] running headless demo instead.\n");
+    std::printf("[muse-voice] built WITHOUT OpenVR (MUSE_VOICE_WITH_OPENVR=OFF or SDK "
+                "unavailable).\n[muse-voice] running headless demo instead.\n");
     return runDemo();
 #endif
 }

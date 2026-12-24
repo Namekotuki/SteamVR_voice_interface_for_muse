@@ -1,8 +1,7 @@
 # SteamVR Voice Interface for Muse config — copy to
 # steamvr-voice-interface-for-muse.cfg next to the executable.
-# (a18 rename: an existing kleia.cfg next to the exe is copied
-# to the new name automatically on first start, and the legacy
-# file is kept. Edit the new file from then on.)
+# (a20: pre-a20 config files are not migrated; start from this
+# example or let the app create defaults on first save.)
 # Lines starting with # are comments. Unknown keys are ignored.
 
 # Connection to Muse web: embedded | browser
@@ -49,15 +48,13 @@ browser_url = https://muse.ai
 browser_kind = auto
 # Explicit executable path (any Chromium-family build). Wins over
 # kind-based detection. STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE env var also
-# works (legacy alias KLEIA_BROWSER_EXECUTABLE).
+# works.
 # browser_executable = C:\Program Files\Chromium\Application\chrome.exe
 # browser_path = (legacy a8/a9 alias of browser_executable)
 # browser_profile_dir = (default: per-kind under
 #                        %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\
-#                        browser-profile[-chromium|-chrome]; the legacy
-#                        KleiaVROverlay folder is migrated on first use,
-#                        and Edge keeps the a8/a9 "browser-profile" leaf
-#                        so its login carries over)
+#                        browser-profile[-chromium|-chrome]. Pre-a20
+#                        profiles are not migrated; sign in again.)
 # Base CDP port; per kind: edge +0, chrome +1, chromium +2, custom +3.
 browser_debug_port = 9333
 # Extra browser launch flags, space-separated (SteamOS/Chromium
@@ -104,8 +101,8 @@ browser_login_poll_seconds = 10
 # Embedded connection settings (adapter = embedded, a14).
 # embedded_profile_dir = (default:
 #                         %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\
-#                         embedded-profile; separate sign-in, legacy
-#                         KleiaVROverlay folder migrated on first use)
+#                         embedded-profile; separate sign-in. Pre-a20
+#                         profiles are not migrated.)
 embedded_show_window = true
 # Microphone permission for the Muse origin:
 #   prompt = WebView2 permission prompt in the embedded window
@@ -126,9 +123,9 @@ desktop_settings_window = true
 # Setting screen UPDATE row: CHECK UPDATE -> DOWNLOAD (SHA-256
 # verified, staged under updates/) -> APPLY + RESTART (the
 # config file is preserved; replaced binaries remain as
-# .kleia-old). Releases ship the new-name zip plus a legacy-name
-# zip so updaters from a17 and earlier can still update; this
-# app prefers the new name.
+# .update-old). a20+ releases ship only the project-name zip;
+# a19 and earlier cannot update to a20 in-app (download the
+# a20 zip manually once).
 update_repo = Namekotuki/SteamVR_voice_interface_for_muse
 update_check_on_start = true
 update_auto_download = false

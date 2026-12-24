@@ -1,7 +1,7 @@
 {
   "applications": [
     {
-      "app_key": "com.kleia.vr-overlay",
+      "app_key": "com.namekotuki.steamvr-voice-interface-for-muse",
       "binary_path_linux": "steamvr-voice-interface-for-muse",
       "binary_path_windows": "steamvr-voice-interface-for-muse.exe",
       "is_dashboard_overlay": true,

@@ -1,7 +1,7 @@
-#include "kleia/legacy_input.hpp"
+#include "muse_voice/legacy_input.hpp"
 #include <cmath>
 
-namespace kleia {
+namespace muse_voice {
 
 const char* legacyButtonName(int button) {
     switch (button) {
@@ -70,4 +70,4 @@ std::string describeLegacyPressed(const LegacyControllerState& left,
     return "L:" + describeHand(left) + " R:" + describeHand(right);
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

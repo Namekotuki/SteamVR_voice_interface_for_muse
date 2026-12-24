@@ -1,6 +1,6 @@
-#include "kleia/state.hpp"
+#include "muse_voice/state.hpp"
 
-namespace kleia {
+namespace muse_voice {
 
 const char* toString(Status s) {
     switch (s) {
@@ -78,4 +78,4 @@ bool ConversationState::apply(UiEvent ev, AdapterEvent& out) {
     return false;
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

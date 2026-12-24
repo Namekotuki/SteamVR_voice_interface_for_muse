@@ -1,12 +1,12 @@
-#include "kleia/embedded_adapter.hpp"
+#include "muse_voice/embedded_adapter.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include "kleia/json.hpp"
+#include "muse_voice/json.hpp"
 
-namespace kleia {
+namespace muse_voice {
 namespace {
 
 std::string lowerCopy(std::string s) {
@@ -68,16 +68,16 @@ EmbeddedPermission embeddedPermissionDecision(
 
 std::string buildEmbeddedActionJs(const std::string& action,
                                   const BrowserConfig& cfg) {
-    return "(function(){window.__kleiaResult=null;"
+    return "(function(){window.__museVoiceResult=null;"
            "try{Promise.resolve(" +
            buildBrowserActionJs(action, cfg) +
-           ").then(function(v){window.__kleiaResult=v;},"
-           "function(e){window.__kleiaResult=JSON.stringify("
+           ").then(function(v){window.__museVoiceResult=v;},"
+           "function(e){window.__museVoiceResult=JSON.stringify("
            "{ok:false,detail:'js-error:'+e,loginLikely:false,"
            "inCall:false,mutedKnown:false,muted:false,caption:'',"
            "title:document.title,url:location.href,muteLabel:'',"
            "unmuteLabel:'',endLabel:'',buttons:''});});}"
-           "catch(e){window.__kleiaResult=JSON.stringify("
+           "catch(e){window.__museVoiceResult=JSON.stringify("
            "{ok:false,detail:'js-error:'+e,loginLikely:false,"
            "inCall:false,mutedKnown:false,muted:false,caption:'',"
            "title:'',url:location.href,muteLabel:'',unmuteLabel:'',"
@@ -86,7 +86,7 @@ std::string buildEmbeddedActionJs(const std::string& action,
 }
 
 bool embeddedBrowserSupported() {
-#if defined(_WIN32) && defined(KLEIA_HAVE_WEBVIEW2)
+#if defined(_WIN32) && defined(MUSE_VOICE_HAVE_WEBVIEW2)
     return true;
 #else
     return false;
@@ -121,7 +121,7 @@ void EmbeddedAdapter::onEvent(AdapterEvent ev) {
 
 bool EmbeddedAdapter::relaunchBrowser() {
     showRequested_ = true;
-    std::printf("[kleia][adapter:embedded] show/retry requested "
+    std::printf("[muse-voice][adapter:embedded] show/retry requested "
                 "from settings UI\n");
     std::fflush(stdout);
     return true;
@@ -164,7 +164,7 @@ std::string EmbeddedAdapter::subtitleOverride() const {
     return "";
 }
 
-#if !(defined(_WIN32) && defined(KLEIA_HAVE_WEBVIEW2))
+#if !(defined(_WIN32) && defined(MUSE_VOICE_HAVE_WEBVIEW2))
 void EmbeddedAdapter::workerMain() {
     BrowserStatus st;
     st.browserName = "WEBVIEW2";
@@ -179,7 +179,7 @@ void EmbeddedAdapter::workerMain() {
     st.error = "EMBEDDED: WINDOWS ONLY";
     st.detail = "USE BROWSER (CHROMIUM) ON STEAMOS";
 #endif
-    std::printf("[kleia][adapter:embedded] %s (%s)\n",
+    std::printf("[muse-voice][adapter:embedded] %s (%s)\n",
                 st.error.c_str(), st.detail.c_str());
     std::fflush(stdout);
     setStatus(st);
@@ -194,4 +194,4 @@ void EmbeddedAdapter::workerMain() {
 }
 #endif
 
-}  // namespace kleia
+}  // namespace muse_voice

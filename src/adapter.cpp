@@ -1,4 +1,4 @@
-#include "kleia/adapter.hpp"
+#include "muse_voice/adapter.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -8,11 +8,11 @@
 #include <windows.h>
 #endif
 
-namespace kleia {
+namespace muse_voice {
 
 void LoggingAdapter::onEvent(AdapterEvent ev) {
     history_.push_back(ev);
-    std::printf("[kleia][adapter:logging] %s\n", toString(ev));
+    std::printf("[muse-voice][adapter:logging] %s\n", toString(ev));
     std::fflush(stdout);
 }
 
@@ -109,13 +109,13 @@ static void sendHotkey(const Hotkey& hk, bool down) {
 
 void HotkeyAdapter::tap(const Hotkey& hk, const char* what) {
     if (!hk.valid()) return;
-    std::printf("[kleia][adapter:hotkey] %s -> tap %s\n", what,
+    std::printf("[muse-voice][adapter:hotkey] %s -> tap %s\n", what,
                 toString(hk).c_str());
 #ifdef _WIN32
     sendHotkey(hk, true);
     sendHotkey(hk, false);
 #else
-    std::printf("[kleia][adapter:hotkey] (non-Windows: hotkey "
+    std::printf("[muse-voice][adapter:hotkey] (non-Windows: hotkey "
                 "not sent)\n");
 #endif
     std::fflush(stdout);
@@ -123,12 +123,12 @@ void HotkeyAdapter::tap(const Hotkey& hk, const char* what) {
 
 void HotkeyAdapter::setHeld(const Hotkey& hk, bool down, const char* what) {
     if (!hk.valid()) return;
-    std::printf("[kleia][adapter:hotkey] %s -> %s %s\n", what,
+    std::printf("[muse-voice][adapter:hotkey] %s -> %s %s\n", what,
                 down ? "hold" : "release", toString(hk).c_str());
 #ifdef _WIN32
     sendHotkey(hk, down);
 #else
-    std::printf("[kleia][adapter:hotkey] (non-Windows: hotkey "
+    std::printf("[muse-voice][adapter:hotkey] (non-Windows: hotkey "
                 "not sent)\n");
 #endif
     std::fflush(stdout);
@@ -149,4 +149,4 @@ void HotkeyAdapter::onEvent(AdapterEvent ev) {
     }
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

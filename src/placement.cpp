@@ -1,8 +1,8 @@
-#include "kleia/placement.hpp"
+#include "muse_voice/placement.hpp"
 #include <algorithm>
 #include <cmath>
 
-namespace kleia {
+namespace muse_voice {
 
 float Vec3::length() const { return std::sqrt(x * x + y * y + z * z); }
 Vec3 Vec3::normalized() const {
@@ -193,4 +193,4 @@ Transform PanelPlacement::endGrab(const Transform& wrist) {
 
 void PanelPlacement::cancelGrab() { grabbing_ = false; }
 
-}  // namespace kleia
+}  // namespace muse_voice

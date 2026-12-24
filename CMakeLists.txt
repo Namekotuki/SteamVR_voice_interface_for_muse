@@ -1,21 +1,19 @@
 cmake_minimum_required(VERSION 3.20)
-# Project: SteamVR Voice Interface for Muse. a18 renamed the
-# user-visible files (exe, config, zip, manifest, profiles) to
-# the project name with legacy migration; see
-# include/kleia/naming.hpp. Internal names (include/kleia/,
-# namespace kleia, KLEIA_* options) keep the historical spelling.
+# Project: SteamVR Voice Interface for Muse. a20 removed the
+# historical codename from every file/folder name and internal
+# identifier; see include/muse_voice/naming.hpp.
 project(steamvr-voice-interface-for-muse VERSION 0.2.2 LANGUAGES CXX)
 
 # Single source of truth for the release label: the VERSION file at the
 # project root (alpha stage: "a" + number, e.g. a1, a2, ...).
 # Bump the number there for each release; it flows into the startup log,
 # --version, and the packaged zip names (tools/package-release.sh).
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" KLEIA_VERSION_LABEL)
-string(STRIP "${KLEIA_VERSION_LABEL}" KLEIA_VERSION_LABEL)
-if(NOT KLEIA_VERSION_LABEL MATCHES "^a[0-9]+$")
-  message(FATAL_ERROR "VERSION must look like a<number> (got '${KLEIA_VERSION_LABEL}')")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MUSE_VOICE_VERSION_LABEL)
+string(STRIP "${MUSE_VOICE_VERSION_LABEL}" MUSE_VOICE_VERSION_LABEL)
+if(NOT MUSE_VOICE_VERSION_LABEL MATCHES "^a[0-9]+$")
+  message(FATAL_ERROR "VERSION must look like a<number> (got '${MUSE_VOICE_VERSION_LABEL}')")
 endif()
-message(STATUS "SteamVR Voice Interface for Muse version: ${KLEIA_VERSION_LABEL}")
+message(STATUS "SteamVR Voice Interface for Muse version: ${MUSE_VOICE_VERSION_LABEL}")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,28 +50,28 @@ target_link_libraries(steamvr_voice_interface_for_muse_core PUBLIC Threads::Thre
 # ---- Embedded browser (a14, Windows WebView2) ----
 # OFF by default so core/tests build anywhere; the release script
 # fetches the pinned SDK (tools/fetch-webview2.sh) and turns this
-# on. KLEIA_WEBVIEW2_DIR points at the extracted SDK root with
+# on. MUSE_VOICE_WEBVIEW2_DIR points at the extracted SDK root with
 # build/native/include/WebView2.h and build/native/x64/
 # WebView2Loader.dll. The loader is loaded dynamically at
 # runtime, so nothing links against the SDK import library and
 # the exe still starts (with a clear error) if the DLL/runtime
 # is missing. Linux/SteamOS keeps the stub: WebView2 does not
 # exist there (see docs/embedded-browser.md).
-option(KLEIA_WITH_WEBVIEW2 "Build the WebView2 embedded adapter" OFF)
-set(KLEIA_WEBVIEW2_DIR "" CACHE PATH "Extracted WebView2 SDK root")
-if(KLEIA_WITH_WEBVIEW2)
+option(MUSE_VOICE_WITH_WEBVIEW2 "Build the WebView2 embedded adapter" OFF)
+set(MUSE_VOICE_WEBVIEW2_DIR "" CACHE PATH "Extracted WebView2 SDK root")
+if(MUSE_VOICE_WITH_WEBVIEW2)
   if(NOT WIN32)
-    message(FATAL_ERROR "KLEIA_WITH_WEBVIEW2 is Windows-only")
+    message(FATAL_ERROR "MUSE_VOICE_WITH_WEBVIEW2 is Windows-only")
   endif()
-  set(_wv2_inc "${KLEIA_WEBVIEW2_DIR}/build/native/include")
+  set(_wv2_inc "${MUSE_VOICE_WEBVIEW2_DIR}/build/native/include")
   if(NOT EXISTS "${_wv2_inc}/WebView2.h")
     message(FATAL_ERROR
-      "WebView2.h not found under KLEIA_WEBVIEW2_DIR=${KLEIA_WEBVIEW2_DIR} "
+      "WebView2.h not found under MUSE_VOICE_WEBVIEW2_DIR=${MUSE_VOICE_WEBVIEW2_DIR} "
       "(run tools/fetch-webview2.sh)")
   endif()
   target_sources(steamvr_voice_interface_for_muse_core PRIVATE src/embedded_webview2.cpp)
   target_include_directories(steamvr_voice_interface_for_muse_core PRIVATE "${_wv2_inc}")
-  target_compile_definitions(steamvr_voice_interface_for_muse_core PRIVATE KLEIA_HAVE_WEBVIEW2)
+  target_compile_definitions(steamvr_voice_interface_for_muse_core PRIVATE MUSE_VOICE_HAVE_WEBVIEW2)
   target_link_libraries(steamvr_voice_interface_for_muse_core PUBLIC ole32)
   if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     # Cross-compiling from a case-sensitive filesystem: the SDK
@@ -87,10 +85,10 @@ if(KLEIA_WITH_WEBVIEW2)
 endif()
 
 # ---- OpenVR shell (optional so core/tests build anywhere) ----
-option(KLEIA_WITH_OPENVR "Build the SteamVR/OpenVR overlay shell" ON)
+option(MUSE_VOICE_WITH_OPENVR "Build the SteamVR/OpenVR overlay shell" ON)
 # Point this at an existing OpenVR SDK checkout to skip the download:
-#   cmake -DKLEIA_OPENVR_DIR=C:/path/to/openvr ..
-set(KLEIA_OPENVR_DIR "" CACHE PATH "Existing OpenVR SDK directory (optional)")
+#   cmake -DMUSE_VOICE_OPENVR_DIR=C:/path/to/openvr ..
+set(MUSE_VOICE_OPENVR_DIR "" CACHE PATH "Existing OpenVR SDK directory (optional)")
 
 add_executable(steamvr-voice-interface-for-muse src/main.cpp)
 if(WIN32)
@@ -101,11 +99,11 @@ if(WIN32)
 endif()
 target_link_libraries(steamvr-voice-interface-for-muse PRIVATE steamvr_voice_interface_for_muse_core)
 target_compile_definitions(steamvr-voice-interface-for-muse PRIVATE
-  KLEIA_VERSION_LABEL="${KLEIA_VERSION_LABEL}")
+  MUSE_VOICE_VERSION_LABEL="${MUSE_VOICE_VERSION_LABEL}")
 
-if(KLEIA_WITH_OPENVR)
-  if(KLEIA_OPENVR_DIR)
-    set(openvr_SOURCE_DIR "${KLEIA_OPENVR_DIR}")
+if(MUSE_VOICE_WITH_OPENVR)
+  if(MUSE_VOICE_OPENVR_DIR)
+    set(openvr_SOURCE_DIR "${MUSE_VOICE_OPENVR_DIR}")
   else()
     include(FetchContent)
     FetchContent_Declare(openvr
@@ -118,7 +116,7 @@ if(KLEIA_WITH_OPENVR)
 
   target_include_directories(steamvr-voice-interface-for-muse PRIVATE
     "${openvr_SOURCE_DIR}/headers")
-  target_compile_definitions(steamvr-voice-interface-for-muse PRIVATE KLEIA_HAVE_OPENVR)
+  target_compile_definitions(steamvr-voice-interface-for-muse PRIVATE MUSE_VOICE_HAVE_OPENVR)
 
   if(WIN32)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)

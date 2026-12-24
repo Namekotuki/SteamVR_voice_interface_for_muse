@@ -1,4 +1,4 @@
-#include "kleia/config.hpp"
+#include "muse_voice/config.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -7,7 +7,7 @@
 #include <map>
 #include <vector>
 
-namespace kleia {
+namespace muse_voice {
 
 const char* defaultAdapterForPlatform(bool windows) {
     return windows ? "embedded" : "browser";
@@ -68,7 +68,7 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         // therefore ignored on purpose; only an explicit new key
         // (written by the dashboard toggle) selects legacy.
         else if (key == "input_mode")
-            std::printf("[kleia][config] ignoring legacy "
+            std::printf("[muse-voice][config] ignoring legacy "
                         "'input_mode = %s' (a7 migration; using "
                         "actionset unless button_input_mode is "
                         "set)\n", val.c_str());
@@ -152,20 +152,8 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.update.checkOnStart = (val == "true" || val == "1");
         else if (key == "update_auto_download")
             cfg.update.autoDownload = (val == "true" || val == "1");
-        else if (key == "update_asset_pattern") {
-            // a18 zip rename: a config copied from an old example
-            // still names the legacy zip. That exact value was
-            // the old default, so upgrade it; any other pattern
-            // is the user's own and stays untouched.
-            if (val == legacyAssetPattern()) {
-                cfg.update.assetPattern = defaultAssetPattern();
-                std::printf("[kleia][config] update_asset_pattern "
-                            "upgraded to %s (a18 rename)\n",
-                            defaultAssetPattern());
-            } else {
-                cfg.update.assetPattern = val;
-            }
-        }
+        else if (key == "update_asset_pattern")
+            cfg.update.assetPattern = val;
         else if (key == "hand") cfg.hand = val;
         else if (key == "panel_width_meters") cfg.panelWidthMeters = std::stof(val);
         else if (key == "offset_x") cfg.offsetX = std::stof(val);
@@ -182,7 +170,7 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         else if (key == "wrist_offset_quat_y") cfg.savedOffset.rotation.y = std::stof(val);
         else if (key == "wrist_offset_quat_z") cfg.savedOffset.rotation.z = std::stof(val);
         else if (key == "wrist_offset_quat_w") cfg.savedOffset.rotation.w = std::stof(val);
-        else std::printf("[kleia][config] ignoring unknown key '%s'\n", key.c_str());
+        else std::printf("[muse-voice][config] ignoring unknown key '%s'\n", key.c_str());
     }
     cfg.savedOffset.rotation = cfg.savedOffset.rotation.normalized();
     return true;
@@ -259,4 +247,4 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                            cfg.desktopSettingsWindow ? "true" : "false"}});
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

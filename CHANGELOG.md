@@ -11,8 +11,45 @@ READMEには最新版の概要とこのファイルへのリンクだけを残�
 
 ※ a18時点でREADMEにあった履歴をそのまま移行しました。
 a1単独の記録はなく、a2より前は末尾の v0.2.x として残っています。
-各版の記述は当時のファイル名・仕様のままです（例：a17以前の
-`kleia.cfg`、`kleia-vr-overlay.exe`）。
+各版の記述のうち旧コードネームを含む名前は、a20で
+「旧名」等の一般表現に置き換えました。
+
+## a20 変更（旧コードネーム名を完全廃止、移行なし）
+
+「ファイル名やフォルダ名の旧コードネームも完全に無くしたい。
+過去バージョンからの設定の移行は諦めてもいい」という希望を
+受けて、旧名を含むものをすべて廃止しました。
+
+- **廃止・改名したもの**: `include/muse_voice/`（旧
+  インクルードフォルダ）、名前空間 `muse_voice`、ログタグ
+  `[muse-voice]`、ビルドオプション／環境変数
+  `MUSE_VOICE_*`（旧環境変数エイリアスも削除）、SteamVR
+  app_key `com.namekotuki.steamvr-voice-interface-for-muse`、
+  アクションパス `/actions/muse_voice` /
+  `/actions/muse_voice_panel`、オーバーレイキー、内蔵
+  ブラウザの結果受け渡し変数、アップデート用バックアップ
+  接尾辞 `.update-old`、旧マニフェスト別名ファイル、旧設定
+  例ファイル、旧名zipの生成。
+- **移行は行いません**: a19以前の設定ファイル、ブラウザ／
+  内蔵プロファイル（ログイン）、コントローラー
+  バインディング、SteamVR自動起動は引き継がれません。
+  app_key変更のため、バインディングと自動起動は一度
+  リセットされます。再ログインと、必要に応じて
+  バインディング／自動起動の再設定をしてください。
+- **アップデート**: a20以降のリリースにはプロジェクト名の
+  zip（と `.sha256`）だけを添付します。**a19以前のアプリ
+  からa20へはアプリ内アップデートできません。** a20のzipを
+  手動でダウンロードして一度入れ替えてください。以後は
+  アプリ内アップデートが使えます。
+- 旧設定移行・旧プロファイル移行・旧exe転送のコードは
+  削除しました。ドキュメント内の旧名表記も除去しました
+  （過去の版の記述は「旧名」等の一般表現に置き換え）。
+
+実機確認: (1) a20を手動展開して起動できるか、(2) 再ログイン
+後に会話が成立するか、(3) 既定バインディングでボタン操作が
+効くか（効かない場合は割り当て直し）、(4) AUTO STARTを
+再有効化できるか、(5) 設定画面のUPDATE行が a20 を現在版と
+して表示するか。
 
 ## a19 変更（接続方式をブラウザ／内蔵の2択に整理）
 「接続方式はシンプルに2択で見せてほしい」という希望を受けて、
@@ -67,38 +104,38 @@ BROWSER／EMBEDDEDを切り替えられ、会話状態が引き継がれるか�
   ウィンドウのクラス名、アップデートの既定
   `update_asset_pattern`。
 - **既存環境の移行（自動）**:
-  - 設定: exeの隣に旧 `kleia.cfg` だけがあれば、初回起動時に
+  - 設定: exeの隣に旧 旧設定ファイル だけがあれば、初回起動時に
     新名へコピーして使います（旧ファイルは残します。以後の
     編集・自動保存は新ファイル側です）。
   - ログイン: 旧プロファイルフォルダ
-    （`%LOCALAPPDATA%\KleiaVROverlay\` 等）は初回使用時に
+    （`%LOCALAPPDATA%\旧プロファイルフォルダ\` 等）は初回使用時に
     新フォルダへ移動します。ブラウザが掴んでいて移動
     できない場合はその回だけ旧フォルダを使い、次回再試行
     するので、ログインが消えることはありません。
   - ショートカット／自動起動: 旧名zip（下記）には旧名exe
-    （`kleia-vr-overlay.exe`、中身はa18）のコピーも入って
+    （旧名exe、中身はa18）のコピーも入って
     おり、起動すると隣の新名exeへ同じ引数で転送します。
     旧ショートカットはそのまま使え、常に最新版が起動
     します（`--no-legacy-forward` で転送を止められます）。
-    旧名マニフェスト（`assets/kleia.vrmanifest` 等）も
+    旧名マニフェスト（`assets/旧コードネーム.vrmanifest` 等）も
     新しい `binary_path` で同梱するので、a17以前に登録
     された自動起動も新名exeを起動します。
   - アップデート: a17以前のアプリは旧zip名しか探せない
     ため、リリースには新名zipと旧名zip
-    （`kleia-vr-overlay-win64-a18.zip`、旧名exe入り）の
+    （旧名zip、旧名exe入り）の
     **両方**を添付します。a18以降は新名zipを優先し、
     旧名しか無いリリースでも更新できます。旧設定に残った
-    `update_asset_pattern = kleia-vr-overlay-win64-*.zip` は
+    `update_asset_pattern = 旧名-win64-*.zip` は
     既定値として自動で新パターンに読み替えます。
 - **据え置いたもの（理由付き）**: SteamVRアプリキー
-  `com.kleia.vr-overlay` とアクションパス
-  `/actions/kleia/...` は、SteamVRが保存済みバインディングと
+  旧app_key とアクションパス
+  `/actions/旧コードネーム/...` は、SteamVRが保存済みバインディングと
   自動起動フラグをこれらで紐付けているため、変えると
   バインディングがリセットされます。`assets/input/` の
   `actions.json`／`bindings_*.json` は元々プロジェクト名を
   含まない汎用名なのでそのまま。ソース内部
-  （`include/kleia/`、名前空間、ログタグ `[kleia]`、
-  `KLEIA_*` ビルドオプション）も、ユーザーに見えず、
+  （旧インクルードフォルダ、名前空間、ログタグ 旧ログタグ、
+  `MUSE_VOICE_*` 相当の旧ビルドオプション）も、ユーザーに見えず、
   改名するとGitHub側に旧ファイルが残って重複するため
   据え置きです。
 
@@ -133,15 +170,15 @@ SteamVR自動起動がそのまま効くか、(4) バインディングが
   ストレージやアカウント情報は読みません（表示ラベルと
   タイトルのみ）。ログイン画面では従来通り一切触りません。
 - 取得できない場合は `Muse` 表示にフォールバックします。
-  `kleia.cfg` の `display_name = MyMuse` のように明示指定
+  旧設定ファイル の `display_name = MyMuse` のように明示指定
   すれば検出より優先されます（`auto`/空 = 検出）。
   `browser_detect_name = false` で検出自体を止められます。
   パネルは英字フォントのため、日本語だけの名前はパネル
   上 `MUSE` になります（ウィンドウタイトル等ではそのまま
   使われます）。
 - 互換性のため内部名は据え置きです: exe名
-  `kleia-vr-overlay.exe`、設定ファイル `kleia.cfg`、
-  SteamVRアプリキー `com.kleia.vr-overlay`、アクション
+  旧名exe、設定ファイル 旧設定ファイル、
+  SteamVRアプリキー 旧app_key、アクション
   パス、プロファイルフォルダ、zip名。ショートカット・
   保存済みバインディング・ログイン・自動アップデートの
   アセット名はそのまま引き継がれます。
@@ -158,7 +195,7 @@ SteamVR自動起動がそのまま効くか、(4) バインディングが
 既定 `update_repo` を
 `Namekotuki/SteamVR_voice_interface_for_muse` に設定しました。
 設定しなくても起動時チェック＋設定画面のUPDATE行が使えます。
-無効化したい場合は `kleia.cfg` に `update_repo = off` と
+無効化したい場合は 旧設定ファイル に `update_repo = off` と
 書いてください。リリース公開（タグ＋zip＋SHA-256添付）は
 GitHub Web UI側の作業です（詳細は `docs/github-update.md`）。
 
@@ -177,12 +214,12 @@ GitHub Web UI側の作業です（詳細は `docs/github-update.md`）。
 - **プライベートリポジトリは配布に不向き**です（トークン埋め込みが
   必要になるため非対応）。公開リポジトリ前提です。
 
-**使い方**: 既定では無効です。`kleia.cfg` に
+**使い方**: 既定では無効です。旧設定ファイル に
 （a16以降は既定で公式リポジトリが設定済みです）。
 ボタンは状態で変化します：CHECK UPDATE →（新版があれば）
 DOWNLOAD（SHA-256検証＋`updates/` へ展開）→
-APPLY + RESTART（本体へコピーして再起動。`kleia.cfg` は
-上書きされず、置き換えた旧exe/DLLは `.kleia-old` として残ります）。
+APPLY + RESTART（本体へコピーして再起動。旧設定ファイル は
+上書きされず、置き換えた旧exe/DLLは 旧バックアップ接尾辞 として残ります）。
 `update_auto_download = true` でダウンロードまでは自動化できますが、
 適用は必ずボタン操作です。`--check-update` でSteamVRなしの
 確認もできます。
@@ -194,8 +231,8 @@ SHA-256（`.sha256` アセットかリリースノートのハッシュ行）を
 
 実機確認: (1) `update_repo` 設定後、起動時／ボタンで
 チェックが走るか、(2) 新版表示→DOWNLOAD→APPLY + RESTARTで
-入れ替わって再起動するか、(3) `kleia.cfg` の設定が残るか。
-うまくいかない場合はコンソールの `[kleia][update]` 行を
+入れ替わって再起動するか、(3) 旧設定ファイル の設定が残るか。
+うまくいかない場合はコンソールの `旧ログタグ[update]` 行を
 教えてください。次のステップは、GitHub連携とリポジトリ名の決定です。
 
 ## a14 追加（内蔵ブラウザ: WebView2 `adapter = embedded`）
@@ -233,7 +270,7 @@ CDP方式と同一です。
 
 **使い方**: EMBEDDEDに切り替えると内蔵ウィンドウが
 開きます。初回はそこで再ログイン（専用プロファイル
-`%LOCALAPPDATA%\KleiaVROverlay\embedded-profile`）と
+`%LOCALAPPDATA%\旧プロファイルフォルダ\embedded-profile`）と
 マイク許可をしてください。ウィンドウを閉じても隠れる
 だけで通話は続き、設定画面の SHOW EMBEDDED WINDOW で
 再表示できます。設定は `embedded_show_window` /
@@ -248,7 +285,7 @@ CDP方式と共有します。
 長押し中だけmute解除され離すとmuteに戻るか（設定画面
 `MIC MUTED (PTT GATE)`）、(4) ウィンドウを隠したまま
 通話が続くか。うまくいかない場合はコンソールの
-`[kleia][adapter:embedded]` 行（permission / buttons /
+`旧ログタグ[adapter:embedded]` 行（permission / buttons /
 enforcing）を教えてください。
 
 ## a13 修正（一度通話に入るとずっと対話状態になる問題）
@@ -291,7 +328,7 @@ enforcing）を教えてください。
   `MIC OPEN (TALK)` / `MIC OPEN? MUTING...` を表示。
   コンソールにはイベント・強制クリック・通話UI出現時の
   end/mute/unmute ラベルと、通話中に見えているボタン一覧
-  （`[kleia][adapter:browser] buttons: ...`）を出します。
+  （`旧ログタグ[adapter:browser] buttons: ...`）を出します。
   ミュートボタンが見つからない場合はこの一覧が
   `browser_mute_patterns` / `browser_mute_selector` 調整の
   材料になります。
@@ -354,7 +391,7 @@ a11でも「ブラウザは起動しているのに接続できない」
 実機確認: (1) 再接続を繰り返しても muse.ai タブが増えない
 か、(2) `BROWSER: CONNECTED` になるか、(3) ならない場合、
 画面の `BROWSER:` 行と詳細行（`TCP OK, CDP STUCK ...` 等）、
-コンソールの `[kleia][adapter:browser] http GET ...` と
+コンソールの `旧ログタグ[adapter:browser] http GET ...` と
 `connect failed:` 行を教えてください。`http GET` 行の
 受信バイト数が0か否かで、ブラウザ側が応答していないのか
 読み切り側の問題かが切り分けられます。
@@ -413,7 +450,7 @@ a11でも「ブラウザは起動しているのに接続できない」
 (3) ポートが開かないままの場合に回復プロファイルへ切り替わり
 再ログイン後に操作できるか、(4) 診断表示（`PORT ... CLOSED`
 等）が実際の状態と合っているか。うまくいかない場合は
-コンソールの `[kleia][adapter:browser] connect failed:` 行を
+コンソールの `旧ログタグ[adapter:browser] connect failed:` 行を
 教えてください。
 
 ## a10 変更（Chromium方向への統一＋Steam Frame単体への移植準備）
@@ -425,7 +462,7 @@ Steam Frame単体（SteamOSのChromium）で同じアダプタが使える
 - **ブラウザ選択**: `browser_kind = auto | chromium | chrome | edge`
   と、実行ファイル直接指定の `browser_executable`（旧
   `browser_path` も互換維持）、環境変数
-  `KLEIA_BROWSER_EXECUTABLE` に対応。ダッシュボード／
+  旧ビルドオプション に対応。ダッシュボード／
   デスクトップ設定UIにも「BROWSER KIND」行（AUTO / CHROMIUM /
   CHROME / EDGE）を追加し、右カラムに設定種別と実際に動いている
   ブラウザ（`KIND: AUTO  RUNNING: EDGE` 等）と接続状態を表示します。
@@ -509,7 +546,7 @@ a8で「メールアドレスを入力しても次へのボタンが有効にな
    アダプタを一度LOGGINGに戻してアプリを終了し、専用ブラウザ
    ウィンドウだけ残した状態でログインできるか試してください。
    それで入れるなら干渉が残っているので、コンソールの
-   `[kleia][adapter:browser] login wait` ログと合わせて
+   `旧ログタグ[adapter:browser] login wait` ログと合わせて
    教えてください。
 4. ログイン後は最大10秒ほどで `BROWSER: CONNECTED - READY` に
    変わります。変わらない場合はダッシュボードの表示と
@@ -538,7 +575,7 @@ a8で「メールアドレスを入力しても次へのボタンが有効にな
      フォントの都合で英数字のみ表示です。
    - Muse WebのDOMは公開APIではないため、ボタン探索は
      aria-label/テキストのパターン照合＋CSSセレクタ上書き方式で、
-     **すべて `kleia.cfg` の `browser_*` キーで変更可能**です。
+     **すべて 旧設定ファイル の `browser_*` キーで変更可能**です。
      ページ改修で効かなくなったらセレクタ/パターンを直してください。
    - WebView2埋め込みではなくCDPを選んだ理由: WebView2はSDK/COMが
      必要でMinGWクロスコンパイルが困難、CDPはソケットだけで済み、
@@ -552,7 +589,7 @@ a8で「メールアドレスを入力しても次へのボタンが有効にな
      アダプタ「BROWSER」を選ぶ→専用ブラウザが開く→初回だけその
      ウィンドウでMuseにログインし、マイク許可を出す→以後は
      コントローラーで操作できます。デスクトップでの事前確認は
-     `kleia-vr-overlay.exe --browser-test`（接続と開始/ミュート/終了の
+     `旧名.exe --browser-test`（接続と開始/ミュート/終了の
      一連を試します）。
 
 2. **デスクトップ設定ウィンドウ（Windows PC版のみ）**: SteamVR
@@ -575,14 +612,14 @@ a8で「メールアドレスを入力しても次へのボタンが有効にな
 ウィンドウで設定変更するとダッシュボード側にも反映されるか、
 閉じてもアプリが生きていてトレイから再表示できるか。
 ボタンが見つからない場合はコンソールの
-`[kleia][adapter:browser] not-found:...` ログを教えてください。
+`旧ログタグ[adapter:browser] not-found:...` ログを教えてください。
 
 ## a7 修正（ボタン入力の再調査）
 a6でも「レーザーを当てていないとボタンが効かない」との報告を受け、
 OVR Advanced Settings / Desktop+ の実装と比較して再調査しました。
 分かったことと対策:
 - **a5の設定引き継ぎがa6を無効化していた可能性**: a5既定の
-  `input_mode = legacy` が `kleia.cfg` に残っていると、a6でもLEGACY
+  `input_mode = legacy` が 旧設定ファイル に残っていると、a6でもLEGACY
   （Steam Frameでは生ボタンが届かずRAWがOFFのまま）で起動していました。
   a7では設定キーを `button_input_mode` に改名し、旧 `input_mode` 行は
   意図的に無視します。**設定ファイルを消さなくてもACTION SETで
@@ -598,7 +635,7 @@ OVR Advanced Settings / Desktop+ の実装と比較して再調査しました�
   `action_manifest_path` を外してOVRASと同じ登録方式にしました
   （アクションマニフェストは起動時に `SetActionManifestPath` で登録）。
 - **診断ログ強化**: 起動約2秒後から10秒ごとにコンソールへ
-  `[kleia][diag] mode=... priority=100/0 laserInteractive=...
+  `旧ログタグ[diag] mode=... priority=100/0 laserInteractive=...
   dashboard=... globalInput=... scenePid=... type=frame_controller`
   と、各アクションの `active / origins / bindings=[デバイス -> 入力パス]`
   を出します。ボタンが効かない場合はこの `[diag]` 行を貼ってください。
@@ -607,7 +644,7 @@ OVR Advanced Settings / Desktop+ の実装と比較して再調査しました�
 
 実機確認: (1) レーザーを当てていない状態で左バンパー長押し・
 十字キー上下が効くか、(2) ゲーム側でも同じボタンが機能するか、
-(3) コンソールの `[kleia][diag]` 行の内容、(4) ダッシュボード診断の
+(3) コンソールの `旧ログタグ[diag]` 行の内容、(4) ダッシュボード診断の
 MODEがACTION SETになっているか。
 
 ## a6 修正（真犯人はレーザーマウスモード常時ONでした）
@@ -632,21 +669,21 @@ a6の対策:
   overlays」は不要です（ONのままでも動きますが、OFFに戻して構いません。
   ダッシュボードのボタンでOFFにできます）。
 - LEGACY方式も残していますが、(1) LEGACY時は
-  `action_manifest_path` を含まない `kleia-legacy.vrmanifest` を登録
+  `action_manifest_path` を含まない 旧マニフェスト（legacy） を登録
   するようにしました（a5はLEGACYでもアクションマニフェスト付きで
   登録していたため、SteamVRに「入力アプリ」と見なされレガシー入力が
   届かない状態でした）。(2) レガシー入力はコントローラープロファイルの
   `legacy_binding` に含まれるボタンしか運ばないため、
   frame_controllerではバンパー/十字キーがそもそも来ない可能性が
   あります。既定はACTION SETを推奨します。
-- **a5から `kleia.cfg` を引き継いだ場合は注意**: `input_mode = legacy`
+- **a5から 旧設定ファイル を引き継いだ場合は注意**: `input_mode = legacy`
   の行が残っているとLEGACYで起動します。その行を消すか
   `input_mode = actionset` にするか、ダッシュボードで「ACTION SET」を
   選んでアプリを再起動してください。
 - 診断強化: ダッシュボード入力診断に `LASER: OFF PANEL INTERACT OFF
   INPUT OK`（狙っていない時はこう出るのが正常）、デバイス番号、
   シーン（ゲーム）PID、生ボタンを表示。コンソールにも
-  `[kleia] laser interactive: ON/OFF` と、レーザーがパネル外の時の
+  `旧ログタグ laser interactive: ON/OFF` と、レーザーがパネル外の時の
   ボタンイベント（`system event: ... (laser off panel)`）を出します。
 
 実機確認: (1) レーザーをパネルに当てていない状態で左バンパー長押し・
@@ -655,7 +692,7 @@ a6の対策:
 (4) 診断の `LASER:` 行が狙っていない時に `OFF PANEL INTERACT OFF` に
 なっているか。もし(1)が依然ダメなら、診断のACTIVE/INACTIVEと
 `INPUT OK/BLOCKED`、`SCENE` の値、コンソールの
-`[kleia] input push_to_talk:` ログを教えてください。
+`旧ログタグ input push_to_talk:` ログを教えてください。
 
 ## a5 追加（ゲーム側ボタンを奪わないレガシー入力）
 ボタン入力方式を2つから選べるようにし、既定を **LEGACY** にしました。
@@ -667,7 +704,7 @@ LEGACYは `IVRSystem::GetControllerState` で生のボタン状態を「読む�
 一方 **ACTION SET** は従来のSteamVR Inputアクション方式で、SteamVRの
 バインディング画面で自由に割り当て直せますが、グローバル優先度で
 有効化するため割り当てたボタンはゲーム側で無効になります。
-切替はダッシュボード設定UIの「BUTTON INPUT」か `kleia.cfg` の
+切替はダッシュボード設定UIの「BUTTON INPUT」か 旧設定ファイル の
 `input_mode = legacy | actionset` で行います。レガシー状態は
 アクションマニフェストを設定したアプリには届かない仕様のため、
 **切替後はアプリの再起動が必要**です（診断表示に `RESTART APP` と出ます）。
@@ -703,7 +740,7 @@ SteamVRの開発者設定「Enable global input from overlays (Experimental)」
 出ます。会話の開始/終了・ミュート、アダプタ切替（logging/hotkey）、
 左右どちらの手に付けるか、パネルサイズ、配置リセット、手首パネルの
 表示/非表示、SteamVR起動時の自動起動をVR内から変更でき、変更は即時反映
-＋ `kleia.cfg` へ自動保存されます（自動起動はSteamVR側に保存）。
+＋ 旧設定ファイル へ自動保存されます（自動起動はSteamVR側に保存）。
 ホットキー表示・ボタン割り当て説明・バージョン表示に加え、ボタン入力が
 アプリに届いているかの入力診断（ACTIVE/INACTIVE・押下状態・
 グローバル入力設定ON/OFF・最後のイベント）も表示します。
@@ -720,10 +757,10 @@ SteamVRの開発者設定「Enable global input from overlays (Experimental)」
 原因は、SteamVR Inputのアクションセットを通常優先度（0）で有効化していたため、
 オーバーレイアプリには入力フォーカスがある時（レーザーがパネルに当たっている時）
 しかボタン入力が届かなかったことです。a2では会話用アクションセット
-（`/actions/kleia`）を分離してオーバーレイ・グローバル優先度
+（旧アクションパス）を分離してオーバーレイ・グローバル優先度
 （`k_nActionSetOverlayGlobalPriorityMin`）で常時有効化し、レーザーを
 当てていない状態でもボタンが効くようにしました。掴み移動などの
-パネル操作は別セット（`/actions/kleia_panel`）で通常優先度のままなので、
+パネル操作は別セット（旧パネルアクションパス）で通常優先度のままなので、
 右トリガー等をゲームから奪いません。
 なお、この優先度帯はSteamVRの開発者設定
 「Enable global input from overlays (Experimental)」
@@ -731,9 +768,9 @@ SteamVRの開発者設定「Enable global input from overlays (Experimental)」
 a2でもボタンがレーザー照射時にしか効かない場合は、この設定をONにして
 アプリを再起動してください。起動ログに
 `SteamVR global overlay input (globalActionSetPriority): ON/OFF` と
-ボタン入力の到達ログ（`[kleia] input push_to_talk: ACTIVE ...` /
+ボタン入力の到達ログ（`旧ログタグ input push_to_talk: ACTIVE ...` /
 `pressed` / `released`）が出るので、確認に使えます。
-※ パネル操作アクションのパスが `/actions/kleia_panel/...` に変わったため、
+※ パネル操作アクションのパスが `/actions/旧コードネーム_panel/...` に変わったため、
 掴み移動等をカスタムバインドしていた場合は再設定が必要です
 （会話操作のパスは従来通りです）。
 

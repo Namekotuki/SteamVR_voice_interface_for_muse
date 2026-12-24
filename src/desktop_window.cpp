@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
-namespace kleia {
+namespace muse_voice {
 
 struct DesktopSettingsWindow::Impl {
     ViewProvider view;
@@ -177,7 +177,7 @@ bool DesktopSettingsWindow::create() {
         want.right - want.left, want.bottom - want.top, nullptr, nullptr,
         inst, impl_);
     if (!impl_->hwnd) {
-        std::printf("[kleia] desktop settings window creation failed\n");
+        std::printf("[muse-voice] desktop settings window creation failed\n");
         return false;
     }
     SetTimer(impl_->hwnd, Impl::kTimerId, 250, nullptr);
@@ -196,7 +196,7 @@ bool DesktopSettingsWindow::create() {
                   impl_->version.c_str());
     impl_->trayAdded =
         Shell_NotifyIconA(NIM_ADD, &impl_->tray) != FALSE;
-    std::printf("[kleia] desktop settings window ready (%s)\n",
+    std::printf("[muse-voice] desktop settings window ready (%s)\n",
                 title.c_str());
     return true;
 }
@@ -221,5 +221,5 @@ void DesktopSettingsWindow::pump() {
     }
 }
 
-}  // namespace kleia
+}  // namespace muse_voice
 #endif  // _WIN32

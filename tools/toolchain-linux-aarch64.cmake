@@ -2,7 +2,7 @@
 # Usage:
 #   cmake -S . -B build-aarch64 \
 #     -DCMAKE_TOOLCHAIN_FILE=tools/toolchain-linux-aarch64.cmake \
-#     -DKLEIA_OPENVR_DIR=/path/to/openvr
+#     -DMUSE_VOICE_OPENVR_DIR=/path/to/openvr
 #   cmake --build build-aarch64
 #
 # Requires an aarch64-linux-gnu cross toolchain (e.g. Debian/Ubuntu

@@ -14,9 +14,9 @@
 #ifdef _WIN32
 #include <functional>
 #include <string>
-#include "kleia/dashboard.hpp"
+#include "muse_voice/dashboard.hpp"
 
-namespace kleia {
+namespace muse_voice {
 
 class DesktopSettingsWindow {
 public:
@@ -46,5 +46,5 @@ private:
     Impl* impl_;
 };
 
-}  // namespace kleia
+}  // namespace muse_voice
 #endif  // _WIN32

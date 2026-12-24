@@ -2,22 +2,22 @@
 // Shared software-rendering primitives (colors, 5x7 bitmap font, Canvas)
 // used by both the wrist panel (panel.cpp) and the SteamVR dashboard
 // settings panel (dashboard.cpp). Internal header: not part of the
-// public core API in include/kleia/.
+// public core API in include/muse_voice/.
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
 #include <string>
-#include "kleia/state.hpp"
+#include "muse_voice/state.hpp"
 
-namespace kleia {
+namespace muse_voice {
 
 struct Color { uint8_t r, g, b, a; };
 const Color kBg{16, 22, 35, 244};
 const Color kBorder{45, 212, 191, 255};
 const Color kText{238, 242, 247, 255};
 const Color kMutedText{148, 163, 184, 255};
-const Color kAccent{245, 181, 68, 255};    // amber (Kleia's eyes)
+const Color kAccent{245, 181, 68, 255};    // amber accent
 const Color kTalk{22, 163, 74, 255};
 const Color kTalkActive{34, 197, 94, 255};
 const Color kDanger{185, 28, 28, 255};
@@ -173,4 +173,4 @@ inline Color statusColor(Status s) {
     return kMutedText;
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

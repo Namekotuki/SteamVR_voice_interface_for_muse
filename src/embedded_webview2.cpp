@@ -1,5 +1,5 @@
 // Embedded browser host: Windows + WebView2 (a14).
-// Compiled only when KLEIA_WITH_WEBVIEW2=ON (see CMakeLists and
+// Compiled only when MUSE_VOICE_WITH_WEBVIEW2=ON (see CMakeLists and
 // tools/fetch-webview2.sh). Other builds use the stub worker in
 // embedded_adapter.cpp.
 //
@@ -8,7 +8,7 @@
 // the adapter queue and are drained on a 250 ms timer, the same
 // cadence as the CDP adapter. ExecuteScript is asynchronous and
 // does not await promises, so actions go through
-// buildEmbeddedActionJs (result lands in window.__kleiaResult)
+// buildEmbeddedActionJs (result lands in window.__museVoiceResult)
 // and the tick polls for it. At most one script is in flight.
 //
 // The loader DLL is loaded dynamically from next to the exe, so
@@ -24,11 +24,11 @@
 #include <cstdio>
 #include <functional>
 #include <utility>
-#include "kleia/embedded_adapter.hpp"
-#include "kleia/naming.hpp"
+#include "muse_voice/embedded_adapter.hpp"
+#include "muse_voice/naming.hpp"
 #include <filesystem>
 
-namespace kleia {
+namespace muse_voice {
 namespace {
 
 std::wstring widen(const std::string& s) {
@@ -63,8 +63,8 @@ std::string exeDir() {
 }
 
 std::string defaultProfileDir() {
-    // a18: project-name data folder, legacy folder migrated on
-    // first use (see naming.hpp) so the sign-in carries over.
+    // Project-name data folder (see naming.hpp). Pre-a20
+    // profiles are not migrated.
     return (std::filesystem::path(appDataBaseDir()) /
             "embedded-profile")
         .string();
@@ -199,7 +199,7 @@ struct EmbeddedAdapter::Impl {
     bool creating = false;
     bool createFailed = false;
     bool scriptInFlight = false;   // ExecuteScript outstanding
-    bool awaitingResult = false;   // polling window.__kleiaResult
+    bool awaitingResult = false;   // polling window.__museVoiceResult
     std::string pendingAction;
     BrowserStatus st;
     MuteGate gate;
@@ -226,7 +226,7 @@ struct EmbeddedAdapter::Impl {
         va_start(ap, fmt);
         vsnprintf(buf, sizeof(buf), fmt, ap);
         va_end(ap);
-        std::printf("[kleia][adapter:embedded] %s\n", buf);
+        std::printf("[muse-voice][adapter:embedded] %s\n", buf);
         std::fflush(stdout);
     }
 
@@ -560,7 +560,7 @@ struct EmbeddedAdapter::Impl {
                     unwrapExecuteScriptResult(narrow(result));
                 if (awaitResult) {
                     // Kick-off script returned; the settled page
-                    // state is polled from window.__kleiaResult.
+                    // state is polled from window.__museVoiceResult.
                     awaitingResult = true;
                     return S_OK;
                 }
@@ -659,7 +659,7 @@ struct EmbeddedAdapter::Impl {
 
         auto now = std::chrono::steady_clock::now();
         if (awaitingResult && !scriptInFlight) {
-            runScript("window.__kleiaResult||''", false);
+            runScript("window.__museVoiceResult||''", false);
             return;
         }
         if (!scriptInFlight &&
@@ -758,7 +758,7 @@ void EmbeddedAdapter::workerMain() {
     WNDCLASSW wc{};
     wc.lpfnWndProc = embeddedWndProc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"KleiaEmbeddedBrowser";
+    wc.lpszClassName = L"MuseVoiceEmbeddedBrowser";
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassW(&wc);
@@ -792,4 +792,4 @@ void EmbeddedAdapter::workerMain() {
     CoUninitialize();
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

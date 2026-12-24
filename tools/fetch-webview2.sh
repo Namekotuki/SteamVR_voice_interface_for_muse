@@ -8,8 +8,8 @@
 # Prints the extracted SDK root on stdout (last line).
 set -euo pipefail
 
-VERSION="${KLEIA_WEBVIEW2_VERSION:-1.0.4402.50}"
-CACHE="${KLEIA_WEBVIEW2_CACHE:-$HOME/workspace/.cache/webview2-sdk-$VERSION}"
+VERSION="${MUSE_VOICE_WEBVIEW2_VERSION:-1.0.4402.50}"
+CACHE="${MUSE_VOICE_WEBVIEW2_CACHE:-$HOME/workspace/.cache/webview2-sdk-$VERSION}"
 
 if [ ! -f "$CACHE/build/native/include/WebView2.h" ]; then
   mkdir -p "$CACHE"

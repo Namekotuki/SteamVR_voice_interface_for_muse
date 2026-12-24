@@ -5,25 +5,25 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#include "kleia/adapter.hpp"
-#include "kleia/branding.hpp"
-#include "kleia/browser_adapter.hpp"
-#include "kleia/browser_launch.hpp"
-#include "kleia/config.hpp"
-#include "kleia/json.hpp"
-#include "kleia/dashboard.hpp"
-#include "kleia/embedded_adapter.hpp"
-#include "kleia/legacy_input.hpp"
-#include "kleia/naming.hpp"
-#include "kleia/panel.hpp"
-#include "kleia/placement.hpp"
+#include "muse_voice/adapter.hpp"
+#include "muse_voice/branding.hpp"
+#include "muse_voice/browser_adapter.hpp"
+#include "muse_voice/browser_launch.hpp"
+#include "muse_voice/config.hpp"
+#include "muse_voice/json.hpp"
+#include "muse_voice/dashboard.hpp"
+#include "muse_voice/embedded_adapter.hpp"
+#include "muse_voice/legacy_input.hpp"
+#include "muse_voice/naming.hpp"
+#include "muse_voice/panel.hpp"
+#include "muse_voice/placement.hpp"
 #include <cmath>
-#include "kleia/state.hpp"
-#include "kleia/updater.hpp"
+#include "muse_voice/state.hpp"
+#include "muse_voice/updater.hpp"
 #include <filesystem>
 #include <fstream>
 
-using namespace kleia;
+using namespace muse_voice;
 static int failures = 0, checks = 0;
 #define CHECK(cond)                                                     \
     do {                                                                \
@@ -102,7 +102,7 @@ static void testHotkeyParsing() {
 static void testConfigDefaults() {
     Config c;
     std::string err;
-    CHECK(loadConfig("/nonexistent/kleia.cfg", c, err));  // defaults
+    CHECK(loadConfig("/nonexistent/app.cfg", c, err));  // defaults
     // a19: platform default connection (embedded on Windows,
     // external browser elsewhere) so a fresh install can talk.
     CHECK(std::string(defaultAdapterForPlatform(true)) == "embedded");
@@ -115,7 +115,7 @@ static void testConfigDefaults() {
 
     // a19: connections not offered in the UI still work when set
     // explicitly in the config file (parser kept on purpose).
-    const char* path = "kleia_test_explicit_adapter.cfg";
+    const char* path = "muse_voice_test_explicit_adapter.cfg";
     for (const char* name : {"logging", "hotkey"}) {
         {
             FILE* f = std::fopen(path, "w");
@@ -179,7 +179,7 @@ static void testPanelHitTestAndRender() {
                       Panel::kWidth * Panel::kHeight * 4) != 0);
 
     // PNG writer produces a file with PNG magic.
-    const char* path = "kleia_test_panel.png";
+    const char* path = "muse_voice_test_panel.png";
     CHECK(writePng(path, p.data(), Panel::kWidth, Panel::kHeight));
     FILE* f = std::fopen(path, "rb");
     CHECK(f != nullptr);
@@ -383,7 +383,7 @@ static void testGrabDragSetsWristOffset() {
 }
 
 static void testOffsetPersistence() {
-    const char* path = "kleia_test_offset.cfg";
+    const char* path = "muse_voice_test_offset.cfg";
     std::remove(path);
     Transform offset{{0.12f, 0.2f, -0.3f}, quatAxisAngle(1, 0, 0, -30)};
     // Save into a fresh file, then load it back.
@@ -531,7 +531,7 @@ static void testDashboardPanel() {
 }
 
 static void testSettingsPersistence() {
-    const char* path = "kleia_test_settings.cfg";
+    const char* path = "muse_voice_test_settings.cfg";
     std::remove(path);
     // Existing file with a comment, hotkey and saved wrist offset:
     // dashboard settings must replace in place and preserve the rest.
@@ -615,7 +615,7 @@ static void testLegacyInput() {
     CHECK(defaultConfig().inputMode == "actionset");
     Config c = defaultConfig();
     c.inputMode = "actionset";
-    const char* path = "kleia_test_input_mode.cfg";
+    const char* path = "muse_voice_test_input_mode.cfg";
     CHECK(saveSettingsToConfig(path, c));
     Config loaded;
     std::string err;
@@ -626,7 +626,7 @@ static void testLegacyInput() {
     // select legacy anymore (it silently kept a6 broken); only the
     // renamed button_input_mode key does.
     {
-        const char* oldPath = "kleia_test_old_input_mode.cfg";
+        const char* oldPath = "muse_voice_test_old_input_mode.cfg";
         {
             FILE* f = std::fopen(oldPath, "w");
             std::fputs("input_mode = legacy\n", f);
@@ -693,7 +693,7 @@ static void testBrowserAdapter() {
     CHECK(jsonEscape("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\"");
 
     // Action JS embeds configured selectors/patterns, so a Muse web
-    // redesign can be fixed from kleia.cfg without recompiling.
+    // redesign can be fixed from the config file without recompiling.
     BrowserConfig cfg;
     cfg.startSelector = "#voice-start";
     cfg.startPatterns = "start voice,音声";
@@ -760,7 +760,7 @@ static void testBrowserAdapter() {
     CHECK(st.summary() == "IN CALL (MUTED)");
 
     // Browser config keys round-trip through loadConfig.
-    const char* path = "kleia_test_browser.cfg";
+    const char* path = "muse_voice_test_browser.cfg";
     {
         FILE* f = std::fopen(path, "w");
         std::fputs(
@@ -919,10 +919,10 @@ static void testBrowserAdapter() {
     // debug port, without colliding with the normal pair.
     ResolvedBrowser rb;
     rb.kind = BrowserKind::Edge;
-    rb.profileDir = "/tmp/kleia/browser-profile";
+    rb.profileDir = "/tmp/muse-voice/browser-profile";
     rb.debugPort = 9333;
     CHECK(browserRecoveryProfileDir(rb) ==
-          "/tmp/kleia/browser-profile-recovery");
+          "/tmp/muse-voice/browser-profile-recovery");
     CHECK(browserRecoveryDebugPort(rb) == 9433);
 
     // RELAUNCH BROWSER button + recovery detail are visual.
@@ -1059,9 +1059,9 @@ static void testBrowserLaunch() {
     CHECK(chromiumProfile.find("browser-profile-chromium") !=
           std::string::npos);
     CHECK(edgeProfile != chromiumProfile);
-    cfg.profileDir = "/tmp/kleia-profile";
+    cfg.profileDir = "/tmp/muse-voice-profile";
     CHECK(browserProfileDir(cfg, BrowserKind::Chromium) ==
-          "/tmp/kleia-profile");
+          "/tmp/muse-voice-profile");
     cfg.profileDir.clear();
 
     // Explicit executable wins; kind inferred when auto, pinned
@@ -1089,7 +1089,7 @@ static void testBrowserLaunch() {
     ResolvedBrowser fake;
     fake.kind = BrowserKind::Chromium;
     fake.executable = "/usr/bin/chromium";
-    fake.profileDir = "/tmp/kleia-profile-chromium";
+    fake.profileDir = "/tmp/muse-voice-profile-chromium";
     fake.debugPort = 9335;
     std::vector<std::string> args = browserLaunchArgs(cfg, fake);
     auto has = [&](const std::string& a) {
@@ -1099,7 +1099,7 @@ static void testBrowserLaunch() {
     };
     CHECK(has("--remote-debugging-address=127.0.0.1"));
     CHECK(has("--remote-debugging-port=9335"));
-    CHECK(has("--user-data-dir=/tmp/kleia-profile-chromium"));
+    CHECK(has("--user-data-dir=/tmp/muse-voice-profile-chromium"));
     CHECK(has("--use-gl=egl"));
     CHECK(has("--mute-audio"));
     CHECK(!has("--enable-automation"));
@@ -1109,7 +1109,7 @@ static void testBrowserLaunch() {
     CHECK(!has(cfg.url));
 
     // browser_kind persists through saveSettingsToConfig.
-    const char* path = "kleia_test_browser_kind.cfg";
+    const char* path = "muse_voice_test_browser_kind.cfg";
     Config c = defaultConfig();
     c.adapter = "browser";
     c.browser.kind = "chromium";
@@ -1134,11 +1134,11 @@ static void testEmbeddedAdapter() {
     CHECK(unwrapExecuteScriptResult("not json").empty());
 
     // The embedded wrapper must route the shared probe JS result
-    // (a Promise after clicks) into window.__kleiaResult, since
+    // (a Promise after clicks) into window.__museVoiceResult, since
     // ExecuteScript does not await promises.
     BrowserConfig bcfg;
     std::string js = buildEmbeddedActionJs("mute", bcfg);
-    CHECK(js.find("window.__kleiaResult") != std::string::npos);
+    CHECK(js.find("window.__museVoiceResult") != std::string::npos);
     CHECK(js.find("Promise.resolve") != std::string::npos);
     CHECK(js.find(buildBrowserActionJs("mute", bcfg)) !=
           std::string::npos);
@@ -1163,14 +1163,14 @@ static void testEmbeddedAdapter() {
                                      "deny") == EP::Deny);
 
     // Config round-trip for embedded keys.
-    const char* path = "kleia_test_embedded.cfg";
+    const char* path = "muse_voice_test_embedded.cfg";
     {
         std::FILE* f = std::fopen(path, "w");
         std::fprintf(f,
                      "adapter = embedded\n"
                      "embedded_show_window = false\n"
                      "embedded_mic_permission = allow\n"
-                     "embedded_profile_dir = D:\\kleia-profile\n");
+                     "embedded_profile_dir = D:\\muse-voice-profile\n");
         std::fclose(f);
     }
     Config cfg;
@@ -1179,7 +1179,7 @@ static void testEmbeddedAdapter() {
     CHECK(cfg.adapter == "embedded");
     CHECK(!cfg.embedded.showWindow);
     CHECK(cfg.embedded.micPermission == "allow");
-    CHECK(cfg.embedded.profileDir == "D:\\kleia-profile");
+    CHECK(cfg.embedded.profileDir == "D:\\muse-voice-profile");
     std::remove(path);
 
     // Dashboard offers EMBEDDED and hit-tests it.
@@ -1208,8 +1208,8 @@ static void testUpdater() {
     CHECK(compareVersionLabels("a14", "x") == 2);
 
     // Repo slug validation (also the URL injection guard).
-    CHECK(validRepoSlug("owner/kleia-vr-overlay"));
-    CHECK(validRepoSlug("Wolf-Warehouse/kleia.vr_overlay"));
+    CHECK(validRepoSlug("owner/steamvr-voice-interface-for-muse"));
+    CHECK(validRepoSlug("Wolf-Warehouse/steamvr_voice_overlay"));
     CHECK(!validRepoSlug(""));
     CHECK(!validRepoSlug("owner"));
     CHECK(!validRepoSlug("owner/repo/extra"));
@@ -1226,12 +1226,12 @@ static void testUpdater() {
 
     // Hash extraction from notes / .sha256 files.
     std::string h1(64, 'a'), h2(64, 'b');
-    CHECK(extractSha256FromText(h1 + "  kleia.zip\n", "kleia.zip") == h1);
-    CHECK(extractSha256FromText("other.zip " + h2 + "\nkleia.zip " + h1,
-                                "kleia.zip") == h1);
-    CHECK(extractSha256FromText("SHA256: " + h2, "kleia.zip") == h2);
-    CHECK(extractSha256FromText(h1 + "\n" + h2, "kleia.zip").empty());
-    CHECK(extractSha256FromText("no hash here", "kleia.zip").empty());
+    CHECK(extractSha256FromText(h1 + "  app.zip\n", "app.zip") == h1);
+    CHECK(extractSha256FromText("other.zip " + h2 + "\napp.zip " + h1,
+                                "app.zip") == h1);
+    CHECK(extractSha256FromText("SHA256: " + h2, "app.zip") == h2);
+    CHECK(extractSha256FromText(h1 + "\n" + h2, "app.zip").empty());
+    CHECK(extractSha256FromText("no hash here", "app.zip").empty());
 
     // GitHub latest-release JSON parsing.
     const std::string digest(64, 'c');
@@ -1241,33 +1241,33 @@ static void testUpdater() {
         "\"html_url\":\"https://github.com/o/r/releases/tag/a15\","
         "\"body\":\"notes\","
         "\"assets\":["
-        "{\"name\":\"kleia-vr-overlay-a15.zip\",\"size\":10,"
+        "{\"name\":\"steamvr-voice-interface-for-muse-a20.zip\",\"size\":10,"
         "\"browser_download_url\":\"https://github.com/o/r/releases/"
         "download/a15/src.zip\"},"
-        "{\"name\":\"kleia-vr-overlay-win64-a15.zip\",\"size\":12345,"
+        "{\"name\":\"steamvr-voice-interface-for-muse-win64-a15.zip\",\"size\":12345,"
         "\"digest\":\"sha256:" + digest + "\","
         "\"browser_download_url\":\"https://github.com/o/r/releases/"
-        "download/a15/kleia-vr-overlay-win64-a15.zip\"},"
-        "{\"name\":\"kleia-vr-overlay-win64-a15.zip.sha256\",\"size\":90,"
+        "download/a15/steamvr-voice-interface-for-muse-win64-a15.zip\"},"
+        "{\"name\":\"steamvr-voice-interface-for-muse-win64-a15.zip.sha256\",\"size\":90,"
         "\"browser_download_url\":\"https://github.com/o/r/releases/"
         "download/a15/x.sha256\"}]}";
     ReleaseInfo info;
     std::string err;
-    CHECK(parseGitHubReleaseJson(json, "kleia-vr-overlay-win64-*.zip",
+    CHECK(parseGitHubReleaseJson(json, "steamvr-voice-interface-for-muse-win64-*.zip",
                                  info, err));
     CHECK(info.tag == "a15");
     CHECK(info.prerelease);
-    CHECK(info.assetName == "kleia-vr-overlay-win64-a15.zip");
+    CHECK(info.assetName == "steamvr-voice-interface-for-muse-win64-a15.zip");
     CHECK(info.assetSize == 12345);
     CHECK(info.sha256 == digest);
     CHECK(info.checksumAssetName ==
-          "kleia-vr-overlay-win64-a15.zip.sha256");
+          "steamvr-voice-interface-for-muse-win64-a15.zip.sha256");
     // Body-hash fallback when no digest is published.
     std::string json2 = json;
     json2.replace(json2.find("\"digest\""), 8, "\"xigest\"");
     json2.replace(json2.find("\"notes\""), 7,
-                  "\"SHA256 kleia-vr-overlay-win64-a15.zip " + h1 + "\"");
-    CHECK(parseGitHubReleaseJson(json2, "kleia-vr-overlay-win64-*.zip",
+                  "\"SHA256 steamvr-voice-interface-for-muse-win64-a15.zip " + h1 + "\"");
+    CHECK(parseGitHubReleaseJson(json2, "steamvr-voice-interface-for-muse-win64-*.zip",
                                  info, err));
     CHECK(info.sha256 == h1);
     // Draft / missing asset / API error / plain-http asset rejected.
@@ -1279,29 +1279,29 @@ static void testUpdater() {
         "{\"message\":\"API rate limit exceeded\"}", "*.zip", info, err));
     CHECK(err.find("rate limit") != std::string::npos);
     std::string http = json;
-    size_t hp = http.find("https://github.com/o/r/releases/download/a15/k");
+    size_t hp = http.find("https://github.com/o/r/releases/download/a15/steamvr");
     http.replace(hp, 5, "http:");
-    CHECK(!parseGitHubReleaseJson(http, "kleia-vr-overlay-win64-*.zip",
+    CHECK(!parseGitHubReleaseJson(http, "steamvr-voice-interface-for-muse-win64-*.zip",
                                   info, err));
 
     // Release list: highest version wins, prereleases included
     // (/releases/latest would skip them).
     std::string listJson = "[" + json + "," +
         json.substr(0, json.find("\"assets\"")) +
-        "\"assets\":[{\"name\":\"kleia-vr-overlay-win64-a17.zip\","
+        "\"assets\":[{\"name\":\"steamvr-voice-interface-for-muse-win64-a17.zip\","
         "\"size\":1,\"browser_download_url\":"
         "\"https://github.com/o/r/releases/download/a17/x.zip\"}]}]";
     listJson.replace(listJson.rfind("\"tag_name\":\"a15\""),
                      16, "\"tag_name\":\"a17\"");
     CHECK(parseGitHubReleaseListJson(
-        listJson, "kleia-vr-overlay-win64-*.zip", info, err));
+        listJson, "steamvr-voice-interface-for-muse-win64-*.zip", info, err));
     CHECK(info.tag == "a17");
     CHECK(!parseGitHubReleaseListJson("[]", "*.zip", info, err));
     CHECK(!parseGitHubReleaseListJson(
         "{\"message\":\"Not Found\"}", "*.zip", info, err));
 
     // Zip entry path safety.
-    CHECK(isSafeZipEntryPath("kleia-vr-overlay-a15/kleia-vr-overlay.exe"));
+    CHECK(isSafeZipEntryPath("steamvr-voice-interface-for-muse-a20/steamvr-voice-interface-for-muse.exe"));
     CHECK(!isSafeZipEntryPath("../evil.exe"));
     CHECK(!isSafeZipEntryPath("a/../../evil.exe"));
     CHECK(!isSafeZipEntryPath("/abs/evil.exe"));
@@ -1367,50 +1367,49 @@ static void testUpdater() {
         u32(cdSize); u32(cdStart); u16(0);
     };
     // Deflate fixture: raw deflate of
-    // ("Kleia update payload. " * 40) + bytes 0..255 (1136 bytes).
+    // ("MyMuse update payload. " * 40) + bytes 0..255 (1176 bytes).
     static const uint8_t deflated[] = {
-        243,206,73,205,76,84,40,45,72,73,44,73,85,40,72,172,204,201,79,
-        76,209,83,240,30,21,29,21,29,21,165,129,40,3,35,19,51,11,43,27,
-        59,7,39,23,55,15,47,31,191,128,160,144,176,136,168,152,184,132,
-        164,148,180,140,172,156,188,130,162,146,178,138,170,154,186,134,
-        166,150,182,142,174,158,190,129,161,145,177,137,169,153,185,133,
-        165,149,181,141,173,157,189,131,163,147,179,139,171,155,187,135,
-        167,151,183,143,175,159,127,64,96,80,112,72,104,88,120,68,100,
-        84,116,76,108,92,124,66,98,82,114,74,106,90,122,70,102,86,118,
-        78,110,94,126,65,97,81,113,73,105,89,121,69,101,85,117,77,109,
-        93,125,67,99,83,115,75,107,91,123,71,103,87,119,79,111,95,255,
-        132,137,147,38,79,153,58,109,250,140,153,179,102,207,153,59,111,
-        254,130,133,139,22,47,89,186,108,249,138,149,171,86,175,89,187,
-        110,253,134,141,155,54,111,217,186,109,251,142,157,187,118,239,
-        217,187,111,255,129,131,135,14,31,57,122,236,248,137,147,167,78,
-        159,57,123,238,252,133,139,151,46,95,185,122,237,250,141,155,183,
-        110,223,185,123,239,254,131,135,143,30,63,121,250,236,249,139,
-        151,175,94,191,121,251,238,253,135,143,159,62,127,249,250,237,
-        251,143,159,191,126,255,249,251,239,63,0};
+        243, 173, 244, 45, 45, 78, 85, 40, 45, 72, 73, 44, 73, 85, 40, 72, 172, 204,
+        201, 79, 76, 209, 83, 240, 29, 21, 30, 21, 30, 21, 30, 56, 97, 6, 70, 38,
+        102, 22, 86, 54, 118, 14, 78, 46, 110, 30, 94, 62, 126, 1, 65, 33, 97, 17,
+        81, 49, 113, 9, 73, 41, 105, 25, 89, 57, 121, 5, 69, 37, 101, 21, 85, 53,
+        117, 13, 77, 45, 109, 29, 93, 61, 125, 3, 67, 35, 99, 19, 83, 51, 115, 11,
+        75, 43, 107, 27, 91, 59, 123, 7, 71, 39, 103, 23, 87, 55, 119, 15, 79, 47,
+        111, 31, 95, 63, 255, 128, 192, 160, 224, 144, 208, 176, 240, 136, 200, 168, 232, 152,
+        216, 184, 248, 132, 196, 164, 228, 148, 212, 180, 244, 140, 204, 172, 236, 156, 220, 188,
+        252, 130, 194, 162, 226, 146, 210, 178, 242, 138, 202, 170, 234, 154, 218, 186, 250, 134,
+        198, 166, 230, 150, 214, 182, 246, 142, 206, 174, 238, 158, 222, 190, 254, 9, 19, 39,
+        77, 158, 50, 117, 218, 244, 25, 51, 103, 205, 158, 51, 119, 222, 252, 5, 11, 23,
+        45, 94, 178, 116, 217, 242, 21, 43, 87, 173, 94, 179, 118, 221, 250, 13, 27, 55,
+        109, 222, 178, 117, 219, 246, 29, 59, 119, 237, 222, 179, 119, 223, 254, 3, 7, 15,
+        29, 62, 114, 244, 216, 241, 19, 39, 79, 157, 62, 115, 246, 220, 249, 11, 23, 47,
+        93, 190, 114, 245, 218, 245, 27, 55, 111, 221, 190, 115, 247, 222, 253, 7, 15, 31,
+        61, 126, 242, 244, 217, 243, 23, 47, 95, 189, 126, 243, 246, 221, 251, 15, 31, 63,
+        125, 254, 242, 245, 219, 247, 31, 63, 127, 253, 254, 243, 247, 223, 127, 0};
     std::vector<uint8_t> payloadRaw;
     for (int i = 0; i < 40; ++i) {
-        const char* phrase = "Kleia update payload. ";
-        payloadRaw.insert(payloadRaw.end(), phrase, phrase + 22);
+        const char* phrase = "MyMuse update payload. ";
+        payloadRaw.insert(payloadRaw.end(), phrase, phrase + 23);
     }
     for (int i = 0; i < 256; ++i) payloadRaw.push_back((uint8_t)i);
     std::string exeText = "fake exe a15";
     std::vector<TestEntry> entries = {
-        {"kleia-vr-overlay-a15/kleia-vr-overlay.exe", 0,
+        {"steamvr-voice-interface-for-muse-a20/steamvr-voice-interface-for-muse.exe", 0,
          std::vector<uint8_t>(exeText.begin(), exeText.end()),
          std::vector<uint8_t>(exeText.begin(), exeText.end())},
-        {"kleia-vr-overlay-a15/data.bin", 8,
+        {"steamvr-voice-interface-for-muse-a20/data.bin", 8,
          std::vector<uint8_t>(deflated, deflated + sizeof(deflated)),
          payloadRaw},
     };
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::remove_all("kleia_test_update", ec);
-    fs::create_directories("kleia_test_update");
-    writeZip("kleia_test_update/pkg.zip", entries);
+    fs::remove_all("muse_voice_test_update", ec);
+    fs::create_directories("muse_voice_test_update");
+    writeZip("muse_voice_test_update/pkg.zip", entries);
     std::string root;
-    CHECK(extractZipToStaging("kleia_test_update/pkg.zip",
-                              "kleia_test_update/stage", root, err));
-    CHECK(root == "kleia_test_update/stage/kleia-vr-overlay-a15");
+    CHECK(extractZipToStaging("muse_voice_test_update/pkg.zip",
+                              "muse_voice_test_update/stage", root, err));
+    CHECK(root == "muse_voice_test_update/stage/steamvr-voice-interface-for-muse-a20");
     {
         std::ifstream in(root + "/data.bin", std::ios::binary);
         std::vector<uint8_t> got((std::istreambuf_iterator<char>(in)),
@@ -1420,48 +1419,50 @@ static void testUpdater() {
     // Traversal entry is rejected before anything is written.
     std::vector<TestEntry> evil = {
         {"../evil.txt", 0, {'x'}, {'x'}}};
-    writeZip("kleia_test_update/evil.zip", evil);
-    CHECK(!extractZipToStaging("kleia_test_update/evil.zip",
-                               "kleia_test_update/evil-stage", root, err));
-    CHECK(!fs::exists("kleia_test_update/evil.txt"));
+    writeZip("muse_voice_test_update/evil.zip", evil);
+    CHECK(!extractZipToStaging("muse_voice_test_update/evil.zip",
+                               "muse_voice_test_update/evil-stage", root, err));
+    CHECK(!fs::exists("muse_voice_test_update/evil.txt"));
 
-    // Apply: files land in the install dir, kleia.cfg survives.
-    fs::create_directories("kleia_test_update/install");
+    // Apply: files land in the install dir, the config survives.
+    fs::create_directories("muse_voice_test_update/install");
     {
-        std::ofstream cfg("kleia_test_update/install/kleia.cfg");
+        std::ofstream cfg("muse_voice_test_update/install/" +
+                          std::string(configFileName()));
         cfg << "adapter = embedded\n";
-        std::ofstream old("kleia_test_update/install/kleia-vr-overlay.exe");
+        std::ofstream old("muse_voice_test_update/install/steamvr-voice-interface-for-muse.exe");
         old << "fake exe a14";
-        std::ofstream stagedCfg(root + "/kleia.cfg");
+        std::ofstream stagedCfg(root + "/" + configFileName());
         stagedCfg << "adapter = logging\n";
     }
-    CHECK(applyStagedUpdate("kleia_test_update/install", root, err));
+    CHECK(applyStagedUpdate("muse_voice_test_update/install", root, err));
     {
-        std::ifstream in("kleia_test_update/install/kleia-vr-overlay.exe");
+        std::ifstream in("muse_voice_test_update/install/steamvr-voice-interface-for-muse.exe");
         std::string got((std::istreambuf_iterator<char>(in)),
                         std::istreambuf_iterator<char>());
         CHECK(got == exeText);
-        std::ifstream cfg("kleia_test_update/install/kleia.cfg");
+        std::ifstream cfg("muse_voice_test_update/install/" +
+                          std::string(configFileName()));
         std::string cfgText((std::istreambuf_iterator<char>(cfg)),
                             std::istreambuf_iterator<char>());
         CHECK(cfgText == "adapter = embedded\n");
-        CHECK(fs::exists("kleia_test_update/install/data.bin"));
+        CHECK(fs::exists("muse_voice_test_update/install/data.bin"));
     }
-    fs::remove_all("kleia_test_update", ec);
+    fs::remove_all("muse_voice_test_update", ec);
 
     // Config round-trip + disabled-by-default manager.
-    const char* path = "kleia_test_update.cfg";
+    const char* path = "muse_voice_test_update.cfg";
     {
         std::FILE* f = std::fopen(path, "w");
         std::fprintf(f,
-                     "update_repo = owner/kleia-vr-overlay\n"
+                     "update_repo = owner/steamvr-voice-interface-for-muse\n"
                      "update_check_on_start = false\n"
                      "update_auto_download = true\n");
         std::fclose(f);
     }
     Config cfg;
     CHECK(loadConfig(path, cfg, err));
-    CHECK(cfg.update.repo == "owner/kleia-vr-overlay");
+    CHECK(cfg.update.repo == "owner/steamvr-voice-interface-for-muse");
     CHECK(!cfg.update.checkOnStart);
     CHECK(cfg.update.autoDownload);
     std::remove(path);
@@ -1477,7 +1478,7 @@ static void testUpdater() {
     std::string pressErr;
     CHECK(!mgr.pressButton(pressErr));
     UpdateConfig on;
-    on.repo = "owner/kleia-vr-overlay";
+    on.repo = "owner/steamvr-voice-interface-for-muse";
     mgr.init(on, "a16", ".");
     CHECK(mgr.enabled());
     CHECK(mgr.status().state == UpdateState::Idle);
@@ -1497,32 +1498,31 @@ static void testUpdater() {
 }
 
 
-static void testNamingMigration() {
-    // a18: user-visible names follow the project name; the
-    // SteamVR app_key stays (bindings/auto-launch are keyed by it).
+static void testNaming() {
+    // a20: every name follows the project name, including the
+    // SteamVR app_key (bindings/auto-launch reset once), and
+    // pre-a20 settings/profiles are not migrated.
     CHECK(std::string(appBaseName()) ==
           "steamvr-voice-interface-for-muse");
+    CHECK(std::string(exeFileName()).find(appBaseName()) == 0);
     CHECK(std::string(configFileName()) ==
           "steamvr-voice-interface-for-muse.cfg");
     CHECK(std::string(defaultAssetPattern()) ==
           "steamvr-voice-interface-for-muse-win64-*.zip");
-    CHECK(std::string(steamVrAppKey()) == "com.kleia.vr-overlay");
+    CHECK(std::string(steamVrAppKey()) ==
+          "com.namekotuki.steamvr-voice-interface-for-muse");
     CHECK(std::string(manifestRelPath(false)) ==
           "assets/steamvr-voice-interface-for-muse.vrmanifest");
     CHECK(std::string(manifestRelPath(true)) ==
           "assets/steamvr-voice-interface-for-muse-legacy.vrmanifest");
-
-    // Legacy exe forwarding decision.
-    CHECK(shouldForwardLegacyExe(legacyExeFileName(), true));
-    CHECK(!shouldForwardLegacyExe(legacyExeFileName(), false));
-    CHECK(!shouldForwardLegacyExe(exeFileName(), true));
-    std::string upper = legacyExeFileName();
-    for (char& c : upper) c = (char)std::toupper((unsigned char)c);
-    CHECK(shouldForwardLegacyExe(upper, true));
+    CHECK(appDataBaseDir().find("steamvr-voice-interface-for-muse") !=
+              std::string::npos ||
+          appDataBaseDir().find("SteamVRVoiceInterfaceForMuse") !=
+              std::string::npos);
 
     namespace fs = std::filesystem;
     std::error_code ec;
-    const std::string base = "kleia_test_naming";
+    const std::string base = "muse_voice_test_naming";
     fs::remove_all(base, ec);
     auto writeFile = [](const std::string& path, const std::string& text) {
         fs::create_directories(fs::path(path).parent_path());
@@ -1535,141 +1535,90 @@ static void testNamingMigration() {
                            std::istreambuf_iterator<char>());
     };
 
-    // No config anywhere: new name next to the exe.
+    // No config anywhere: project-name file next to the exe.
     fs::create_directories(base + "/exe");
     fs::create_directories(base + "/cwd");
     ResolvedConfigPath r =
         resolveConfigPath(base + "/exe", base + "/cwd");
     CHECK(r.path == base + "/exe/" + configFileName());
-    CHECK(r.migratedFrom.empty());
 
-    // Legacy config next to the exe: copied to the new name,
-    // legacy file kept, content preserved.
-    writeFile(base + "/exe/kleia.cfg", "adapter = embedded\n");
+    // A pre-a20 config name is ignored (no migration): the
+    // exe-adjacent project-name path is still chosen and no
+    // file is created by resolving.
+    writeFile(base + "/exe/old-name.cfg", "adapter = embedded\n");
     r = resolveConfigPath(base + "/exe", base + "/cwd");
     CHECK(r.path == base + "/exe/" + configFileName());
-    CHECK(r.migratedFrom == base + "/exe/kleia.cfg");
-    CHECK(readFile(r.path) == "adapter = embedded\n");
-    CHECK(fs::exists(base + "/exe/kleia.cfg"));
+    CHECK(!fs::exists(r.path));
 
-    // New config present: it wins, no re-migration over it.
+    // Config in the CWD is found when the exe folder has none.
+    writeFile(base + "/cwd/" + configFileName(), "hand = right\n");
+    r = resolveConfigPath(base + "/exe", base + "/cwd");
+    CHECK(r.path == base + "/cwd/" + configFileName());
+
+    // Exe-adjacent config wins over the CWD one.
     writeFile(base + "/exe/" + configFileName(), "adapter = browser\n");
     r = resolveConfigPath(base + "/exe", base + "/cwd");
     CHECK(r.path == base + "/exe/" + configFileName());
-    CHECK(r.migratedFrom.empty());
     CHECK(readFile(r.path) == "adapter = browser\n");
 
-    // Legacy config only in the CWD: migrated there.
-    fs::remove_all(base + "/exe", ec);
-    fs::create_directories(base + "/exe");
-    writeFile(base + "/cwd/kleia.cfg", "hand = right\n");
-    r = resolveConfigPath(base + "/exe", base + "/cwd");
-    CHECK(r.path == base + "/cwd/" + configFileName());
-    CHECK(readFile(r.path) == "hand = right\n");
-
-    // Profile folder migration: legacy tree moves wholesale.
-    writeFile(base + "/legacy/browser-profile/Cookies", "login");
-    std::string used = migrateAppDataBaseDir(base + "/newdata",
-                                             base + "/legacy");
-    CHECK(used == base + "/newdata");
-    CHECK(readFile(base + "/newdata/browser-profile/Cookies") == "login");
-    CHECK(!fs::exists(base + "/legacy"));
-
-    // Non-empty new folder wins; legacy is left untouched.
-    writeFile(base + "/legacy2/browser-profile/Cookies", "old");
-    used = migrateAppDataBaseDir(base + "/newdata", base + "/legacy2");
-    CHECK(used == base + "/newdata");
-    CHECK(fs::exists(base + "/legacy2/browser-profile/Cookies"));
-
-    // Empty new folder does not orphan the legacy profile.
-    fs::create_directories(base + "/emptynew");
-    used = migrateAppDataBaseDir(base + "/emptynew", base + "/legacy2");
-    CHECK(used == base + "/emptynew");
-    CHECK(readFile(base + "/emptynew/browser-profile/Cookies") == "old");
-
-    // Neither exists: new path, nothing created.
-    used = migrateAppDataBaseDir(base + "/fresh", base + "/missing");
-    CHECK(used == base + "/fresh");
-    CHECK(!fs::exists(base + "/fresh"));
-
-    // Apply never overwrites either config name.
-    writeFile(base + "/install/" + configFileName(), "adapter = embedded\n");
-    writeFile(base + "/install/kleia.cfg", "adapter = hotkey\n");
-    writeFile(base + "/staged/" + configFileName(), "adapter = logging\n");
-    writeFile(base + "/staged/kleia.cfg", "adapter = logging\n");
+    // Apply never overwrites the config file.
+    writeFile(base + "/install/" + configFileName(),
+              "adapter = embedded\n");
+    writeFile(base + "/staged/" + configFileName(),
+              "adapter = logging\n");
     writeFile(base + "/staged/" + exeFileName(), "new exe");
     std::string err;
     CHECK(applyStagedUpdate(base + "/install", base + "/staged", err));
     CHECK(readFile(base + "/install/" + configFileName()) ==
           "adapter = embedded\n");
-    CHECK(readFile(base + "/install/kleia.cfg") == "adapter = hotkey\n");
     CHECK(readFile(base + "/install/" + exeFileName()) == "new exe");
     fs::remove_all(base, ec);
 
-    // Config: the old default asset pattern is upgraded, a
-    // custom pattern is preserved, the default is the new name.
+    // Config: default asset pattern is the project-name zip; a
+    // custom pattern is preserved as written.
     CHECK(defaultConfig().update.assetPattern == defaultAssetPattern());
-    const char* path = "kleia_test_naming.cfg";
-    {
-        std::FILE* f = std::fopen(path, "w");
-        std::fprintf(f, "update_asset_pattern = %s\n",
-                     legacyAssetPattern());
-        std::fclose(f);
-    }
-    Config cfg;
-    CHECK(loadConfig(path, cfg, err));
-    CHECK(cfg.update.assetPattern == defaultAssetPattern());
+    const char* path = "muse_voice_test_naming.cfg";
     {
         std::FILE* f = std::fopen(path, "w");
         std::fputs("update_asset_pattern = my-*-win64.zip\n", f);
         std::fclose(f);
     }
+    Config cfg;
     CHECK(loadConfig(path, cfg, err));
     CHECK(cfg.update.assetPattern == "my-*-win64.zip");
     std::remove(path);
 
-    // Release parsing with both zips attached (legacy listed
-    // first): every canonical/custom pattern that can see both
-    // picks the new-name zip and its own .sha256 asset.
+    // Release parsing: only the project-name zip ships (a20+).
+    // The canonical pattern, an empty pattern and a broad
+    // wildcard all pick it and its own .sha256 asset, even when
+    // another zip is listed first.
     auto assetJson = [](const std::string& name) {
         return std::string("{\"name\":\"") + name +
-               "\",\"size\":10,\"browser_download_url\":"
-               "\"https://github.com/o/r/releases/download/a18/" +
+               "\",\"size\":10,\"browser_download_url\":" 
+               "\"https://github.com/o/r/releases/download/a20/" +
                name + "\"}";
     };
     std::string dual =
-        "{\"tag_name\":\"a18\",\"draft\":false,\"prerelease\":true,"
+        "{\"tag_name\":\"a20\",\"draft\":false,\"prerelease\":false,"
         "\"body\":\"notes\",\"assets\":[" +
-        assetJson("kleia-vr-overlay-win64-a18.zip") + "," +
-        assetJson("kleia-vr-overlay-win64-a18.zip.sha256") + "," +
-        assetJson("steamvr-voice-interface-for-muse-win64-a18.zip") +
+        assetJson("other-win64-a20.zip") + "," +
+        assetJson("steamvr-voice-interface-for-muse-win64-a20.zip") +
         "," +
         assetJson(
-            "steamvr-voice-interface-for-muse-win64-a18.zip.sha256") +
+            "steamvr-voice-interface-for-muse-win64-a20.zip.sha256") +
         "]}";
     ReleaseInfo info;
     for (const char* pattern :
-         {defaultAssetPattern(), legacyAssetPattern(), "",
-          "*-win64-*.zip"}) {
+         {defaultAssetPattern(), "", "*-win64-*.zip"}) {
         CHECK(parseGitHubReleaseJson(dual, pattern, info, err));
         CHECK(info.assetName ==
-              "steamvr-voice-interface-for-muse-win64-a18.zip");
+              "steamvr-voice-interface-for-muse-win64-a20.zip");
         CHECK(info.checksumAssetName ==
-              "steamvr-voice-interface-for-muse-win64-a18.zip.sha256");
+              "steamvr-voice-interface-for-muse-win64-a20.zip.sha256");
     }
-    // Legacy-only release still updates an a18 install, and a
-    // custom pattern naming only the legacy zip is honoured.
-    std::string legacyOnly =
-        "{\"tag_name\":\"a18\",\"draft\":false,\"body\":\"\","
-        "\"assets\":[" +
-        assetJson("kleia-vr-overlay-win64-a18.zip") + "]}";
-    CHECK(parseGitHubReleaseJson(legacyOnly, defaultAssetPattern(),
-                                 info, err));
-    CHECK(info.assetName == "kleia-vr-overlay-win64-a18.zip");
-    CHECK(parseGitHubReleaseJson(dual, "kleia-*.zip", info, err));
-    CHECK(info.assetName == "kleia-vr-overlay-win64-a18.zip");
-    CHECK(info.checksumAssetName ==
-          "kleia-vr-overlay-win64-a18.zip.sha256");
+    // A custom pattern naming only the other zip is honoured.
+    CHECK(parseGitHubReleaseJson(dual, "other-*.zip", info, err));
+    CHECK(info.assetName == "other-win64-a20.zip");
 }
 
 static void testBranding() {
@@ -1678,37 +1627,37 @@ static void testBranding() {
           "SteamVR Voice Interface for Muse");
     // Resolution: config > detected > "Muse"; "auto" = detect.
     CHECK(resolveMuseName("", "") == "Muse");
-    CHECK(resolveMuseName("auto", "Kleia") == "Kleia");
-    CHECK(resolveMuseName("", "Kleia") == "Kleia");
-    CHECK(resolveMuseName("Nair", "Kleia") == "Nair");
-    CHECK(resolveMuseName("  Kleia  ", "") == "Kleia");
+    CHECK(resolveMuseName("auto", "MyMuse") == "MyMuse");
+    CHECK(resolveMuseName("", "MyMuse") == "MyMuse");
+    CHECK(resolveMuseName("Other", "MyMuse") == "Other");
+    CHECK(resolveMuseName("  MyMuse  ", "") == "MyMuse");
     CHECK(resolveMuseName("", "Muse") == "Muse");
     CHECK(resolveMuseName("", "Sign in") == "Muse");
     CHECK(resolveMuseName("https://example.com", "") == "Muse");
     // Sanitizing / generic rejection.
-    CHECK(sanitizeMuseName("  Kleia   the  Panther ") ==
-          "Kleia the Panther");
+    CHECK(sanitizeMuseName("  MyMuse   the  Wolf ") ==
+          "MyMuse the Wolf");
     CHECK(sanitizeMuseName("").empty());
     CHECK(sanitizeMuseName(std::string(41, 'x')).empty());
     CHECK(isGenericMuseName("Muse"));
     CHECK(isGenericMuseName("Meta AI"));
-    CHECK(!isGenericMuseName("Kleia"));
+    CHECK(!isGenericMuseName("MyMuse"));
     // Page-title extraction is conservative: chat titles are not
     // assistant names.
-    CHECK(museNameFromPageTitle("Kleia | Muse") == "Kleia");
-    CHECK(museNameFromPageTitle("Chat with Kleia - Muse") ==
-          "Kleia");
-    CHECK(museNameFromPageTitle("Talk to Kleia") == "Kleia");
+    CHECK(museNameFromPageTitle("MyMuse | Muse") == "MyMuse");
+    CHECK(museNameFromPageTitle("Chat with MyMuse - Muse") ==
+          "MyMuse");
+    CHECK(museNameFromPageTitle("Talk to MyMuse") == "MyMuse");
     CHECK(museNameFromPageTitle("Muse").empty());
     CHECK(museNameFromPageTitle("Weekly shopping list | Muse")
               .empty());
     CHECK(museNameFromPageTitle("Sign in | Muse").empty());
     // ASCII reduction for the bitmap-font panels.
-    CHECK(asciiDisplayName("Kleia") == "KLEIA");
+    CHECK(asciiDisplayName("MyMuse") == "MYMUSE");
     CHECK(asciiDisplayName("Muse") == "MUSE");
     CHECK(asciiDisplayName("\xe3\x82\xaf\xe3\x83\xac\xe3\x82\xa4\xe3\x82\xa2") ==
           "MUSE");  // Japanese-only name: panel fallback
-    CHECK(asciiDisplayName("Kleia (Panther)") == "KLEIA PANTHER");
+    CHECK(asciiDisplayName("MyMuse (Wolf)") == "MYMUSE WOLF");
     // Probe JS carries name detection + selector, and the page
     // state parser reads the result back.
     BrowserConfig bc;
@@ -1722,16 +1671,16 @@ static void testBranding() {
               .find("detectName:false") != std::string::npos);
     BrowserPageState page;
     CHECK(parseBrowserPageState(
-        "{\"ok\":true,\"museName\":\"Kleia\","
+        "{\"ok\":true,\"museName\":\"MyMuse\","
         "\"museNameSource\":\"talk-to\"}",
         page));
-    CHECK(page.museName == "Kleia");
+    CHECK(page.museName == "MyMuse");
     CHECK(page.museNameSource == "talk-to");
     // Config keys round-trip.
-    const char* path = "kleia_test_branding.cfg";
+    const char* path = "muse_voice_test_branding.cfg";
     {
         FILE* f = std::fopen(path, "w");
-        std::fputs("display_name = Kleia\n"
+        std::fputs("display_name = MyMuse\n"
                    "browser_name_selector = #who\n"
                    "browser_detect_name = false\n",
                    f);
@@ -1740,7 +1689,7 @@ static void testBranding() {
     Config cfg;
     std::string err;
     CHECK(loadConfig(path, cfg, err));
-    CHECK(cfg.displayName == "Kleia");
+    CHECK(cfg.displayName == "MyMuse");
     CHECK(cfg.browser.nameSelector == "#who");
     CHECK(!cfg.browser.detectName);
     CHECK(defaultConfig().displayName.empty());
@@ -1751,13 +1700,13 @@ static void testBranding() {
     Panel panel;
     PanelView pv;
     CHECK(panel.render(pv));
-    pv.museName = "KLEIA";
+    pv.museName = "MYMUSE";
     CHECK(panel.render(pv));
     CHECK(!panel.render(pv));
     DashboardPanel dash;
     DashboardView dv;
     CHECK(dash.render(dv));
-    dv.museName = "KLEIA";
+    dv.museName = "MYMUSE";
     CHECK(dash.render(dv));
     CHECK(!dash.render(dv));
 }
@@ -1779,7 +1728,7 @@ int main() {
     testBrowserLaunch();
     testEmbeddedAdapter();
     testUpdater();
-    testNamingMigration();
+    testNaming();
     testBranding();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

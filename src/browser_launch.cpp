@@ -1,5 +1,5 @@
-#include "kleia/browser_launch.hpp"
-#include "kleia/naming.hpp"
+#include "muse_voice/browser_launch.hpp"
+#include "muse_voice/naming.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -16,7 +16,7 @@
 #include <unistd.h>
 #endif
 
-namespace kleia {
+namespace muse_voice {
 namespace fs = std::filesystem;
 
 BrowserKind parseBrowserKind(const std::string& s) {
@@ -96,9 +96,8 @@ int browserDebugPort(const BrowserConfig& cfg, BrowserKind resolved) {
 
 namespace {
 
-// a18: profiles live under the project-name data folder; the
-// legacy folder is migrated on first use (see naming.hpp), so
-// the signed-in dedicated profile carries over.
+// Profiles live under the project-name data folder (see
+// naming.hpp). Pre-a20 profiles are not migrated.
 fs::path defaultProfileBase() { return fs::path(appDataBaseDir()); }
 
 // Candidate executable paths for one kind, most likely first.
@@ -215,7 +214,6 @@ ResolvedBrowser resolveBrowser(const BrowserConfig& cfg) {
     if (explicitExe.empty()) {
         const char* env =
             std::getenv("STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE");
-        if (!env || !*env) env = std::getenv("KLEIA_BROWSER_EXECUTABLE");
         if (env && *env) explicitExe = env;
     }
     if (!explicitExe.empty()) {
@@ -303,7 +301,7 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
     std::error_code ec;
     fs::create_directories(browser.profileDir, ec);
     std::vector<std::string> args = browserLaunchArgs(cfg, browser);
-    std::printf("[kleia][adapter:browser] launching %s (%s, profile "
+    std::printf("[muse-voice][adapter:browser] launching %s (%s, profile "
                 "%s, debug port %d)\n",
                 browser.label().c_str(), browser.executable.c_str(),
                 browser.profileDir.c_str(), browser.debugPort);
@@ -345,7 +343,7 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
             dup2(devnull, STDOUT_FILENO);
             dup2(devnull, STDERR_FILENO);
         }
-        // execvp so a bare name from KLEIA_BROWSER_EXECUTABLE or
+        // execvp so a bare name from the environment override or
         // browser_executable also works via PATH.
         execvp(browser.executable.c_str(), argv.data());
         _exit(127);
@@ -354,4 +352,4 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
 #endif
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

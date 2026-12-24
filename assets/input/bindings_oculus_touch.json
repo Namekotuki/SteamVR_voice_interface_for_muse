@@ -2,7 +2,7 @@
   "action_manifest_version": 0,
   "alias_info": {},
   "bindings": {
-    "/actions/kleia": {
+    "/actions/muse_voice": {
       "chords": [],
       "haptics": [],
       "poses": [],
@@ -11,7 +11,7 @@
         {
           "inputs": {
             "click": {
-              "output": "/actions/kleia/in/push_to_talk"
+              "output": "/actions/muse_voice/in/push_to_talk"
             }
           },
           "mode": "button",
@@ -20,7 +20,7 @@
         {
           "inputs": {
             "click": {
-              "output": "/actions/kleia/in/toggle_conversation"
+              "output": "/actions/muse_voice/in/toggle_conversation"
             }
           },
           "mode": "button",
@@ -29,7 +29,7 @@
         {
           "inputs": {
             "click": {
-              "output": "/actions/kleia/in/toggle_mute"
+              "output": "/actions/muse_voice/in/toggle_mute"
             }
           },
           "mode": "button",
@@ -37,7 +37,7 @@
         }
       ]
     },
-    "/actions/kleia_panel": {
+    "/actions/muse_voice_panel": {
       "chords": [],
       "haptics": [],
       "poses": [],
@@ -46,7 +46,7 @@
         {
           "inputs": {
             "click": {
-              "output": "/actions/kleia_panel/in/grab_panel"
+              "output": "/actions/muse_voice_panel/in/grab_panel"
             }
           },
           "mode": "button",
@@ -55,7 +55,7 @@
         {
           "inputs": {
             "click": {
-              "output": "/actions/kleia_panel/in/reset_placement"
+              "output": "/actions/muse_voice_panel/in/reset_placement"
             }
           },
           "mode": "button",
@@ -64,7 +64,7 @@
         {
           "inputs": {
             "position": {
-              "output": "/actions/kleia_panel/in/grab_distance"
+              "output": "/actions/muse_voice_panel/in/grab_distance"
             }
           },
           "mode": "joystick",
@@ -79,5 +79,5 @@
   "name": "Muse Voice (Oculus Touch)",
   "options": {},
   "simulated_actions": [],
-  "app_key": "com.kleia.vr-overlay"
+  "app_key": "com.namekotuki.steamvr-voice-interface-for-muse"
 }

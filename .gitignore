@@ -2,11 +2,10 @@ build/
 build-win64/
 dist-win64/
 steamvr-voice-interface-for-muse.cfg
-kleia.cfg
 *.zip
 *.zip.sha256
 *.exe
 *.dll
 preview_*.png
 updates/
-*.kleia-old
+*.update-old

@@ -1,4 +1,4 @@
-#include "kleia/panel.hpp"
+#include "muse_voice/panel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -6,7 +6,7 @@
 
 #include "canvas.hpp"
 
-namespace kleia {
+namespace muse_voice {
 bool Panel::Rect::contains(int px, int py) const {
     return px >= x && px < x + w && py >= y && py < y + h;
 }
@@ -253,4 +253,4 @@ bool writePng(const std::string& path, const uint8_t* rgba, int w, int h) {
     return ok;
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

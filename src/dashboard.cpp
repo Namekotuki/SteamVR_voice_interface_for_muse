@@ -1,4 +1,4 @@
-#include "kleia/dashboard.hpp"
+#include "muse_voice/dashboard.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -7,7 +7,7 @@
 
 #include "canvas.hpp"
 
-namespace kleia {
+namespace muse_voice {
 namespace {
 
 using Rect = Panel::Rect;
@@ -341,7 +341,7 @@ bool DashboardPanel::render(const DashboardView& v) {
 
     // a15: GitHub Releases self-update row. The status text is
     // truncated to fit beside the button; the full text is in the
-    // console log ([kleia][update] lines).
+    // console log ([muse-voice][update] lines).
     {
         c.roundedRect(524, 260, 468, 52, 16, Color{23, 32, 48, 255});
         line(548, 276, v.updateStatus.substr(0, 20),
@@ -445,4 +445,4 @@ bool DashboardPanel::render(const DashboardView& v) {
     return true;
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

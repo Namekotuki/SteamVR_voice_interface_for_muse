@@ -1,4 +1,4 @@
-# SteamVR Voice Interface for Muse（アルファ版 a19）
+# SteamVR Voice Interface for Muse（アルファ版 a20）
 
 SteamVRの中でMuseと音声会話するためのオーバーレイアプリです。
 手首に追従するパネルとコントローラーボタン（プッシュトゥトーク等）から、
@@ -14,20 +14,32 @@ https://github.com/Namekotuki/SteamVR_voice_interface_for_muse
 > *Entirely built by Muse, Meta's personal AI agent.
 > Talk to your Muse from inside SteamVR.*
 
-## 最新版 a19 の概要
+## 最新版 a20 の概要
 
-接続方式を設定画面で **BROWSER（外部ブラウザ）／ EMBEDDED
-（内蔵ブラウザ）** の2択に整理しました。既定はWindowsでは
-EMBEDDED（WebView2内蔵）、Windows以外ではBROWSERです。
-新規インストールでは、そのまま初回ログインに進めます。
-設定ファイルで明示した既存の接続方式はそのまま有効です。
+歴史的なコードネームを含むファイル名・フォルダ名・識別子を
+すべて廃止し、プロジェクト名
+（SteamVR Voice Interface for Muse）に統一しました。
+`include/muse_voice/`、名前空間 `muse_voice`、ログタグ
+`[muse-voice]`、ビルドオプション `MUSE_VOICE_*`、SteamVR
+app_key `com.namekotuki.steamvr-voice-interface-for-muse`、
+アクションパス `/actions/muse_voice` 等が対象です。
 
-実機確認ポイント：初回起動で内蔵ウィンドウが開いてログイン
-できるか、設定画面のCONNECTION行でBROWSER／EMBEDDEDを
-切り替えられるか、既存設定（接続方式・ログイン・パネル位置）
-が引き継がれているか。
+**a19以前からの移行は行いません。** 設定・ログイン
+（ブラウザ／内蔵プロファイル）・コントローラー
+バインディング・SteamVR自動起動は引き継がれないため、
+a20初回起動時は再ログインと、必要に応じてバインディング／
+自動起動の再設定が必要です。また、**a19以前のアプリから
+a20へはアプリ内アップデートできません**（旧名zipの同梱を
+終了しました）。a20のzipを手動でダウンロードして一度
+入れ替えてください。以後はアプリ内アップデートが使えます。
 
-**パッチノート（a19以前の全履歴）は [CHANGELOG.md](CHANGELOG.md)
+実機確認ポイント：a20を手動で展開して起動できるか、
+再ログイン後に会話が成立するか、既定バインディングで
+ボタン操作が効くか（効かない場合はSteamVRの
+バインディング画面で割り当て直し）、AUTO STARTを
+再有効化できるか。
+
+**パッチノート（全履歴）は [CHANGELOG.md](CHANGELOG.md)
 にまとめています。** 今後のバージョンのパッチノートも
 CHANGELOG.md の先頭に追記し、READMEには最新版の概要と
 リンクだけを残す運用です。
@@ -70,9 +82,9 @@ Muse Web画面の対応ボタンをクリックする形で反映されます
 ## 構成
 
 ```
-include/kleia/   プラットフォーム非依存コア（状態機械・パネル描画・
-src/             接続・設定・a18改名の移行）＋ OpenVRシェル（main.cpp）
-                 （内部名は歴史的経緯で kleia のまま。a18の項参照）
+include/muse_voice/  プラットフォーム非依存コア（状態機械・
+src/                 パネル描画・接続・設定）＋ OpenVRシェル
+                     （main.cpp）
 assets/input/    SteamVR Input アクションマニフェスト＋既定バインディング
                  （frame_controller / oculus_touch / knuckles）
 assets/steamvr-voice-interface-for-muse.vrmanifest  SteamVRアプリ登録用マニフェスト
@@ -90,32 +102,30 @@ CHANGELOG.md     パッチノート（全バージョンの変更履歴）
 現在はアルファ段階のため、バージョンは **a＋数字**（a1、a2、…）で表記します。
 リリースのたびに数字を1つ増やします。
 
-- 最新版：**a19**（接続方式をBROWSER／EMBEDDEDの2択に整理＋既定は内蔵）
-- 実行用zip：`steamvr-voice-interface-for-muse-win64-a19.zip`
-  （展開フォルダは `steamvr-voice-interface-for-muse-a19\`。複数バージョンを並べて置けます）
-- ソースzip：`steamvr-voice-interface-for-muse-a19.zip`
-- exe名は `steamvr-voice-interface-for-muse.exe` で固定です（a18で改名。
-  旧名 `kleia-vr-overlay.exe` のコピーは旧名zipに入っており、
-  起動時に新名exeへ転送するので旧ショートカットも切れません）。
-  リリースには旧名zip（`kleia-vr-overlay-win64-a19.zip`）も
-  併せて添付します。a17以前のアプリ内アップデートが旧zip名
-  しか探せないためです（手動ダウンロードは新名zipでOK）。
+- 最新版：**a20**（旧コードネーム名を完全廃止。a19以前から移行なし）
+- 実行用zip：`steamvr-voice-interface-for-muse-win64-a20.zip`
+  （展開フォルダは `steamvr-voice-interface-for-muse-a20\`。複数バージョンを並べて置けます）
+- ソースzip：`steamvr-voice-interface-for-muse-a20.zip`
+- exe名は `steamvr-voice-interface-for-muse.exe` で固定です。
+  a20以降のリリースにはプロジェクト名のzipだけを添付します
+  （旧名zipは終了。a19以前からは手動で一度入れ替えて
+  ください）。
   バージョンはzip名・展開フォルダ名・起動ログ・`--version` に加え、
   手首パネル右上隅とダッシュボードUI右下隅の常時表示でも確認できます（a4）。
 - パッチノートは `CHANGELOG.md` に集約します。新バージョンでは
   CHANGELOG.md の先頭に追記し、README冒頭の「最新版の概要」を
   差し替えるだけにしてください（履歴をREADMEに戻さない）。
 - バージョン番号の正はプロジェクト直下の `VERSION` ファイルです。
-  次のリリースでは `VERSION` を次の番号（例：`a20`）に書き換えて
+  次のリリースでは `VERSION` を次の番号（例：`a21`）に書き換えて
   `tools/package-release.sh` を実行すると、起動ログ表示と
   zipファイル名に自動で反映されます。
-- バージョン表記のない旧zip（`kleia-vr-overlay-win64.zip` 等）は
-  a1以前のものなので、最新版は上記の a19 付きファイルを使ってください。
+- a19以前のzipは旧名を含むため、最新版は上記の a20 付き
+  ファイルを使ってください。
 
 ## ビルド済みバイナリの使い方（Windows x64）
 
-`steamvr-voice-interface-for-muse-win64-a19.zip` に、ビルド済みの実行ファイル一式が入っています。
-展開すると `steamvr-voice-interface-for-muse-a19\` フォルダができます。
+`steamvr-voice-interface-for-muse-win64-a20.zip` に、ビルド済みの実行ファイル一式が入っています。
+展開すると `steamvr-voice-interface-for-muse-a20\` フォルダができます。
 Visual StudioやCMakeは不要です。
 
 1. zipを好きなフォルダに展開する（`steamvr-voice-interface-for-muse.exe`、`openvr_api.dll`、
@@ -128,8 +138,8 @@ Visual StudioやCMakeは不要です。
 5. 終了はコンソールで Ctrl+C
 
 設定を変える場合は `steamvr-voice-interface-for-muse.cfg.example` を `steamvr-voice-interface-for-muse.cfg` にコピーして編集してください。
-a17以前から更新した場合は、旧 `kleia.cfg` が初回起動時に自動で
-新名へコピーされます（旧ファイルも残ります）。
+a19以前から更新した場合、設定・ログイン・バインディング・
+自動起動は引き継がれません（a20の概要参照）。
 
 - 依存DLLは同梱の `openvr_api.dll` とWindows標準DLLのみです
   （ランタイムは静的リンク済み。VC++再頒布可能パッケージも不要）。
@@ -222,7 +232,7 @@ cmake --build build --config Release
 ```
 
 - 初回ビルド時にOpenVR SDKをGitHub（ValveSoftware/openvr）から自動取得します。
-  既にSDKがある場合は `-DKLEIA_OPENVR_DIR=C:\path\to\openvr` で指定できます。
+  既にSDKがある場合は `-DMUSE_VOICE_OPENVR_DIR=C:\path\to\openvr` で指定できます。
 - `build\Release\steamvr-voice-interface-for-muse.exe` と `openvr_api.dll`、`assets\` が揃います。
 
 実行手順：
@@ -335,7 +345,7 @@ BROWSERを選んでください。Chromium系ブラウザが専用
 ## テスト
 
 ```bash
-cmake -S . -B build -DKLEIA_WITH_OPENVR=OFF
+cmake -S . -B build -DMUSE_VOICE_WITH_OPENVR=OFF
 cmake --build build
 ./build/steamvr_voice_interface_for_muse_tests   # 状態機械・接続既定値・パネル/ダッシュボード描画・掴み移動/配置・設定保存・PNG出力
 ctest --test-dir build
@@ -359,13 +369,12 @@ Muse Webを操作します。a10時点で以下が揃っています。
 - Linuxでのブラウザ検出は Chromium > Chrome > Edge の優先順位で、
   PATHと `/usr/bin` 等を探索します。見つからない場合は
   `browser_executable`（設定）か
-  `STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE`（環境変数。
-  旧名 `KLEIA_BROWSER_EXECUTABLE` も可）でChromiumの実パスを
+  `STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE`（環境変数）で
+  Chromiumの実パスを
   指定できます。
 - プロファイルは `~/.local/share/steamvr-voice-interface-for-muse/browser-profile-chromium`
-  （XDG_DATA_HOMEがあればそちら。a18以前の
-  `~/.local/share/kleia-vr-overlay/` は初回使用時に自動で
-  移動します）。初回はChromiumウィンドウで
+  （XDG_DATA_HOMEがあればそちら。a19以前のプロファイルは
+  移行されません）。初回はChromiumウィンドウで
   ログイン＋マイク許可が必要です。ログイン待ち中はページに
   干渉しないa9の対策がそのまま効きます。
 - 起動は fork+exec（setsidで分離）で、CDP接続はループバック
@@ -413,7 +422,7 @@ Muse Webを操作します。a10時点で以下が揃っています。
 - パネルのUI表示は実機（Steam Frame＋SteamVR）で確認済みです。
   v0.2のグリップドラッグ（掴み判定、ポインター追従、スティック距離調整、
   バインディング認識）は実機未確認です。うまく掴めない場合はコンソールの
-  `[kleia] grab ...` ログを教えてください。
+  `[muse-voice] grab ...` ログを教えてください。
 - パネル内の文字は英字のみ（内蔵5x7フォント）。日本語表示には
   フォント描画（stb_truetype等）の導入が必要です。
 - Museの姿は簡易アイコン表示です。アバター画像や3D表示は今後の課題。

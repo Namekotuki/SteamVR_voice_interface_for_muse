@@ -1,8 +1,8 @@
-#include "kleia/json.hpp"
+#include "muse_voice/json.hpp"
 #include <cctype>
 #include <cstdlib>
 
-namespace kleia {
+namespace muse_voice {
 
 const Json& Json::operator[](const std::string& key) const {
     static const Json kNull;
@@ -206,4 +206,4 @@ std::string jsonEscape(const std::string& s) {
     return out + "\"";
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

@@ -1,4 +1,4 @@
-#include "kleia/browser_adapter.hpp"
+#include "muse_voice/browser_adapter.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -8,8 +8,8 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
-#include "kleia/browser_launch.hpp"
-#include "kleia/json.hpp"
+#include "muse_voice/browser_launch.hpp"
+#include "muse_voice/json.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -26,7 +26,7 @@
 #include <unistd.h>
 #endif
 
-namespace kleia {
+namespace muse_voice {
 
 std::string BrowserStatus::summary() const {
     if (!error.empty() && !connected) return "ERROR: " + error;
@@ -277,7 +277,7 @@ function museName(){
         bs[i].textContent||'').replace(/\s+/g,' ').trim();
       var rm=raw.match(/^(?:talk to|talk with|chat with|call)\s+(.+)$/i);
       var name=cleanName(rm?rm[1]:m[1]);
-      // Strip trailing action words ("Kleia now", "Kleia - voice").
+      // Strip trailing action words ("MyMuse now", "MyMuse - voice").
       name=name.replace(/\s+(now|voice|chat|call)$/i,'');
       name=cleanName(name);
       if(name&&name.split(' ').length<=3) return [name,'talk-to'];
@@ -737,7 +737,7 @@ bool httpRequest(int port, const std::string& method,
                       "Connection: close\r\nContent-Length: 0\r\n\r\n";
     if (!sendAll(s, req)) {
         int e = lastSocketError();
-        std::printf("[kleia][adapter:browser] http %s 127.0.0.1:%d%s "
+        std::printf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
                     "send failed err=%d\n",
                     method.c_str(), port, path.c_str(), e);
         std::fflush(stdout);
@@ -776,7 +776,7 @@ bool httpRequest(int port, const std::string& method,
             reason = "CDP HTTP TIMEOUT";
         else if (recvError)
             reason = "CDP HTTP RESET";
-        std::printf("[kleia][adapter:browser] http %s 127.0.0.1:%d%s "
+        std::printf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
                     "failed: %s (recv err=%d, %zu bytes received, "
                     "closed=%d)\n",
                     method.c_str(), port, path.c_str(), reason,
@@ -786,7 +786,7 @@ bool httpRequest(int port, const std::string& method,
         return false;
     }
     if (status != 200 && status != 201) {
-        std::printf("[kleia][adapter:browser] http %s 127.0.0.1:%d%s "
+        std::printf("[muse-voice][adapter:browser] http %s 127.0.0.1:%d%s "
                     "-> HTTP %d\n",
                     method.c_str(), port, path.c_str(), status);
         std::fflush(stdout);
@@ -1064,7 +1064,7 @@ struct CdpClient {
         bool ok = call("Page.navigate",
                        "{\"url\":" + jsonEscape(url) + "}", root,
                        error);
-        std::printf("[kleia][adapter:browser] Page.navigate %s: %s\n",
+        std::printf("[muse-voice][adapter:browser] Page.navigate %s: %s\n",
                     url.c_str(), ok ? "ok" : error.c_str());
         std::fflush(stdout);
         return ok;
@@ -1097,7 +1097,7 @@ struct CdpClient {
                 if (parseJson(created, t))
                     wsUrl = t["webSocketDebuggerUrl"].asString();
             }
-            std::printf("[kleia][adapter:browser] /json/new on "
+            std::printf("[muse-voice][adapter:browser] /json/new on "
                         "port %d: %s\n",
                         port, wsUrl.empty() ? "failed" : "tab created");
             std::fflush(stdout);
@@ -1131,7 +1131,7 @@ struct CdpClient {
         sessionId.clear();
         if (!ws.connect(port, wsPathArg)) {
             error = "CDP WS FAILED";
-            std::printf("[kleia][adapter:browser] browser-level WS "
+            std::printf("[muse-voice][adapter:browser] browser-level WS "
                         "connect to 127.0.0.1:%d%s failed (if the "
                         "browser shows an Allow prompt for remote "
                         "debugging, approve it)\n",
@@ -1176,7 +1176,7 @@ struct CdpClient {
                 return false;
             }
             targetId = created["result"]["targetId"].asString();
-            std::printf("[kleia][adapter:browser] "
+            std::printf("[muse-voice][adapter:browser] "
                         "Target.createTarget: %s\n",
                         targetId.empty() ? "failed" : "tab created");
             std::fflush(stdout);
@@ -1201,7 +1201,7 @@ struct CdpClient {
             return false;
         }
         if (blank) navigateTo(url);
-        std::printf("[kleia][adapter:browser] attached via "
+        std::printf("[muse-voice][adapter:browser] attached via "
                     "browser-level WS on port %d (session %s)\n",
                     port, sessionId.c_str());
         std::fflush(stdout);
@@ -1320,7 +1320,7 @@ bool BrowserAdapter::relaunchBrowser() {
     // recovery profile if the normal one stays unreachable).
     relaunchRequested_ = true;
     cv_.notify_all();
-    std::printf("[kleia][adapter:browser] manual relaunch "
+    std::printf("[muse-voice][adapter:browser] manual relaunch "
                 "requested from settings UI\n");
     std::fflush(stdout);
     return true;
@@ -1370,7 +1370,7 @@ void BrowserAdapter::workerMain() {
     st.debugPort = browser.debugPort;
     if (!browser.found())
         st.error = browser.label() + " NOT FOUND";
-    std::printf("[kleia][adapter:browser] kind=%s resolved=%s "
+    std::printf("[muse-voice][adapter:browser] kind=%s resolved=%s "
                 "exe=%s profile=%s port=%d\n",
                 cfg_.kind.c_str(), browser.label().c_str(),
                 browser.found() ? browser.executable.c_str() : "(none)",
@@ -1409,7 +1409,7 @@ void BrowserAdapter::workerMain() {
     auto applyPageState = [&](const BrowserPageState& page,
                               const std::string& detail) {
         if (page.loginLikely != st.loginLikely) {
-            std::printf("[kleia][adapter:browser] %s\n",
+            std::printf("[muse-voice][adapter:browser] %s\n",
                         page.loginLikely
                             ? "login wait: sign in in the browser "
                               "window (polling slowed, input "
@@ -1429,7 +1429,7 @@ void BrowserAdapter::workerMain() {
         st.buttonsDiag = page.buttons;
         if (!page.museName.empty() &&
             page.museName != st.museName) {
-            std::printf("[kleia][adapter:browser] connected "
+            std::printf("[muse-voice][adapter:browser] connected "
                         "Muse name: %s (via %s)\n",
                         page.museName.c_str(),
                         page.museNameSource.c_str());
@@ -1447,7 +1447,7 @@ void BrowserAdapter::workerMain() {
             gate.onCallAppeared(cfg_.pttMode == "mute",
                                 cfg_.startMuted);
             muteAttempts = 0;
-            std::printf("[kleia][adapter:browser] call UI "
+            std::printf("[muse-voice][adapter:browser] call UI "
                         "appeared: end='%s' mute='%s' "
                         "unmute='%s' muted=%d known=%d "
                         "desiredMuted=%d\n",
@@ -1470,12 +1470,12 @@ void BrowserAdapter::workerMain() {
         if (page.inCall && !page.buttons.empty() &&
             page.buttons != lastButtonsLog) {
             lastButtonsLog = page.buttons;
-            std::printf("[kleia][adapter:browser] buttons: %s\n",
+            std::printf("[muse-voice][adapter:browser] buttons: %s\n",
                         page.buttons.c_str());
             std::fflush(stdout);
         }
         if (page.detail.rfind("not-found:", 0) == 0)
-            std::printf("[kleia][adapter:browser] %s; visible "
+            std::printf("[muse-voice][adapter:browser] %s; visible "
                         "buttons: %s\n",
                         page.detail.c_str(),
                         page.buttons.empty()
@@ -1492,7 +1492,7 @@ void BrowserAdapter::workerMain() {
         st.launchAttempts = 0;
         st.nextRetrySeconds = 0;
         if (!detail.empty())
-            std::printf("[kleia][adapter:browser] %s (inCall=%d "
+            std::printf("[muse-voice][adapter:browser] %s (inCall=%d "
                         "muted=%d login=%d)\n",
                         detail.c_str(), page.inCall ? 1 : 0,
                         page.muted ? 1 : 0, page.loginLikely ? 1 : 0);
@@ -1530,7 +1530,7 @@ void BrowserAdapter::workerMain() {
             setStatus(st);
             cdp.ws.close();
             nextConnectTry = std::chrono::steady_clock::now();
-            std::printf("[kleia][adapter:browser] action %s failed: "
+            std::printf("[muse-voice][adapter:browser] action %s failed: "
                         "%s\n",
                         action.c_str(), error.c_str());
             std::fflush(stdout);
@@ -1578,7 +1578,7 @@ void BrowserAdapter::workerMain() {
                 st.error == "PORT CLOSED") {
                 usingRecoveryProfile = true;
                 std::printf(
-                    "[kleia][adapter:browser] manual relaunch "
+                    "[muse-voice][adapter:browser] manual relaunch "
                     "with port still closed: switching to "
                     "recovery profile %s on port %d (sign-in "
                     "required)\n",
@@ -1655,7 +1655,7 @@ void BrowserAdapter::workerMain() {
                 int wsPort = recordedPort > 0 ? recordedPort
                                               : target.debugPort;
                 std::printf(
-                    "[kleia][adapter:browser] HTTP discovery "
+                    "[muse-voice][adapter:browser] HTTP discovery "
                     "failed (%s); trying browser-level WS from "
                     "DevToolsActivePort (port %d, path %s)\n",
                     error.c_str(), wsPort, recordedWsPath.c_str());
@@ -1666,7 +1666,7 @@ void BrowserAdapter::workerMain() {
                     connectedPort = wsPort;
                 } else {
                     std::printf(
-                        "[kleia][adapter:browser] browser-level "
+                        "[muse-voice][adapter:browser] browser-level "
                         "WS also failed: %s\n",
                         wsError.c_str());
                     std::fflush(stdout);
@@ -1688,7 +1688,7 @@ void BrowserAdapter::workerMain() {
                                    altError)) {
                         connectedPort = candidates[i];
                         std::printf(
-                            "[kleia][adapter:browser] adopted "
+                            "[muse-voice][adapter:browser] adopted "
                             "existing browser on port %d "
                             "(configured %d)\n",
                             connectedPort, target.debugPort);
@@ -1716,7 +1716,7 @@ void BrowserAdapter::workerMain() {
                 st.launchAttempts = 0;
                 st.nextRetrySeconds = 0;
                 setStatus(st);
-                std::printf("[kleia][adapter:browser] connected "
+                std::printf("[muse-voice][adapter:browser] connected "
                             "to %s on port %d\n",
                             browser.label().c_str(),
                             connectedPort);
@@ -1778,7 +1778,7 @@ void BrowserAdapter::workerMain() {
                     error == "PORT CLOSED") {
                     usingRecoveryProfile = true;
                     std::printf(
-                        "[kleia][adapter:browser] port %d stays "
+                        "[muse-voice][adapter:browser] port %d stays "
                         "closed after %d launches: profile is "
                         "likely held by a browser started without "
                         "a debug port. Switching to recovery "
@@ -1871,7 +1871,7 @@ void BrowserAdapter::workerMain() {
                                 ")";
                 }
                 std::printf(
-                    "[kleia][adapter:browser] connect failed: "
+                    "[muse-voice][adapter:browser] connect failed: "
                     "%s (try %d, launches %d, next in %ds) %s\n",
                     error.c_str(), connectFailures, launchAttempts,
                     st.nextRetrySeconds, st.detail.c_str());
@@ -1892,7 +1892,7 @@ void BrowserAdapter::workerMain() {
             // Login wait: never click anything on the sign-in page.
             // The in-page script guards this too; dropping here
             // also avoids a pointless CDP round-trip per press.
-            std::printf("[kleia][adapter:browser] event %s ignored: "
+            std::printf("[muse-voice][adapter:browser] event %s ignored: "
                         "waiting for login in the browser window\n",
                         toString(ev));
             std::fflush(stdout);
@@ -1909,7 +1909,7 @@ void BrowserAdapter::workerMain() {
                 muteAttempts = 0;
             st.desiredMutedKnown = gate.desiredKnown;
             st.desiredMuted = gate.desiredMuted;
-            std::printf("[kleia][adapter:browser] event %s "
+            std::printf("[muse-voice][adapter:browser] event %s "
                         "(inCall=%d muted=%d known=%d "
                         "desiredMuted=%s)\n",
                         toString(ev), st.inCall ? 1 : 0,
@@ -1942,7 +1942,7 @@ void BrowserAdapter::workerMain() {
                     break;
             }
         } else if (haveEvent) {
-            std::printf("[kleia][adapter:browser] event %s dropped: "
+            std::printf("[muse-voice][adapter:browser] event %s dropped: "
                         "browser not connected (%s)\n",
                         toString(ev), st.error.c_str());
             std::fflush(stdout);
@@ -1974,7 +1974,7 @@ void BrowserAdapter::workerMain() {
                     std::chrono::milliseconds(700)) {
                 lastMuteEnforce = now;
                 ++muteAttempts;
-                std::printf("[kleia][adapter:browser] enforcing "
+                std::printf("[muse-voice][adapter:browser] enforcing "
                             "%s (attempt %d, page muted=%d "
                             "known=%d)\n",
                             act == MuteAction::ClickMute ? "mute"
@@ -2008,4 +2008,4 @@ void BrowserAdapter::workerMain() {
     cdp.ws.close();
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

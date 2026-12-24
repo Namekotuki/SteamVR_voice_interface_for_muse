@@ -1,8 +1,8 @@
-#include "kleia/branding.hpp"
+#include "muse_voice/branding.hpp"
 #include <algorithm>
 #include <cctype>
 
-namespace kleia {
+namespace muse_voice {
 namespace {
 
 std::string lowerCopy(std::string s) {
@@ -75,7 +75,7 @@ std::string museNameFromPageTitle(const std::string& title) {
         std::string tail = lowerCopy(t.substr(pos + std::string(sep).size()));
         if (tail == "muse" || tail == "meta ai") {
             std::string head = sanitizeMuseName(t.substr(0, pos));
-            // "Chat with Kleia" / "Talk to Kleia" prefixes.
+            // "Chat with <name>" / "Talk to <name>" prefixes.
             std::string low = lowerCopy(head);
             for (const char* p : {"chat with ", "talk to ",
                                   "talk with ", "call "}) {
@@ -153,4 +153,4 @@ std::string asciiDisplayName(const std::string& name) {
     return out.empty() ? std::string("MUSE") : out;
 }
 
-}  // namespace kleia
+}  // namespace muse_voice

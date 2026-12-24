@@ -2,7 +2,7 @@
 # Usage:
 #   cmake -S . -B build-win64 \
 #     -DCMAKE_TOOLCHAIN_FILE=tools/toolchain-mingw64.cmake \
-#     -DKLEIA_OPENVR_DIR=/path/to/openvr
+#     -DMUSE_VOICE_OPENVR_DIR=/path/to/openvr
 #   cmake --build build-win64
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)

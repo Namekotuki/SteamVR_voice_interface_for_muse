@@ -1,0 +1,210 @@
+#pragma once
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include "muse_voice/naming.hpp"
+
+namespace muse_voice {
+
+// GitHub Releases based self-update (a15).
+//
+// Trust model: the release repository is PUBLIC, so the app needs
+// no credentials at all -- it reads
+//   GET https://api.github.com/repos/{owner}/{repo}/releases/latest
+// anonymously and downloads the zip asset over HTTPS. The user's
+// GitHub account link is only needed on the publishing side (the
+// assistant creating the repo / pushing code / publishing
+// releases), never on the app user's side. A private repository
+// would require embedding a token in the app, which is unsuitable
+// for distribution, so it is deliberately not supported.
+//
+// Safety: since a16 the official public repo is the default;
+// update_repo = off in the config file disables it completely.
+// Downloading and applying are separate explicit button presses
+// (auto-download is opt-in). The zip is verified against the
+// SHA-256 published with the release (GitHub asset digest, a
+// .sha256 asset, or a hash in the release notes) when one is
+// available, extracted with path-traversal checks into
+// <install>/updates/<tag>/, and only applied (with .update-old
+// backups of replaced binaries) when the user presses
+// APPLY + RESTART. The config file is
+// never overwritten.
+
+struct UpdateConfig {
+    // "owner/repo" of the PUBLIC GitHub repository publishing
+    // releases. Since a16 this defaults to the official public
+    // repository so in-app updates work out of the box; set
+    // update_repo to another owner/repo, or to "off"/empty in
+    // config handling, to change/disable it.
+    std::string repo = "Namekotuki/SteamVR_voice_interface_for_muse";
+    // Check once at startup (only when repo is set). The result is
+    // only shown in the settings UI; nothing downloads by itself
+    // unless autoDownload is also on.
+    bool checkOnStart = true;
+    // Download + verify + stage automatically when a newer release
+    // is found. Applying still needs the APPLY + RESTART button.
+    bool autoDownload = false;
+    // Asset name pattern ("*" wildcard) picking the Windows zip
+    // from the release assets. a20 releases ship only the
+    // project-name zip (see docs/github-update.md).
+    std::string assetPattern = defaultAssetPattern();
+};
+
+// ---- version labels -------------------------------------------------
+// Alpha labels "a<number>" (optionally "v"-prefixed, as in a git
+// tag) compare numerically. Dotted numeric labels ("1.2.3") also
+// parse, so a future non-alpha scheme keeps working. Anything else
+// is unparseable and never counts as newer.
+bool parseVersionLabel(const std::string& label, std::vector<int>& parts);
+// -1 / 0 / 1, or 2 when either side is unparseable.
+int compareVersionLabels(const std::string& a, const std::string& b);
+bool isNewerVersion(const std::string& current, const std::string& latest);
+
+// "owner/repo" with GitHub-legal characters only. This is also the
+// injection guard for building the API URL from config text.
+bool validRepoSlug(const std::string& slug);
+std::string githubLatestReleaseUrl(const std::string& repo);
+
+// ---- release parsing ------------------------------------------------
+struct ReleaseInfo {
+    std::string tag;          // e.g. "a15"
+    std::string name;         // release title
+    std::string htmlUrl;      // release page
+    bool draft = false;
+    bool prerelease = false;
+    std::string assetName;    // chosen zip asset
+    std::string assetUrl;     // browser_download_url (HTTPS)
+    uint64_t assetSize = 0;
+    // Expected SHA-256 of the zip, lowercase hex, when the release
+    // provides one (asset digest / notes). Empty = not published.
+    std::string sha256;
+    // Optional "<asset>.sha256" style checksum asset to fetch when
+    // no digest/notes hash was found.
+    std::string checksumAssetName;
+    std::string checksumAssetUrl;
+};
+
+// Parses a GitHub "latest release" API response and picks the
+// asset matching assetPattern ("*" wildcard, case-insensitive).
+// Returns false with a short reason in `error` (no matching asset,
+// draft, malformed JSON, non-HTTPS asset URL, ...).
+bool parseGitHubReleaseJson(const std::string& jsonText,
+                            const std::string& assetPattern,
+                            ReleaseInfo& out, std::string& error);
+
+// Parses a GitHub "list releases" response (JSON array) and picks
+// the highest version tag that has a matching asset. Needed
+// because /releases/latest skips prereleases, and alpha builds
+// are naturally published as prereleases.
+bool parseGitHubReleaseListJson(const std::string& jsonText,
+                                const std::string& assetPattern,
+                                ReleaseInfo& out, std::string& error);
+
+// Finds a SHA-256 hex digest in free text (release notes or a
+// .sha256 file). Prefers a hash on a line mentioning assetName,
+// then one labelled SHA256, then a lone 64-hex token.
+std::string extractSha256FromText(const std::string& text,
+                                  const std::string& assetName);
+std::string sha256Hex(const uint8_t* data, size_t size);
+bool sha256FileHex(const std::string& path, std::string& hexOut);
+
+// ---- zip staging / applying -----------------------------------------
+// A zip entry is safe when it is relative, has no ".." component,
+// no drive/absolute prefix and no backslash trickery.
+bool isSafeZipEntryPath(const std::string& path);
+
+// Extracts a zip (stored + deflate entries, CRC-32 verified) into
+// destDir with traversal and size limits. When the zip contains a
+// single top-level folder (our release zips do), rootDir is that
+// folder; otherwise rootDir is destDir itself.
+bool extractZipToStaging(const std::string& zipPath,
+                         const std::string& destDir, std::string& rootDir,
+                         std::string& error);
+
+// Copies a staged release tree over the install directory.
+// The config file (steamvr-voice-interface-for-muse.cfg) and
+// the updates/ staging area are never touched.
+// Files that cannot be overwritten in place (the running exe and
+// loaded DLLs on Windows) are renamed to "<name>.update-old" first
+// and left behind as a manual rollback. On failure, already
+// replaced files are restored from their backups when possible.
+bool applyStagedUpdate(const std::string& installDir,
+                       const std::string& stagedRoot, std::string& error);
+
+// Launches the (new) executable detached, so this process can exit.
+bool relaunchExecutable(const std::string& exePath, std::string& error);
+
+// ---- manager ---------------------------------------------------------
+enum class UpdateState {
+    Disabled,         // update_repo not set: updater does nothing
+    Idle,             // configured, not checked yet
+    Checking,
+    UpToDate,
+    UpdateAvailable,  // newer release found, not downloaded
+    Downloading,      // download / verify / extract in progress
+    ReadyToApply,     // staged + verified, waiting for the button
+    Applying,
+    Error
+};
+
+struct UpdateStatus {
+    UpdateState state = UpdateState::Disabled;
+    std::string currentVersion;
+    std::string latestVersion;  // tag of the found release
+    std::string message;        // short ASCII line for the UI/log
+    uint64_t downloadedBytes = 0;
+    uint64_t totalBytes = 0;
+    bool shaVerified = false;
+    std::string stagedRoot;  // when ReadyToApply
+};
+
+class UpdateManager {
+public:
+    UpdateManager() = default;
+    ~UpdateManager();
+    UpdateManager(const UpdateManager&) = delete;
+    UpdateManager& operator=(const UpdateManager&) = delete;
+
+    // installDir is the folder containing the executable (staging
+    // goes to installDir/updates/<tag>/).
+    void init(const UpdateConfig& cfg, const std::string& currentVersion,
+              const std::string& installDir);
+    bool enabled() const { return enabled_; }
+    UpdateStatus status() const;
+    // Short ASCII lines for the settings UI.
+    std::string statusLine() const;
+    std::string buttonLabel() const;
+
+    // Async actions (no-ops in states where they make no sense).
+    void checkAsync();
+    void downloadAsync();
+    // The one dashboard button: CHECK -> DOWNLOAD -> APPLY+RESTART
+    // depending on state. Returns true when the caller should now
+    // apply + relaunch + exit (state was ReadyToApply and applying
+    // succeeded); the staged tree has then been copied over the
+    // install directory already.
+    bool pressButton(std::string& error);
+
+    // Synchronous check for the --check-update CLI.
+    UpdateStatus checkSync();
+
+private:
+    void setStatus(UpdateState state, const std::string& message);
+    void workerCheck();
+    void workerDownload();
+    void joinWorker();
+
+    UpdateConfig cfg_;
+    std::string currentVersion_;
+    std::string installDir_;
+    bool enabled_ = false;
+    mutable std::mutex mutex_;
+    UpdateStatus status_;
+    ReleaseInfo release_;
+    bool haveRelease_ = false;
+    std::thread worker_;
+};
+
+}  // namespace muse_voice

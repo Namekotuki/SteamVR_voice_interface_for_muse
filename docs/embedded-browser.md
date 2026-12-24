@@ -45,7 +45,7 @@
   ミュートゲートをCDP方式と共有できる。ただし
   `ExecuteScript` はPromiseを待たないので、クリック後に
   ページ更新を待つ既存JSの結果は
-  `window.__kleiaResult` 経由でポーリング取得する
+  `window.__museVoiceResult` 経由でポーリング取得する
   （`buildEmbeddedActionJs`）。
 - マイク許可は `PermissionRequested` イベントで制御。
   既定はランタイムの許可プロンプトを内蔵ウィンドウに出す。
@@ -59,7 +59,7 @@
   「ローカルの他プロセスが専用プロファイルを操作できる」
   注意点が消える。
 - プロファイルは専用
-  （`%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\embedded-profile`（a18改名。旧 `KleiaVROverlay` フォルダは初回使用時に自動移動））。
+  （`%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\embedded-profile`。a19以前のプロファイルは移行されません）。
   Edge側のログインは引き継がれないため、初回は内蔵
   ウィンドウで再ログイン＋マイク許可が必要。
 - MinGWクロスコンパイル: SDKヘッダ `WebView2.h` は
@@ -144,5 +144,5 @@ muteボタンを押すのと全く同じ動作になる。
 - コントローラー操作（開始／終了／PTT／ミュート）が
   内蔵ページへ反映されるか。特にmuteボタン探索が
   CDP方式と同じラベルで当たるか（コンソールの
-  `[kleia][adapter:embedded] buttons:` ログで確認可能）。
+  `[muse-voice][adapter:embedded] buttons:` ログで確認可能）。
 - ウィンドウを閉じ（隠し）た状態で通話が継続するか。

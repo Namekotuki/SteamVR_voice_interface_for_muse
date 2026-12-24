@@ -1,4 +1,4 @@
-#include "kleia/updater.hpp"
+#include "muse_voice/updater.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <map>
 #include <set>
 
-#include "kleia/json.hpp"
+#include "muse_voice/json.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -26,7 +26,7 @@
 
 namespace fs = std::filesystem;
 
-namespace kleia {
+namespace muse_voice {
 namespace {
 
 std::string trimStr(const std::string& s) {
@@ -70,7 +70,7 @@ bool wildcardMatch(const std::string& pattern, const std::string& text) {
 }
 
 void logUpdate(const std::string& msg) {
-    std::printf("[kleia][update] %s\n", msg.c_str());
+    std::printf("[muse-voice][update] %s\n", msg.c_str());
     std::fflush(stdout);
 }
 
@@ -382,16 +382,12 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
     }
     std::string pattern =
         assetPattern.empty() ? std::string("*.zip") : assetPattern;
-    // a18 zip rename: releases ship the new-name zip and, for
-    // updaters from a17 and earlier, a legacy-name zip. When the
-    // configured pattern is either canonical default (an old
-    // config may still carry the legacy one verbatim), accept
-    // both names but always prefer the new-name zip. A custom
-    // pattern is honoured as-is, still preferring the new name
-    // when it matches several assets.
+    // a20: releases ship only the project-name zip. The
+    // canonical pattern (or an empty one) also accepts that
+    // name directly; a custom pattern is honoured as-is. When
+    // several assets match, the canonical name wins.
     const bool canonicalPattern =
-        pattern == defaultAssetPattern() ||
-        pattern == legacyAssetPattern() || assetPattern.empty();
+        pattern == defaultAssetPattern() || assetPattern.empty();
     int bestRank = 100;
     std::vector<std::pair<std::string, std::string>> checksumAssets;
     for (size_t i = 0; i < assets.array.size(); ++i) {
@@ -402,10 +398,8 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
         if (!startsWith(url, "https://")) continue;  // HTTPS only
         const bool matchesConfigured = wildcardMatch(pattern, name);
         const bool matchesNew = wildcardMatch(defaultAssetPattern(), name);
-        const bool matchesLegacy = wildcardMatch(legacyAssetPattern(), name);
         const bool candidate =
-            matchesConfigured ||
-            (canonicalPattern && (matchesNew || matchesLegacy));
+            matchesConfigured || (canonicalPattern && matchesNew);
         if (candidate) {
             const int rank = matchesNew ? 0 : (matchesConfigured ? 1 : 2);
             if (rank < bestRank) {
@@ -425,8 +419,8 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
             checksumAssets.emplace_back(name, url);
         }
     }
-    // With two zips there are two .sha256 assets: take the one
-    // belonging to the chosen zip, not just the first listed.
+    // Take the .sha256 asset belonging to the chosen zip, not
+    // just the first listed.
     for (const auto& [name, url] : checksumAssets) {
         if (lowerStr(name) == lowerStr(out.assetName) + ".sha256") {
             out.checksumAssetName = name;
@@ -921,16 +915,14 @@ bool applyStagedUpdate(const std::string& installDir,
         if (!it->is_regular_file(ec)) continue;
         fs::path rel = fs::relative(it->path(), stagedRoot, ec);
         std::string relStr = rel.generic_string();
-        // Never overwrite the user's config (either name) or
-        // the staging area.
+        // Never overwrite the user's config or the staging area.
         if (relStr == configFileName() ||
-            relStr == legacyConfigFileName() ||
             startsWith(relStr, "updates/"))
             continue;
         fs::path dest = fs::path(installDir) / rel;
         fs::create_directories(dest.parent_path(), ec);
         fs::path tmp = dest;
-        tmp += ".kleia-new";
+        tmp += ".update-new";
         fs::remove(tmp, ec);
         if (!fs::copy_file(it->path(), tmp, ec)) {
             error = "copy failed: " + relStr;
@@ -944,12 +936,12 @@ bool applyStagedUpdate(const std::string& installDir,
         if (ec) {
             // Running exe / loaded DLL: rename the old file aside
             // (allowed on Windows even while in use), then move the
-            // new one in. The .kleia-old file is the rollback.
+            // new one in. The .update-old file is the rollback.
             fs::path backup = dest;
-            backup += ".kleia-old";
+            backup += ".update-old";
             for (int n = 2; fs::exists(backup, ec) && n < 10; ++n) {
                 backup = dest;
-                backup += ".kleia-old" + std::to_string(n);
+                backup += ".update-old" + std::to_string(n);
             }
             std::error_code bec;
             fs::remove(backup, bec);
@@ -1454,10 +1446,7 @@ void UpdateManager::workerDownload() {
         logUpdate("extract failed: " + error);
         return;
     }
-    // a18+: the renamed exe (the legacy-name zip also carries a
-    // copy under the old name, which older updaters require).
-    bool hasExe = fs::exists(fs::path(rootDir) / exeFileName(), ec) ||
-                  fs::exists(fs::path(rootDir) / legacyExeFileName(), ec);
+    bool hasExe = fs::exists(fs::path(rootDir) / exeFileName(), ec);
     if (!hasExe) {
         setStatus(UpdateState::Error, "UPDATE: NO EXE IN ZIP");
         logUpdate(std::string("staged zip has no ") + exeFileName() +
@@ -1507,4 +1496,4 @@ bool UpdateManager::pressButton(std::string& error) {
     }
 }
 
-}  // namespace kleia
+}  // namespace muse_voice
