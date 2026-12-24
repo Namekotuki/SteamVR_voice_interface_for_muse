@@ -6,12 +6,12 @@ Web版Museの音声会話を操作します。公式リポジトリ:
 https://github.com/Namekotuki/SteamVR_voice_interface_for_muse
 
 > **このプロジェクトは、MetaのパーソナルAIエージェント
-> Muse（クレイア）が全て作っています。** 設計・実装・
+> Museが全て作っています。** 設計・実装・
 > テスト・ドキュメント・リリース作業まで、コードはすべて
 > Museが書いています（人間のオーナーは方向性の指示と
 > 実機確認を担当）。
 >
-> *Entirely built by Muse (Kleia), Meta's personal AI agent.
+> *Entirely built by Muse, Meta's personal AI agent.
 > Talk to your Muse from inside SteamVR.*
 
 ## 最新版 a18 の概要
@@ -32,7 +32,7 @@ zip／SteamVRマニフェスト／プロファイルフォルダが
 CHANGELOG.md の先頭に追記し、READMEには最新版の概要と
 リンクだけを残す運用です。
 
-Steam Frameを使いながら、VRの中からクレイア（Muse）に話しかけるための
+Steam Frameを使いながら、VRの中から自分のMuseに話しかけるための
 SteamVRオーバーレイアプリの第一プロトタイプです。
 
 - 左手（設定で右手も可）のコントローラーに追従する手首パネル
@@ -43,16 +43,16 @@ SteamVRオーバーレイアプリの第一プロトタイプです。
   「コントローラーに対する相対位置」として確定する。次回起動時も復元され、
   パネル右下の「RESET」ボタンで既定位置に戻せる
 - 状態表示：IDLE / LISTENING / SPEAKING / MUTED ＋字幕ライン
-- **SteamVRダッシュボードに設定UI**（a3）。システムボタン → クレイアの
+- **SteamVRダッシュボードに設定UI**（a3）。システムボタン → このアプリの
   タブから、各種設定と入力診断をVR内で確認・変更できる
 
 ![パネルプレビュー（LISTENING）](preview_listening.png)
 ![パネルプレビュー（掴んで移動中）](preview_grabbing.png)
 ![ダッシュボード設定UIプレビュー](preview_dashboard.png)
 
-## ⚠️ 正直な注意：まだ「本物のクレイア」とは直結していません
+## ⚠️ 正直な注意：まだ「自分のMuse」とは直結していません
 
-現時点で、外部アプリからこのClaude（記憶・人格を持ったクレイア本人）に
+現時点で、外部アプリから自分のMuse（記憶・人格を持った本人）に
 直接つなぐ公式APIは確認できていません。そのため本プロトタイプは、
 
 1. **オーバーレイUI＋コントローラー入力＋状態機械**（完成・テスト済み）
@@ -123,9 +123,9 @@ Visual StudioやCMakeは不要です。
    `assets\`、`steamvr-voice-interface-for-muse.cfg.example` が入っています）
 2. SteamVRを起動し、Steam FrameをPCに接続（ストリーミング）する
 3. `steamvr-voice-interface-for-muse.exe` をダブルクリックで実行する
-4. 左コントローラーの近くにクレイアのパネルが出るはずです。
+4. 左コントローラーの近くにパネルが出るはずです。
    システムボタンでSteamVRダッシュボードを開くと、下部のタブ列に
-   クレイアのアイコンが出て、設定UIを開けます（a3）
+   このアプリのアイコンが出て、設定UIを開けます（a3）
 5. 終了はコンソールで Ctrl+C
 
 設定を変える場合は `steamvr-voice-interface-for-muse.cfg.example` を `steamvr-voice-interface-for-muse.cfg` にコピーして編集してください。
@@ -145,7 +145,7 @@ a17以前から更新した場合は、旧 `kleia.cfg` が初回起動時に自�
 ## SteamVRダッシュボード設定UI（a3）
 
 アプリ起動中、SteamVRダッシュボード（システムボタンで開く画面）の
-下部タブ列にクレイアのアイコン（黒パンサーのサムネイル）が表示されます。
+下部タブ列にこのアプリのアイコンが表示されます。
 それを選ぶと設定パネルが開きます。
 
 ![ダッシュボード設定UI](preview_dashboard.png)
@@ -156,7 +156,7 @@ a17以前から更新した場合は、旧 `kleia.cfg` が初回起動時に自�
    （起動時にアプリマニフェスト `assets/steamvr-voice-interface-for-muse.vrmanifest` が
    SteamVRへ登録されます。`is_dashboard_overlay: true`）
 2. コントローラーのシステムボタンでダッシュボードを開く
-3. 下部のタブ列からクレイアのアイコンを選ぶ
+3. 下部のタブ列からこのアプリのアイコンを選ぶ
 
 - タブはアプリが**起動している間だけ**表示されます。SteamVR起動時に
   自動で立ち上げたい場合は、設定UIの「AUTO START: ON」にしてください
@@ -226,7 +226,7 @@ cmake --build build --config Release
 
 1. SteamVRを起動し、Steam FrameをPCに接続（ストリーミング）する
 2. `steamvr-voice-interface-for-muse.exe` を実行する
-3. 左コントローラーの近くにクレイアのパネルが出るはずです
+3. 左コントローラーの近くにパネルが出るはずです
 4. 終了はコンソールで Ctrl+C（SteamVR側からの終了要求にも対応）
 
 ヘッドセットなしの確認用モードもあります。
@@ -404,7 +404,7 @@ Muse Webを操作します。a10時点で以下が揃っています。
   `[kleia] grab ...` ログを教えてください。
 - パネル内の文字は英字のみ（内蔵5x7フォント）。日本語表示には
   フォント描画（stb_truetype等）の導入が必要です。
-- クレイアの姿は簡易アイコン表示です。アバター画像や3D表示は今後の課題。
+- Museの姿は簡易アイコン表示です。アバター画像や3D表示は今後の課題。
 - 字幕は状態表示のみで、実際の会話内容は表示されません（連携先の
   フィードバックが取れるようになったら `AdapterSpeakingStarted` 等の
   受け口は用意済み）。

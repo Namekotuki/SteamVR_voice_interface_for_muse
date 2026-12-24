@@ -1,7 +1,7 @@
 # パッチノート（CHANGELOG）
 
 SteamVR Voice Interface for Muse の変更履歴です。新しい版が上です。
-このプロジェクトは、MetaのパーソナルAIエージェント Muse（クレイア）が
+このプロジェクトは、MetaのパーソナルAIエージェント Museが
 全て作っています。
 
 **運用**: 新しいバージョンを出すときは、このファイルの先頭
@@ -95,14 +95,14 @@ SteamVR自動起動がそのまま効くか、(4) バインディングが
   `browser_name_selector` で指定した要素 ＞
   「talk to <名前>」形式のボタンラベル ＞ ページタイトル
   （`<名前> | Muse` 等）の保守的な判定で、取得できれば
-  手首パネルのタイトル（例: `KLEIA`）とダッシュボード
-  副題（`CONNECTED: KLEIA`）、「TALK TO <名前>」表示に
+  手首パネルのタイトル（例: `MYMUSE`）とダッシュボード
+  副題（`CONNECTED: MYMUSE`）、「TALK TO <名前>」表示に
   反映されます。取得元はコンソールの
   `connected Muse name: ... (via ...)` ログで確認できます。
   ストレージやアカウント情報は読みません（表示ラベルと
   タイトルのみ）。ログイン画面では従来通り一切触りません。
 - 取得できない場合は `Muse` 表示にフォールバックします。
-  `kleia.cfg` の `display_name = Kleia` のように明示指定
+  `kleia.cfg` の `display_name = MyMuse` のように明示指定
   すれば検出より優先されます（`auto`/空 = 検出）。
   `browser_detect_name = false` で検出自体を止められます。
   パネルは英字フォントのため、日本語だけの名前はパネル
@@ -142,7 +142,7 @@ GitHub Web UI側の作業です（詳細は `docs/github-update.md`）。
   公開リポジトリのReleasesは認証なしで読めるので、
   アプリ利用者側にアカウントもトークンも不要です。
   連携をいただければ、リポジトリ作成・コードpush・
-  リリース公開は私（クレイア）が代行できます。
+  リリース公開はMuseが代行できます。
 - **プライベートリポジトリは配布に不向き**です（トークン埋め込みが
   必要になるため非対応）。公開リポジトリ前提です。
 
@@ -666,9 +666,9 @@ SteamVRの開発者設定「Enable global input from overlays (Experimental)」
 
 ## a3 追加（SteamVRダッシュボード設定UI）
 アプリをSteamVR上に正式に
-乗せ、`CreateDashboardOverlay` でSteamVRダッシュボード内にクレイアの
+乗せ、`CreateDashboardOverlay` でSteamVRダッシュボード内にこのアプリの
 設定パネルを表示できるようにしました。システムボタンでダッシュボードを
-開き、下部のタブ列からクレイアのアイコン（黒パンサー）を選ぶと設定UIが
+開き、下部のタブ列からこのアプリのアイコンを選ぶと設定UIが
 出ます。会話の開始/終了・ミュート、アダプタ切替（logging/hotkey）、
 左右どちらの手に付けるか、パネルサイズ、配置リセット、手首パネルの
 表示/非表示、SteamVR起動時の自動起動をVR内から変更でき、変更は即時反映

@@ -30,7 +30,7 @@ adapter = logging
 # detect it from the Muse web page (browser/embedded adapters;
 # e.g. a "talk to <name>" button or the page title), falling
 # back to "Muse". Set a name to always show that instead:
-# display_name = Kleia
+# display_name = MyMuse
 display_name = auto
 # Page element whose text is your Muse's name, if detection
 # misses it (CSS selector). browser_detect_name = false turns
