@@ -1,5 +1,6 @@
 // Headless unit tests for the platform-independent core.
 // No test framework dependency: plain asserts with a summary + exit code.
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -13,6 +14,7 @@
 #include "kleia/dashboard.hpp"
 #include "kleia/embedded_adapter.hpp"
 #include "kleia/legacy_input.hpp"
+#include "kleia/naming.hpp"
 #include "kleia/panel.hpp"
 #include "kleia/placement.hpp"
 #include <cmath>
@@ -1453,6 +1455,182 @@ static void testUpdater() {
     CHECK(dash.render(v));
 }
 
+
+static void testNamingMigration() {
+    // a18: user-visible names follow the project name; the
+    // SteamVR app_key stays (bindings/auto-launch are keyed by it).
+    CHECK(std::string(appBaseName()) ==
+          "steamvr-voice-interface-for-muse");
+    CHECK(std::string(configFileName()) ==
+          "steamvr-voice-interface-for-muse.cfg");
+    CHECK(std::string(defaultAssetPattern()) ==
+          "steamvr-voice-interface-for-muse-win64-*.zip");
+    CHECK(std::string(steamVrAppKey()) == "com.kleia.vr-overlay");
+    CHECK(std::string(manifestRelPath(false)) ==
+          "assets/steamvr-voice-interface-for-muse.vrmanifest");
+    CHECK(std::string(manifestRelPath(true)) ==
+          "assets/steamvr-voice-interface-for-muse-legacy.vrmanifest");
+
+    // Legacy exe forwarding decision.
+    CHECK(shouldForwardLegacyExe(legacyExeFileName(), true));
+    CHECK(!shouldForwardLegacyExe(legacyExeFileName(), false));
+    CHECK(!shouldForwardLegacyExe(exeFileName(), true));
+    std::string upper = legacyExeFileName();
+    for (char& c : upper) c = (char)std::toupper((unsigned char)c);
+    CHECK(shouldForwardLegacyExe(upper, true));
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string base = "kleia_test_naming";
+    fs::remove_all(base, ec);
+    auto writeFile = [](const std::string& path, const std::string& text) {
+        fs::create_directories(fs::path(path).parent_path());
+        std::ofstream out(path);
+        out << text;
+    };
+    auto readFile = [](const std::string& path) {
+        std::ifstream in(path);
+        return std::string((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    };
+
+    // No config anywhere: new name next to the exe.
+    fs::create_directories(base + "/exe");
+    fs::create_directories(base + "/cwd");
+    ResolvedConfigPath r =
+        resolveConfigPath(base + "/exe", base + "/cwd");
+    CHECK(r.path == base + "/exe/" + configFileName());
+    CHECK(r.migratedFrom.empty());
+
+    // Legacy config next to the exe: copied to the new name,
+    // legacy file kept, content preserved.
+    writeFile(base + "/exe/kleia.cfg", "adapter = embedded\n");
+    r = resolveConfigPath(base + "/exe", base + "/cwd");
+    CHECK(r.path == base + "/exe/" + configFileName());
+    CHECK(r.migratedFrom == base + "/exe/kleia.cfg");
+    CHECK(readFile(r.path) == "adapter = embedded\n");
+    CHECK(fs::exists(base + "/exe/kleia.cfg"));
+
+    // New config present: it wins, no re-migration over it.
+    writeFile(base + "/exe/" + configFileName(), "adapter = browser\n");
+    r = resolveConfigPath(base + "/exe", base + "/cwd");
+    CHECK(r.path == base + "/exe/" + configFileName());
+    CHECK(r.migratedFrom.empty());
+    CHECK(readFile(r.path) == "adapter = browser\n");
+
+    // Legacy config only in the CWD: migrated there.
+    fs::remove_all(base + "/exe", ec);
+    fs::create_directories(base + "/exe");
+    writeFile(base + "/cwd/kleia.cfg", "hand = right\n");
+    r = resolveConfigPath(base + "/exe", base + "/cwd");
+    CHECK(r.path == base + "/cwd/" + configFileName());
+    CHECK(readFile(r.path) == "hand = right\n");
+
+    // Profile folder migration: legacy tree moves wholesale.
+    writeFile(base + "/legacy/browser-profile/Cookies", "login");
+    std::string used = migrateAppDataBaseDir(base + "/newdata",
+                                             base + "/legacy");
+    CHECK(used == base + "/newdata");
+    CHECK(readFile(base + "/newdata/browser-profile/Cookies") == "login");
+    CHECK(!fs::exists(base + "/legacy"));
+
+    // Non-empty new folder wins; legacy is left untouched.
+    writeFile(base + "/legacy2/browser-profile/Cookies", "old");
+    used = migrateAppDataBaseDir(base + "/newdata", base + "/legacy2");
+    CHECK(used == base + "/newdata");
+    CHECK(fs::exists(base + "/legacy2/browser-profile/Cookies"));
+
+    // Empty new folder does not orphan the legacy profile.
+    fs::create_directories(base + "/emptynew");
+    used = migrateAppDataBaseDir(base + "/emptynew", base + "/legacy2");
+    CHECK(used == base + "/emptynew");
+    CHECK(readFile(base + "/emptynew/browser-profile/Cookies") == "old");
+
+    // Neither exists: new path, nothing created.
+    used = migrateAppDataBaseDir(base + "/fresh", base + "/missing");
+    CHECK(used == base + "/fresh");
+    CHECK(!fs::exists(base + "/fresh"));
+
+    // Apply never overwrites either config name.
+    writeFile(base + "/install/" + configFileName(), "adapter = embedded\n");
+    writeFile(base + "/install/kleia.cfg", "adapter = hotkey\n");
+    writeFile(base + "/staged/" + configFileName(), "adapter = logging\n");
+    writeFile(base + "/staged/kleia.cfg", "adapter = logging\n");
+    writeFile(base + "/staged/" + exeFileName(), "new exe");
+    std::string err;
+    CHECK(applyStagedUpdate(base + "/install", base + "/staged", err));
+    CHECK(readFile(base + "/install/" + configFileName()) ==
+          "adapter = embedded\n");
+    CHECK(readFile(base + "/install/kleia.cfg") == "adapter = hotkey\n");
+    CHECK(readFile(base + "/install/" + exeFileName()) == "new exe");
+    fs::remove_all(base, ec);
+
+    // Config: the old default asset pattern is upgraded, a
+    // custom pattern is preserved, the default is the new name.
+    CHECK(defaultConfig().update.assetPattern == defaultAssetPattern());
+    const char* path = "kleia_test_naming.cfg";
+    {
+        std::FILE* f = std::fopen(path, "w");
+        std::fprintf(f, "update_asset_pattern = %s\n",
+                     legacyAssetPattern());
+        std::fclose(f);
+    }
+    Config cfg;
+    CHECK(loadConfig(path, cfg, err));
+    CHECK(cfg.update.assetPattern == defaultAssetPattern());
+    {
+        std::FILE* f = std::fopen(path, "w");
+        std::fputs("update_asset_pattern = my-*-win64.zip\n", f);
+        std::fclose(f);
+    }
+    CHECK(loadConfig(path, cfg, err));
+    CHECK(cfg.update.assetPattern == "my-*-win64.zip");
+    std::remove(path);
+
+    // Release parsing with both zips attached (legacy listed
+    // first): every canonical/custom pattern that can see both
+    // picks the new-name zip and its own .sha256 asset.
+    auto assetJson = [](const std::string& name) {
+        return std::string("{\"name\":\"") + name +
+               "\",\"size\":10,\"browser_download_url\":"
+               "\"https://github.com/o/r/releases/download/a18/" +
+               name + "\"}";
+    };
+    std::string dual =
+        "{\"tag_name\":\"a18\",\"draft\":false,\"prerelease\":true,"
+        "\"body\":\"notes\",\"assets\":[" +
+        assetJson("kleia-vr-overlay-win64-a18.zip") + "," +
+        assetJson("kleia-vr-overlay-win64-a18.zip.sha256") + "," +
+        assetJson("steamvr-voice-interface-for-muse-win64-a18.zip") +
+        "," +
+        assetJson(
+            "steamvr-voice-interface-for-muse-win64-a18.zip.sha256") +
+        "]}";
+    ReleaseInfo info;
+    for (const char* pattern :
+         {defaultAssetPattern(), legacyAssetPattern(), "",
+          "*-win64-*.zip"}) {
+        CHECK(parseGitHubReleaseJson(dual, pattern, info, err));
+        CHECK(info.assetName ==
+              "steamvr-voice-interface-for-muse-win64-a18.zip");
+        CHECK(info.checksumAssetName ==
+              "steamvr-voice-interface-for-muse-win64-a18.zip.sha256");
+    }
+    // Legacy-only release still updates an a18 install, and a
+    // custom pattern naming only the legacy zip is honoured.
+    std::string legacyOnly =
+        "{\"tag_name\":\"a18\",\"draft\":false,\"body\":\"\","
+        "\"assets\":[" +
+        assetJson("kleia-vr-overlay-win64-a18.zip") + "]}";
+    CHECK(parseGitHubReleaseJson(legacyOnly, defaultAssetPattern(),
+                                 info, err));
+    CHECK(info.assetName == "kleia-vr-overlay-win64-a18.zip");
+    CHECK(parseGitHubReleaseJson(dual, "kleia-*.zip", info, err));
+    CHECK(info.assetName == "kleia-vr-overlay-win64-a18.zip");
+    CHECK(info.checksumAssetName ==
+          "kleia-vr-overlay-win64-a18.zip.sha256");
+}
+
 static void testBranding() {
     // a17: project name + connected-Muse display name.
     CHECK(std::string(appName()) ==
@@ -1560,7 +1738,8 @@ int main() {
     testBrowserLaunch();
     testEmbeddedAdapter();
     testUpdater();
+    testNamingMigration();
     testBranding();
-    std::printf("[kleia_tests] %d checks, %d failures\n", checks, failures);
+    std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

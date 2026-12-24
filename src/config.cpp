@@ -51,7 +51,7 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         // a7: the config key was renamed from input_mode to
         // button_input_mode. a5 defaulted to legacy polling, which
         // never delivered buttons on Steam Frame (RAW stayed OFF),
-        // and an a5 kleia.cfg carried "input_mode = legacy" into
+        // and an a5 config carried "input_mode = legacy" into
         // a6, silently keeping the broken mode. The old key is
         // therefore ignored on purpose; only an explicit new key
         // (written by the dashboard toggle) selects legacy.
@@ -140,8 +140,20 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.update.checkOnStart = (val == "true" || val == "1");
         else if (key == "update_auto_download")
             cfg.update.autoDownload = (val == "true" || val == "1");
-        else if (key == "update_asset_pattern")
-            cfg.update.assetPattern = val;
+        else if (key == "update_asset_pattern") {
+            // a18 zip rename: a config copied from an old example
+            // still names the legacy zip. That exact value was
+            // the old default, so upgrade it; any other pattern
+            // is the user's own and stays untouched.
+            if (val == legacyAssetPattern()) {
+                cfg.update.assetPattern = defaultAssetPattern();
+                std::printf("[kleia][config] update_asset_pattern "
+                            "upgraded to %s (a18 rename)\n",
+                            defaultAssetPattern());
+            } else {
+                cfg.update.assetPattern = val;
+            }
+        }
         else if (key == "hand") cfg.hand = val;
         else if (key == "panel_width_meters") cfg.panelWidthMeters = std::stof(val);
         else if (key == "offset_x") cfg.offsetX = std::stof(val);

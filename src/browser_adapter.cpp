@@ -254,7 +254,7 @@ function museName(){
   //  2. a "talk to <name>" / "chat with <name>" control label.
   //  3. page title "<name> | Muse" style patterns.
   // Anything else reports no name and the UI falls back to
-  // "Muse" (or display_name from kleia.cfg). No storage, cookies
+  // "Muse" (or display_name from the config file). No storage, cookies
   // or account data are read; only visible labels/title.
   if(!SEL.detectName) return ['',''];
   if(SEL.name){
@@ -438,7 +438,7 @@ MuteAction muteGateAction(const MuteGate& gate, bool inCall,
     // clicks would toggle the mic back and forth forever. Three
     // verified attempts (state readable but still wrong) or one
     // unverifiable attempt (clicked, state unreadable) is enough;
-    // the button-label log then shows what to fix in kleia.cfg.
+    // the button-label log then shows what to fix in the config file.
     int cap = mutedKnown ? 3 : 1;
     if (attempts >= cap) return MuteAction::None;
     return gate.desiredMuted ? MuteAction::ClickMute
@@ -875,7 +875,7 @@ public:
         close();
         sock_ = connectLoopback(port, 5000);
         if (sock_ == kBadSocket) return false;
-        std::string key = base64("kleia-vr-overlay");
+        std::string key = base64("steamvr-voice-interface-for-muse");
         std::string req =
             "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" +
             std::to_string(port) +
@@ -1466,7 +1466,7 @@ void BrowserAdapter::workerMain() {
         prevInCall = page.inCall;
         // Log the visible button labels whenever they change
         // during a call: this is the evidence needed to fix mute
-        // patterns/selectors in kleia.cfg if lookup fails.
+        // patterns/selectors in the config file if lookup fails.
         if (page.inCall && !page.buttons.empty() &&
             page.buttons != lastButtonsLog) {
             lastButtonsLog = page.buttons;

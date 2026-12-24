@@ -4,6 +4,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "kleia/naming.hpp"
 
 namespace kleia {
 
@@ -20,7 +21,7 @@ namespace kleia {
 // for distribution, so it is deliberately not supported.
 //
 // Safety: since a16 the official public repo is the default;
-// update_repo = off in kleia.cfg disables it completely.
+// update_repo = off in the config file disables it completely.
 // Downloading and applying are separate explicit button presses
 // (auto-download is opt-in). The zip is verified against the
 // SHA-256 published with the release (GitHub asset digest, a
@@ -28,14 +29,15 @@ namespace kleia {
 // available, extracted with path-traversal checks into
 // <install>/updates/<tag>/, and only applied (with .kleia-old
 // backups of replaced binaries) when the user presses
-// APPLY + RESTART. kleia.cfg is never overwritten.
+// APPLY + RESTART. The config file (new or legacy name) is
+// never overwritten.
 
 struct UpdateConfig {
     // "owner/repo" of the PUBLIC GitHub repository publishing
     // releases. Since a16 this defaults to the official public
     // repository so in-app updates work out of the box; set
     // update_repo to another owner/repo, or to "off"/empty in
-    // kleia.cfg handling, to change/disable it.
+    // config handling, to change/disable it.
     std::string repo = "Namekotuki/SteamVR_voice_interface_for_muse";
     // Check once at startup (only when repo is set). The result is
     // only shown in the settings UI; nothing downloads by itself
@@ -45,8 +47,12 @@ struct UpdateConfig {
     // is found. Applying still needs the APPLY + RESTART button.
     bool autoDownload = false;
     // Asset name pattern ("*" wildcard) picking the Windows zip
-    // from the release assets.
-    std::string assetPattern = "kleia-vr-overlay-win64-*.zip";
+    // from the release assets. a18 renamed the zip; a configured
+    // legacy pattern (copied from an old example config) is
+    // treated as this default, and release parsing prefers the
+    // new name while still accepting the legacy one, so a
+    // release shipping both zips updates every version.
+    std::string assetPattern = defaultAssetPattern();
 };
 
 // ---- version labels -------------------------------------------------
@@ -121,7 +127,9 @@ bool extractZipToStaging(const std::string& zipPath,
                          std::string& error);
 
 // Copies a staged release tree over the install directory.
-// kleia.cfg and the updates/ staging area are never touched.
+// The config file (steamvr-voice-interface-for-muse.cfg and
+// legacy kleia.cfg) and the updates/ staging area are never
+// touched.
 // Files that cannot be overwritten in place (the running exe and
 // loaded DLLs on Windows) are renamed to "<name>.kleia-old" first
 // and left behind as a manual rollback. On failure, already

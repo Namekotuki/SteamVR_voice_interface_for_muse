@@ -25,6 +25,8 @@
 #include <functional>
 #include <utility>
 #include "kleia/embedded_adapter.hpp"
+#include "kleia/naming.hpp"
+#include <filesystem>
 
 namespace kleia {
 namespace {
@@ -61,10 +63,11 @@ std::string exeDir() {
 }
 
 std::string defaultProfileDir() {
-    wchar_t buf[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
-    std::string base = n ? narrow(buf) : exeDir();
-    return base + "\\KleiaVROverlay\\embedded-profile";
+    // a18: project-name data folder, legacy folder migrated on
+    // first use (see naming.hpp) so the sign-in carries over.
+    return (std::filesystem::path(appDataBaseDir()) /
+            "embedded-profile")
+        .string();
 }
 
 void ensureDir(const std::string& path) {

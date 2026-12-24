@@ -7,5 +7,5 @@ cd "$(dirname "$0")/.."
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DKLEIA_WITH_OPENVR="${KLEIA_WITH_OPENVR:-ON}"
 cmake --build build -j"$(nproc)"
-./build/kleia_tests
-echo "Built: build/kleia-vr-overlay"
+./build/steamvr_voice_interface_for_muse_tests
+echo "Built: build/steamvr-voice-interface-for-muse"

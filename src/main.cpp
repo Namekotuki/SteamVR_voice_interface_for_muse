@@ -1,6 +1,7 @@
 // SteamVR Voice Interface for Muse — SteamVR wrist panel.
-// (Internal identifiers keep the historical kleia spelling;
-// see include/kleia/branding.hpp.)
+// (a18: user-visible files carry the project name; identifiers
+// SteamVR keys user state by and internal names keep the
+// historical kleia spelling. See include/kleia/naming.hpp.)
 //
 // PC mode (now): OpenVR overlay app attached to the left controller,
 // SteamVR Input actions for push-to-talk / toggle / mute, clickable
@@ -13,6 +14,7 @@
 // on-device, otherwise an OpenXR composition-layer / WebXR shell).
 // See README.md "Steam Frame単体へのロードマップ".
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -29,12 +31,19 @@
 #include "kleia/config.hpp"
 #include "kleia/dashboard.hpp"
 #include "kleia/legacy_input.hpp"
+#include "kleia/naming.hpp"
 #include "kleia/panel.hpp"
 #include "kleia/placement.hpp"
 #include "kleia/state.hpp"
 #include "kleia/updater.hpp"
 #ifdef _WIN32
 #include "desktop_window.hpp"  // a8, Windows PC only
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 #ifdef KLEIA_HAVE_OPENVR
@@ -254,7 +263,7 @@ int runPreview(const std::string& path, const std::string& stateName) {
             app.cfg.adapter = "embedded";  // a14 preview
             app.museNameOverride = "Kleia";  // a17 preview
             app.browserStatusOverride = "CONNECTED - READY";
-            app.cfg.update.repo = "owner/kleia-vr-overlay";
+            app.cfg.update.repo = "owner/steamvr-voice-interface-for-muse";
             app.updater.init(app.cfg.update, KLEIA_VERSION_LABEL, ".");
             app.dashboard.render(app.dashboardView());
             if (!writePng(path, app.dashboard.data(),
@@ -481,11 +490,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         std::error_code ec;
         std::string installDir = fs::absolute(exeDir, ec).string();
         if (installDir.empty()) installDir = exeDir;
-#ifdef _WIN32
-        app.exePath = installDir + "/kleia-vr-overlay.exe";
-#else
-        app.exePath = installDir + "/kleia-vr-overlay";
-#endif
+        // Relaunch target after applying an update: always the
+        // renamed exe, even if this process was started through
+        // the legacy-name forwarder.
+        app.exePath = installDir + "/" + exeFileName();
         app.updater.init(app.cfg.update, KLEIA_VERSION_LABEL, installDir);
         if (app.updater.enabled() && app.cfg.update.checkOnStart)
             app.updater.checkAsync();
@@ -498,19 +506,25 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // to action-manifest apps. a5 registered the manifest WITH
     // action_manifest_path in legacy mode too, so SteamVR kept
     // treating the app as an input app and the legacy lane stayed
-    // focus-gated. Legacy mode therefore registers
-    // kleia-legacy.vrmanifest (same app key, no action_manifest_path),
-    // which also overwrites the a1-a5 registration.
+    // focus-gated. Legacy mode therefore registers the -legacy
+    // manifest (same app key, no action_manifest_path), which
+    // also overwrites the a1-a5 registration.
     const bool legacyMode = (app.cfg.inputMode == "legacy");
     app.runningInputMode = legacyMode ? "legacy" : "actionset";
     app.diag.legacyMode = legacyMode;
     std::printf("[kleia] button input mode: %s\n",
                 app.runningInputMode.c_str());
 
-    // Register app manifest (lets SteamVR show bindings when app is off).
-    std::string vrmanifest = findAsset(
-        exeDir, legacyMode ? "assets/kleia-legacy.vrmanifest"
-                           : "assets/kleia.vrmanifest");
+    // Register app manifest (lets SteamVR show bindings when app
+    // is off). a18 name first; the legacy alias file (shipped
+    // with the new binary_path) is the fallback, and also keeps
+    // a pre-a18 SteamVR registration auto-launching this exe.
+    // The app_key inside is unchanged, so saved bindings and
+    // the auto-launch flag carry over.
+    std::string vrmanifest =
+        findAsset(exeDir, manifestRelPath(legacyMode));
+    if (vrmanifest.empty())
+        vrmanifest = findAsset(exeDir, legacyManifestRelPath(legacyMode));
     if (!vrmanifest.empty() && vr::VRApplications()) {
         auto e = vr::VRApplications()->AddApplicationManifest(
             vrmanifest.c_str(), false);
@@ -762,11 +776,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         "the Muse tab.\n");
         }
     }
-    // Auto-launch state (dashboard toggle); stored by SteamVR against
-    // the registered app manifest, not in kleia.cfg.
+    // Auto-launch state (dashboard toggle); stored by SteamVR
+    // against the app_key, not in the config file.
     if (vr::VRApplications())
-        app.autoLaunch = vr::VRApplications()->GetApplicationAutoLaunch(
-            "com.kleia.vr-overlay");
+        app.autoLaunch =
+            vr::VRApplications()->GetApplicationAutoLaunch(steamVrAppKey());
 
     // Mutable: the dashboard can switch the wrist hand live.
     vr::ETrackedControllerRole role =
@@ -1019,12 +1033,12 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 if (vr::VRApplications()) {
                     auto e = vr::VRApplications()
                                  ->SetApplicationAutoLaunch(
-                                     "com.kleia.vr-overlay",
+                                     steamVrAppKey(),
                                      !app.autoLaunch);
                     app.autoLaunch =
                         vr::VRApplications()
                             ->GetApplicationAutoLaunch(
-                                "com.kleia.vr-overlay");
+                                steamVrAppKey());
                     std::printf(
                         "[kleia] auto-launch with SteamVR: "
                         "%s (err=%d)\n",
@@ -1663,7 +1677,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 
         // Dashboard mouse events (laser clicks in the SteamVR
         // dashboard). Settings apply immediately and save to
-        // kleia.cfg; this path always has input focus, unlike
+        // the config file; this path always has input focus, unlike
         // controller buttons outside the dashboard.
         if (dashOverlay != vr::k_ulOverlayHandleInvalid) {
             vr::VREvent_t devent{};
@@ -1745,8 +1759,136 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 
 }  // namespace
 
+namespace {
+
+// Absolute path of the running executable ("" when unknown).
+std::string currentExePath(const char* argv0) {
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        int m = WideCharToMultiByte(CP_UTF8, 0, buf, (int)n, nullptr, 0,
+                                    nullptr, nullptr);
+        if (m > 0) {
+            std::string out((size_t)m, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, buf, (int)n, out.data(), m,
+                                nullptr, nullptr);
+            return out;
+        }
+    }
+#else
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) return std::string(buf, (size_t)n);
+#endif
+    std::error_code ec;
+    fs::path p = fs::absolute(argv0 ? argv0 : "", ec);
+    return ec ? std::string() : p.string();
+}
+
+#ifdef _WIN32
+std::wstring widenUtf8(const std::string& s) {
+    if (s.empty()) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(),
+                                nullptr, 0);
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+// Quote one argument for a Windows command line.
+std::wstring quoteArg(const std::string& arg) {
+    std::wstring w = widenUtf8(arg);
+    if (!w.empty() && w.find_first_of(L" \t\"") == std::wstring::npos)
+        return w;
+    std::wstring out = L"\"";
+    size_t backslashes = 0;
+    for (wchar_t c : w) {
+        if (c == L'\\') {
+            ++backslashes;
+            continue;
+        }
+        if (c == L'"') out.append(backslashes * 2 + 1, L'\\');
+        else
+            out.append(backslashes, L'\\');
+        backslashes = 0;
+        out += c;
+    }
+    out.append(backslashes * 2, L'\\');
+    out += L'"';
+    return out;
+}
+#endif
+
+// a18 rename: when started under the legacy exe name
+// (kleia-vr-overlay.exe -- an old shortcut, a pre-a18 SteamVR
+// auto-launch registration, or the a17 updater relaunching after
+// applying the legacy-name zip) and the renamed exe sits next to
+// it, forward to the renamed exe with the same arguments, wait
+// for it, and propagate its exit code. The legacy copy therefore
+// never runs stale code. Returns -1 to continue in this process
+// (normal start, no renamed sibling, forwarding disabled with
+// --no-legacy-forward / STEAMVR_VOICE_INTERFACE_NO_LEGACY_FORWARD,
+// or the forward itself failed -- running this build beats not
+// running at all).
+int forwardLegacyExeIfNeeded(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--no-legacy-forward") return -1;
+    if (std::getenv("STEAMVR_VOICE_INTERFACE_NO_LEGACY_FORWARD"))
+        return -1;
+    std::string self = currentExePath(argc > 0 ? argv[0] : "");
+    if (self.empty()) return -1;
+    fs::path selfPath(self);
+    fs::path sibling = selfPath.parent_path() / exeFileName();
+    std::error_code ec;
+    if (!shouldForwardLegacyExe(selfPath.filename().string(),
+                                fs::is_regular_file(sibling, ec)))
+        return -1;
+    std::printf("[kleia] started as %s; forwarding to %s "
+                "(--no-legacy-forward runs this copy instead)\n",
+                legacyExeFileName(), sibling.string().c_str());
+    std::fflush(stdout);
+#ifdef _WIN32
+    std::wstring cmdLine = quoteArg(sibling.string());
+    for (int i = 1; i < argc; ++i) cmdLine += L" " + quoteArg(argv[i]);
+    std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
+    cmdBuf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(widenUtf8(sibling.string()).c_str(),
+                        cmdBuf.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &si, &pi)) {
+        std::printf("[kleia] forward failed (CreateProcess error %lu); "
+                    "running this copy instead\n",
+                    (unsigned long)GetLastError());
+        return -1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+#else
+    std::vector<char*> args;
+    std::string siblingStr = sibling.string();
+    args.push_back(siblingStr.data());
+    for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+    args.push_back(nullptr);
+    execv(siblingStr.c_str(), args.data());
+    std::printf("[kleia] forward failed; running this copy instead\n");
+    return -1;
+#endif
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
-    std::string configPath = "kleia.cfg";
+    if (int forwarded = forwardLegacyExeIfNeeded(argc, argv);
+        forwarded >= 0)
+        return forwarded;
+    std::string configPath;  // empty = default (see below)
+    bool explicitConfig = false;
     std::string previewPath, previewState = "idle";
     bool demo = false;
     bool browserTest = false;
@@ -1761,17 +1903,24 @@ int main(int argc, char** argv) {
             // process time to exit before registering overlays.
             std::this_thread::sleep_for(std::chrono::milliseconds(2000));
         else if (a == "--version" || a == "-V") {
-            std::printf("%s %s (kleia-vr-overlay)\n", appName(),
-                        KLEIA_VERSION_LABEL);
+            std::printf("%s %s (%s)\n", appName(), KLEIA_VERSION_LABEL,
+                        appBaseName());
             return 0;
         }
-        else if (a == "--config" && i + 1 < argc) configPath = argv[++i];
+        else if (a == "--config" && i + 1 < argc) {
+            configPath = argv[++i];
+            explicitConfig = true;
+        }
         else if (a == "--preview" && i + 1 < argc) previewPath = argv[++i];
         else if (a == "--state" && i + 1 < argc) previewState = argv[++i];
         else if (a == "--help" || a == "-h") {
             std::printf(
                 "%s %s\n"
-                "kleia-vr-overlay [--config kleia.cfg] [--demo] [--version]\n"
+                "steamvr-voice-interface-for-muse [--config FILE] "
+                "[--demo] [--version]\n"
+                "  default config: steamvr-voice-interface-for-muse.cfg "
+                "next to the exe\n"
+                "  (a legacy kleia.cfg there is migrated automatically)\n"
                 "                 [--browser-test]  (headless CDP check)\n"
                 "                 [--check-update]  (GitHub release check;\n"
                 "                                    needs update_repo)\n"
@@ -1787,12 +1936,15 @@ int main(int argc, char** argv) {
 
     App app;
     std::string error;
-    // Config next to the exe wins; fall back to CWD / defaults.
-    std::string exeDir = fs::path(argv[0]).parent_path().string();
+    std::string exePath = currentExePath(argv[0]);
+    std::string exeDir = fs::path(exePath).parent_path().string();
     if (exeDir.empty()) exeDir = ".";
-    std::string cfgToLoad = configPath;
-    if (!fs::exists(cfgToLoad) && fs::exists(fs::path(exeDir) / configPath))
-        cfgToLoad = (fs::path(exeDir) / configPath).string();
+    // Default config: the project-name file next to the exe,
+    // migrating a legacy kleia.cfg on first start (naming.hpp).
+    // An explicit --config is used exactly as given.
+    std::string cfgToLoad =
+        explicitConfig ? configPath
+                       : resolveConfigPath(exeDir, ".").path;
     if (!loadConfig(cfgToLoad, app.cfg, error)) {
         std::printf("[kleia] config error: %s\n", error.c_str());
         return 1;
@@ -1808,9 +1960,10 @@ int main(int argc, char** argv) {
                      installDir.empty() ? exeDir : installDir);
         if (!updater.enabled()) {
             std::printf("[kleia][update] disabled: set "
-                        "update_repo = owner/repo in kleia.cfg "
+                        "update_repo = owner/repo in %s "
                         "(public GitHub repo; no account needed "
-                        "on the app side)\n");
+                        "on the app side)\n",
+                        configFileName());
             return 1;
         }
         UpdateStatus st = updater.checkSync();

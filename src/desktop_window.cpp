@@ -157,7 +157,7 @@ DesktopSettingsWindow::~DesktopSettingsWindow() {
 
 bool DesktopSettingsWindow::create() {
     HINSTANCE inst = GetModuleHandleA(nullptr);
-    const char* className = "KleiaSettingsWindow";
+    const char* className = "SteamVRVoiceInterfaceForMuseSettingsWindow";
     WNDCLASSA wc{};
     wc.lpfnWndProc = Impl::wndProc;
     wc.hInstance = inst;

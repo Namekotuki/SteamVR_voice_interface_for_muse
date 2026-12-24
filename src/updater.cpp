@@ -382,30 +382,61 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
     }
     std::string pattern =
         assetPattern.empty() ? std::string("*.zip") : assetPattern;
+    // a18 zip rename: releases ship the new-name zip and, for
+    // updaters from a17 and earlier, a legacy-name zip. When the
+    // configured pattern is either canonical default (an old
+    // config may still carry the legacy one verbatim), accept
+    // both names but always prefer the new-name zip. A custom
+    // pattern is honoured as-is, still preferring the new name
+    // when it matches several assets.
+    const bool canonicalPattern =
+        pattern == defaultAssetPattern() ||
+        pattern == legacyAssetPattern() || assetPattern.empty();
+    int bestRank = 100;
+    std::vector<std::pair<std::string, std::string>> checksumAssets;
     for (size_t i = 0; i < assets.array.size(); ++i) {
         const Json& a = assets[i];
         std::string name = a["name"].asString();
         std::string url = a["browser_download_url"].asString();
         if (name.empty() || url.empty()) continue;
         if (!startsWith(url, "https://")) continue;  // HTTPS only
-        if (wildcardMatch(pattern, name)) {
-            if (out.assetName.empty()) {
+        const bool matchesConfigured = wildcardMatch(pattern, name);
+        const bool matchesNew = wildcardMatch(defaultAssetPattern(), name);
+        const bool matchesLegacy = wildcardMatch(legacyAssetPattern(), name);
+        const bool candidate =
+            matchesConfigured ||
+            (canonicalPattern && (matchesNew || matchesLegacy));
+        if (candidate) {
+            const int rank = matchesNew ? 0 : (matchesConfigured ? 1 : 2);
+            if (rank < bestRank) {
+                bestRank = rank;
                 out.assetName = name;
                 out.assetUrl = url;
                 out.assetSize = (uint64_t)a["size"].asNumber();
                 // GitHub serves an asset digest ("sha256:<hex>")
                 // for recently uploaded assets.
                 std::string digest = a["digest"].asString();
-                if (startsWith(lowerStr(digest), "sha256:"))
-                    out.sha256 = lowerStr(trimStr(digest.substr(7)));
+                out.sha256 = startsWith(lowerStr(digest), "sha256:")
+                                 ? lowerStr(trimStr(digest.substr(7)))
+                                 : "";
             }
         } else if (endsWith(lowerStr(name), ".sha256") ||
                    lowerStr(name).find("sha256") != std::string::npos) {
-            if (out.checksumAssetName.empty()) {
-                out.checksumAssetName = name;
-                out.checksumAssetUrl = url;
-            }
+            checksumAssets.emplace_back(name, url);
         }
+    }
+    // With two zips there are two .sha256 assets: take the one
+    // belonging to the chosen zip, not just the first listed.
+    for (const auto& [name, url] : checksumAssets) {
+        if (lowerStr(name) == lowerStr(out.assetName) + ".sha256") {
+            out.checksumAssetName = name;
+            out.checksumAssetUrl = url;
+            break;
+        }
+    }
+    if (out.checksumAssetName.empty() && !checksumAssets.empty()) {
+        out.checksumAssetName = checksumAssets.front().first;
+        out.checksumAssetUrl = checksumAssets.front().second;
     }
     if (out.assetName.empty()) {
         error = "no asset matching '" + pattern + "' in release " + out.tag;
@@ -854,7 +885,8 @@ bool extractZipToStaging(const std::string& zipPath,
                             fs::perm_options::add, ec);
         }
     }
-    // Our release zips wrap everything in kleia-vr-overlay-aNN/.
+    // Release zips wrap everything in a single top folder
+    // (steamvr-voice-interface-for-muse-aNN/ since a18).
     rootDir = destDir;
     if (topLevels.size() == 1) {
         fs::path only = fs::path(destDir) / *topLevels.begin();
@@ -889,8 +921,11 @@ bool applyStagedUpdate(const std::string& installDir,
         if (!it->is_regular_file(ec)) continue;
         fs::path rel = fs::relative(it->path(), stagedRoot, ec);
         std::string relStr = rel.generic_string();
-        // Never overwrite the user's config or the staging area.
-        if (relStr == "kleia.cfg" || startsWith(relStr, "updates/"))
+        // Never overwrite the user's config (either name) or
+        // the staging area.
+        if (relStr == configFileName() ||
+            relStr == legacyConfigFileName() ||
+            startsWith(relStr, "updates/"))
             continue;
         fs::path dest = fs::path(installDir) / rel;
         fs::create_directories(dest.parent_path(), ec);
@@ -981,7 +1016,7 @@ bool fetchHttpsWinHttp(const std::string& url, bool githubApi,
     std::string host = url.substr(hostBegin, pathBegin - hostBegin);
     std::string path = url.substr(pathBegin);
     HINTERNET session = WinHttpOpen(
-        L"KleiaVROverlay-updater", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        L"SteamVRVoiceInterfaceForMuse-updater", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
         error = "WinHttpOpen failed";
@@ -1086,7 +1121,7 @@ bool fetchHttpsCurl(const std::string& url, bool githubApi,
                     const std::string& outPath, std::string& bodyOut,
                     const ProgressFn& progress, std::string& error) {
     // url passed validHttpsUrl(): no quotes/shell metacharacters.
-    std::string cmd = "curl -fsSL --max-time 120 -A KleiaVROverlay-updater ";
+    std::string cmd = "curl -fsSL --max-time 120 -A SteamVRVoiceInterfaceForMuse-updater ";
     if (githubApi)
         cmd += "-H 'Accept: application/vnd.github+json' "
                "-H 'X-GitHub-Api-Version: 2022-11-28' ";
@@ -1161,7 +1196,7 @@ std::string sanitizeTagForPath(const std::string& tag) {
 bool relaunchExecutable(const std::string& exePath, std::string& error) {
 #ifdef _WIN32
     std::wstring wide(exePath.begin(), exePath.end());
-    // Working directory = install dir, so kleia.cfg/assets resolve
+    // Working directory = install dir, so config/assets resolve
     // exactly as they did for this process.
     std::string dir = fs::path(exePath).parent_path().string();
     std::wstring wideDir(dir.begin(), dir.end());
@@ -1225,7 +1260,7 @@ void UpdateManager::init(const UpdateConfig& cfg,
     status_.currentVersion = currentVersion_;
     if (cfg_.repo.empty()) {
         status_.state = UpdateState::Disabled;
-        status_.message = "UPDATE: OFF (SET update_repo IN kleia.cfg)";
+        status_.message = "UPDATE: OFF (SET update_repo)";
     } else if (!enabled_) {
         status_.state = UpdateState::Error;
         status_.message = "UPDATE: BAD update_repo (WANT owner/repo)";
@@ -1419,13 +1454,14 @@ void UpdateManager::workerDownload() {
         logUpdate("extract failed: " + error);
         return;
     }
-    bool hasExe = fs::exists(fs::path(rootDir) / "kleia-vr-overlay.exe",
-                             ec) ||
-                  fs::exists(fs::path(rootDir) / "kleia-vr-overlay", ec);
+    // a18+: the renamed exe (the legacy-name zip also carries a
+    // copy under the old name, which older updaters require).
+    bool hasExe = fs::exists(fs::path(rootDir) / exeFileName(), ec) ||
+                  fs::exists(fs::path(rootDir) / legacyExeFileName(), ec);
     if (!hasExe) {
         setStatus(UpdateState::Error, "UPDATE: NO EXE IN ZIP");
-        logUpdate("staged zip has no kleia-vr-overlay executable under " +
-                  rootDir);
+        logUpdate(std::string("staged zip has no ") + exeFileName() +
+                  " executable under " + rootDir);
         return;
     }
     {
@@ -1442,7 +1478,7 @@ bool UpdateManager::pressButton(std::string& error) {
     UpdateStatus s = status();
     switch (s.state) {
         case UpdateState::Disabled:
-            error = "updater disabled (set update_repo in kleia.cfg)";
+            error = "updater disabled (set update_repo in the config file)";
             logUpdate(error);
             return false;
         case UpdateState::Idle:

@@ -59,7 +59,7 @@
   「ローカルの他プロセスが専用プロファイルを操作できる」
   注意点が消える。
 - プロファイルは専用
-  （`%LOCALAPPDATA%\KleiaVROverlay\embedded-profile`）。
+  （`%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\embedded-profile`（a18改名。旧 `KleiaVROverlay` フォルダは初回使用時に自動移動））。
   Edge側のログインは引き継がれないため、初回は内蔵
   ウィンドウで再ログイン＋マイク許可が必要。
 - MinGWクロスコンパイル: SDKヘッダ `WebView2.h` は

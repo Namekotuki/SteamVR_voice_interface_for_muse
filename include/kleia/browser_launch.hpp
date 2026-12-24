@@ -32,7 +32,8 @@ namespace kleia {
 //    switching kind means signing in again in the new profile;
 //    the UI and README say so. The Edge profile keeps its a8/a9
 //    path ("browser-profile") so the existing login carries over.
-//  - KLEIA_BROWSER_EXECUTABLE in the environment overrides
+//  - STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE (legacy alias
+//    KLEIA_BROWSER_EXECUTABLE) in the environment overrides
 //    auto-detection (but not an explicit config path). On SteamOS
 //    this is the escape hatch if Chromium lives somewhere unusual.
 

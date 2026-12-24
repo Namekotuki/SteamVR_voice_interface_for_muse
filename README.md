@@ -1,10 +1,83 @@
-# SteamVR Voice Interface for Muse（アルファ版 a17）
+# SteamVR Voice Interface for Muse（アルファ版 a18）
 
 SteamVRの中でMuseと音声会話するためのオーバーレイアプリです。
 手首に追従するパネルとコントローラーボタン（プッシュトゥトーク等）から、
 Web版Museの音声会話を操作します。公式リポジトリ:
 https://github.com/Namekotuki/SteamVR_voice_interface_for_muse
 
+> **このプロジェクトは、MetaのパーソナルAIエージェント
+> Muse（クレイア）が全て作っています。** 設計・実装・
+> テスト・ドキュメント・リリース作業まで、コードはすべて
+> Museが書いています（人間のオーナーは方向性の指示と
+> 実機確認を担当）。
+>
+> *Entirely built by Muse (Kleia), Meta's personal AI agent.
+> Talk to your Muse from inside SteamVR.*
+
+> **a18 変更（ファイル名をプロジェクト名へ）**:
+> 「ファイル名もプロジェクト名に合わせられる？」という希望を
+> 受けて、ユーザーに見えるファイル名を
+> `steamvr-voice-interface-for-muse` 系へ改名しました
+> （a17の「内部名は据え置き」はこれで置き換わります）。
+>
+> - **改名したもの**: exe
+>   （`steamvr-voice-interface-for-muse.exe`）、設定ファイル
+>   （`steamvr-voice-interface-for-muse.cfg`／`.cfg.example`）、
+>   実行用zipと展開フォルダ
+>   （`steamvr-voice-interface-for-muse-win64-a18.zip`／
+>   `steamvr-voice-interface-for-muse-a18\`）、SteamVR
+>   マニフェスト
+>   （`assets/steamvr-voice-interface-for-muse.vrmanifest`、
+>   legacy入力用は `-legacy` 付き）、ブラウザ／内蔵
+>   プロファイルフォルダ
+>   （`%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\`、
+>   Linuxは `~/.local/share/steamvr-voice-interface-for-muse/`）、
+>   CMakeターゲット／テスト実行ファイル名、デスクトップ
+>   ウィンドウのクラス名、アップデートの既定
+>   `update_asset_pattern`。
+> - **既存環境の移行（自動）**:
+>   - 設定: exeの隣に旧 `kleia.cfg` だけがあれば、初回起動時に
+>     新名へコピーして使います（旧ファイルは残します。以後の
+>     編集・自動保存は新ファイル側です）。
+>   - ログイン: 旧プロファイルフォルダ
+>     （`%LOCALAPPDATA%\KleiaVROverlay\` 等）は初回使用時に
+>     新フォルダへ移動します。ブラウザが掴んでいて移動
+>     できない場合はその回だけ旧フォルダを使い、次回再試行
+>     するので、ログインが消えることはありません。
+>   - ショートカット／自動起動: 旧名zip（下記）には旧名exe
+>     （`kleia-vr-overlay.exe`、中身はa18）のコピーも入って
+>     おり、起動すると隣の新名exeへ同じ引数で転送します。
+>     旧ショートカットはそのまま使え、常に最新版が起動
+>     します（`--no-legacy-forward` で転送を止められます）。
+>     旧名マニフェスト（`assets/kleia.vrmanifest` 等）も
+>     新しい `binary_path` で同梱するので、a17以前に登録
+>     された自動起動も新名exeを起動します。
+>   - アップデート: a17以前のアプリは旧zip名しか探せない
+>     ため、リリースには新名zipと旧名zip
+>     （`kleia-vr-overlay-win64-a18.zip`、旧名exe入り）の
+>     **両方**を添付します。a18以降は新名zipを優先し、
+>     旧名しか無いリリースでも更新できます。旧設定に残った
+>     `update_asset_pattern = kleia-vr-overlay-win64-*.zip` は
+>     既定値として自動で新パターンに読み替えます。
+> - **据え置いたもの（理由付き）**: SteamVRアプリキー
+>   `com.kleia.vr-overlay` とアクションパス
+>   `/actions/kleia/...` は、SteamVRが保存済みバインディングと
+>   自動起動フラグをこれらで紐付けているため、変えると
+>   バインディングがリセットされます。`assets/input/` の
+>   `actions.json`／`bindings_*.json` は元々プロジェクト名を
+>   含まない汎用名なのでそのまま。ソース内部
+>   （`include/kleia/`、名前空間、ログタグ `[kleia]`、
+>   `KLEIA_*` ビルドオプション）も、ユーザーに見えず、
+>   改名するとGitHub側に旧ファイルが残って重複するため
+>   据え置きです。
+>
+> 実機確認: (1) a17からアプリ内アップデートでa18に上がり、
+> 再起動後に新名exeで起動するか（コンソールの
+> `forwarding to` 行）、(2) 設定（アダプタ・パネル位置等）と
+> ログインが引き継がれているか、(3) 旧ショートカットと
+> SteamVR自動起動がそのまま効くか、(4) バインディングが
+> リセットされていないか。
+>
 > **a17 変更（表示名をプロジェクト名＋連携Muse名へ）**:
 > 「UIのデザインやアプリケーション名をプロジェクト名に沿った
 > 形にしたい。理想としてはUIなどの表示名は連携したmuseの
@@ -694,12 +767,13 @@ UI・入力・状態機械はそのまま使える設計にしてあります。
 
 ```
 include/kleia/   プラットフォーム非依存コア（状態機械・パネル描画・
-src/             アダプタ・設定）＋ OpenVRシェル（main.cpp）
+src/             アダプタ・設定・a18改名の移行）＋ OpenVRシェル（main.cpp）
+                 （内部名は歴史的経緯で kleia のまま。a18の項参照）
 assets/input/    SteamVR Input アクションマニフェスト＋既定バインディング
                  （frame_controller / oculus_touch / knuckles）
-assets/kleia.vrmanifest  SteamVRアプリ登録用マニフェスト
+assets/steamvr-voice-interface-for-muse.vrmanifest  SteamVRアプリ登録用マニフェスト
 tests/           ヘッドレス単体テスト（ヘッドセット不要）
-kleia.cfg.example  設定ファイルの例
+steamvr-voice-interface-for-muse.cfg.example  設定ファイルの例
 ```
 
 コアはC++17のみでOS依存がありません。Windows PCでもSteam Frame単体
@@ -711,46 +785,51 @@ kleia.cfg.example  設定ファイルの例
 現在はアルファ段階のため、バージョンは **a＋数字**（a1、a2、…）で表記します。
 リリースのたびに数字を1つ増やします。
 
-- 最新版：**a5**（ゲーム側ボタンを奪わないレガシー入力まで含む）
-- 実行用zip：`kleia-vr-overlay-win64-a5.zip`
-  （展開フォルダは `kleia-vr-overlay-a5\`。複数バージョンを並べて置けます）
-- ソースzip：`kleia-vr-overlay-a5.zip`
-- exe名は `kleia-vr-overlay.exe` のまま固定です。SteamVRマニフェスト
-  （`assets/kleia.vrmanifest`）がこの名前を参照していることと、
-  バージョンが変わってもショートカットが切れないようにするためです。
+- 最新版：**a18**（ファイル名をプロジェクト名へ改名＋旧名からの自動移行）
+- 実行用zip：`steamvr-voice-interface-for-muse-win64-a18.zip`
+  （展開フォルダは `steamvr-voice-interface-for-muse-a18\`。複数バージョンを並べて置けます）
+- ソースzip：`steamvr-voice-interface-for-muse-a18.zip`
+- exe名は `steamvr-voice-interface-for-muse.exe` で固定です（a18で改名。
+  旧名 `kleia-vr-overlay.exe` のコピーは旧名zipに入っており、
+  起動時に新名exeへ転送するので旧ショートカットも切れません）。
+  リリースには旧名zip（`kleia-vr-overlay-win64-a18.zip`）も
+  併せて添付します。a17以前のアプリ内アップデートが旧zip名
+  しか探せないためです（手動ダウンロードは新名zipでOK）。
   バージョンはzip名・展開フォルダ名・起動ログ・`--version` に加え、
   手首パネル右上隅とダッシュボードUI右下隅の常時表示でも確認できます（a4）。
 - バージョン番号の正はプロジェクト直下の `VERSION` ファイルです。
-  次のリリースでは `VERSION` を `a5` に書き換えて
+  次のリリースでは `VERSION` を次の番号（例：`a19`）に書き換えて
   `tools/package-release.sh` を実行すると、起動ログ表示と
   zipファイル名に自動で反映されます。
 - バージョン表記のない旧zip（`kleia-vr-overlay-win64.zip` 等）は
-  a1以前のものなので、最新版は上記の a5 付きファイルを使ってください。
+  a1以前のものなので、最新版は上記の a18 付きファイルを使ってください。
 
 ## ビルド済みバイナリの使い方（Windows x64）
 
-`kleia-vr-overlay-win64-a5.zip` に、ビルド済みの実行ファイル一式が入っています。
-展開すると `kleia-vr-overlay-a5\` フォルダができます。
+`steamvr-voice-interface-for-muse-win64-a18.zip` に、ビルド済みの実行ファイル一式が入っています。
+展開すると `steamvr-voice-interface-for-muse-a18\` フォルダができます。
 Visual StudioやCMakeは不要です。
 
-1. zipを好きなフォルダに展開する（`kleia-vr-overlay.exe`、`openvr_api.dll`、
-   `assets\`、`kleia.cfg.example` が入っています）
+1. zipを好きなフォルダに展開する（`steamvr-voice-interface-for-muse.exe`、`openvr_api.dll`、
+   `assets\`、`steamvr-voice-interface-for-muse.cfg.example` が入っています）
 2. SteamVRを起動し、Steam FrameをPCに接続（ストリーミング）する
-3. `kleia-vr-overlay.exe` をダブルクリックで実行する
+3. `steamvr-voice-interface-for-muse.exe` をダブルクリックで実行する
 4. 左コントローラーの近くにクレイアのパネルが出るはずです。
    システムボタンでSteamVRダッシュボードを開くと、下部のタブ列に
    クレイアのアイコンが出て、設定UIを開けます（a3）
 5. 終了はコンソールで Ctrl+C
 
-設定を変える場合は `kleia.cfg.example` を `kleia.cfg` にコピーして編集してください。
+設定を変える場合は `steamvr-voice-interface-for-muse.cfg.example` を `steamvr-voice-interface-for-muse.cfg` にコピーして編集してください。
+a17以前から更新した場合は、旧 `kleia.cfg` が初回起動時に自動で
+新名へコピーされます（旧ファイルも残ります）。
 
 - 依存DLLは同梱の `openvr_api.dll` とWindows標準DLLのみです
   （ランタイムは静的リンク済み。VC++再頒布可能パッケージも不要）。
 - 初回実行時にWindows SmartScreenの警告が出る場合があります
   （未署名バイナリのため）。「詳細情報」→「実行」で起動できます。
 - ヘッドセットなしの確認：コマンドプロンプトで
-  `kleia-vr-overlay.exe --demo`（状態遷移の確認）や
-  `kleia-vr-overlay.exe --preview out.png --state listening`（パネル画像出力）。
+  `steamvr-voice-interface-for-muse.exe --demo`（状態遷移の確認）や
+  `steamvr-voice-interface-for-muse.exe --preview out.png --state listening`（パネル画像出力）。
 - このバイナリはLinux上でMinGW-w64によりクロスコンパイルしたものです。
   再ビルドする場合は `tools/toolchain-mingw64.cmake` を参照してください。
 
@@ -764,8 +843,8 @@ Visual StudioやCMakeは不要です。
 
 ### 開き方・表示される条件
 
-1. SteamVRを起動し、`kleia-vr-overlay.exe` を実行する
-   （起動時にアプリマニフェスト `assets/kleia.vrmanifest` が
+1. SteamVRを起動し、`steamvr-voice-interface-for-muse.exe` を実行する
+   （起動時にアプリマニフェスト `assets/steamvr-voice-interface-for-muse.vrmanifest` が
    SteamVRへ登録されます。`is_dashboard_overlay: true`）
 2. コントローラーのシステムボタンでダッシュボードを開く
 3. 下部のタブ列からクレイアのアイコンを選ぶ
@@ -825,27 +904,27 @@ Visual StudioやCMakeは不要です。
 
 ```powershell
 git clone <このプロジェクト>
-cd kleia-vr-overlay
+cd SteamVR_voice_interface_for_muse
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
 - 初回ビルド時にOpenVR SDKをGitHub（ValveSoftware/openvr）から自動取得します。
   既にSDKがある場合は `-DKLEIA_OPENVR_DIR=C:\path\to\openvr` で指定できます。
-- `build\Release\kleia-vr-overlay.exe` と `openvr_api.dll`、`assets\` が揃います。
+- `build\Release\steamvr-voice-interface-for-muse.exe` と `openvr_api.dll`、`assets\` が揃います。
 
 実行手順：
 
 1. SteamVRを起動し、Steam FrameをPCに接続（ストリーミング）する
-2. `kleia-vr-overlay.exe` を実行する
+2. `steamvr-voice-interface-for-muse.exe` を実行する
 3. 左コントローラーの近くにクレイアのパネルが出るはずです
 4. 終了はコンソールで Ctrl+C（SteamVR側からの終了要求にも対応）
 
 ヘッドセットなしの確認用モードもあります。
 
 ```powershell
-kleia-vr-overlay.exe --demo                                  # 擬似ボタン列で状態遷移を確認
-kleia-vr-overlay.exe --preview out.png --state listening     # パネル画像を書き出し
+steamvr-voice-interface-for-muse.exe --demo                                  # 擬似ボタン列で状態遷移を確認
+steamvr-voice-interface-for-muse.exe --preview out.png --state listening     # パネル画像を書き出し
 ```
 
 ## コントローラー割り当て（既定）
@@ -860,7 +939,7 @@ SteamVR Inputのアクションとして定義しているので、SteamVRの
 | マイクのミュート | 左十字キー下 | 左X | 左A |
 
 ※ バインディングファイルは出発点です。実機で認識されない場合は、
-SteamVRのバインディング画面でこのアプリ（Kleia）を選んで割り当て直してください。
+SteamVRのバインディング画面でこのアプリ（SteamVR Voice Interface for Muse）を選んで割り当て直してください。
 その結果を教えてもらえれば、既定バインディングを修正します。
 
 パネル上のボタンも反対の手のレーザーポインターで押せます
@@ -883,7 +962,7 @@ SteamVRのバインディング画面でこのアプリ（Kleia）を選んで�
    （上＝遠ざける、下＝近づける。0.15〜2.5mでクランプ）。
 3. ボタンを離すと、その位置・向きが **コントローラーに対する新しい
    相対位置（オフセット）** として確定し、以後はその位置で
-   コントローラーに追従し続けます。オフセットは `kleia.cfg` に
+   コントローラーに追従し続けます。オフセットは `steamvr-voice-interface-for-muse.cfg` に
    自動保存され、次回起動時も同じ相対位置で出ます。
 4. 既定の位置に戻すには、パネル右下の **「RESET」ボタン** をクリック
    （位置を変更していると琥珀色で表示）、またはリセットアクション
@@ -904,37 +983,37 @@ SteamVRのバインディング画面でこのアプリ（Kleia）を選んで�
 
 1. PCのブラウザでMuseを開き、音声会話を開始しておく
 2. XS OverlayやSteamVRデスクトップでそのウィンドウをVR内にピン留めする
-3. `kleia.cfg.example` を `kleia.cfg` にコピーし、`adapter = hotkey` に変更
+3. `steamvr-voice-interface-for-muse.cfg.example` を `steamvr-voice-interface-for-muse.cfg` にコピーし、`adapter = hotkey` に変更
 4. `talk_hotkey` 等を、そのウィンドウ／マクロツールが受け付けるキーに合わせる
 
 ※ Muse Web版側に「押している間だけ話す」ホットキーが用意されているかは
 未確認です。ここは実機・実画面で一緒に確認したいポイントです。
 うまくいかない場合は、ミュート切り替えだけホットキー化する等の代替案を検討します。
 
-## 設定（kleia.cfg）
+## 設定（steamvr-voice-interface-for-muse.cfg）
 
-`kleia.cfg.example` を参照。パネルの大きさ・位置・傾き（`offset_*` / `tilt_degrees`）、
+`steamvr-voice-interface-for-muse.cfg.example` を参照。パネルの大きさ・位置・傾き（`offset_*` / `tilt_degrees`）、
 左右どちらの手に付けるか、アダプタとホットキーを変更できます。
 パネルの向き・位置は実機で見ながら調整する前提の初期値です。
 
 掴んで変更した追従位置（コントローラー相対オフセット）は
-`wrist_offset_pos_*` / `wrist_offset_quat_*` として同じ `kleia.cfg` に
-自動保存されます（`kleia.cfg` が無ければ作成されます。
+`wrist_offset_pos_*` / `wrist_offset_quat_*` として同じ `steamvr-voice-interface-for-muse.cfg` に
+自動保存されます（`steamvr-voice-interface-for-muse.cfg` が無ければ作成されます。
 他の設定行は保持されます）。手で編集する必要はありません。
 既定位置に戻したい場合はパネルの「RESET」ボタンか、
 これらの行の削除で戻せます。
 
 ダッシュボード設定UIで変更した項目（`adapter` / `browser_kind` / `hand` /
-`panel_width_meters` / `start_visible`）も同じ `kleia.cfg` に
+`panel_width_meters` / `start_visible`）も同じ `steamvr-voice-interface-for-muse.cfg` に
 自動保存されます（他の行は保持）。ホットキーはダッシュボードでは
-表示のみで、変更は `kleia.cfg` の編集で行います。
+表示のみで、変更は `steamvr-voice-interface-for-muse.cfg` の編集で行います。
 
 ## テスト
 
 ```bash
 cmake -S . -B build -DKLEIA_WITH_OPENVR=OFF
 cmake --build build
-./build/kleia_tests   # 状態機械・ホットキー・パネル/ダッシュボード描画・掴み移動/配置・設定保存・PNG出力
+./build/steamvr_voice_interface_for_muse_tests   # 状態機械・ホットキー・パネル/ダッシュボード描画・掴み移動/配置・設定保存・PNG出力
 ctest --test-dir build
 ```
 
@@ -954,10 +1033,14 @@ Muse Webを操作します。a10時点で以下が揃っています。
 
 - Linuxでのブラウザ検出は Chromium > Chrome > Edge の優先順位で、
   PATHと `/usr/bin` 等を探索します。見つからない場合は
-  `browser_executable`（設定）か `KLEIA_BROWSER_EXECUTABLE`
-  （環境変数）でChromiumの実パスを指定できます。
-- プロファイルは `~/.local/share/kleia-vr-overlay/browser-profile-chromium`
-  （XDG_DATA_HOMEがあればそちら）。初回はChromiumウィンドウで
+  `browser_executable`（設定）か
+  `STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE`（環境変数。
+  旧名 `KLEIA_BROWSER_EXECUTABLE` も可）でChromiumの実パスを
+  指定できます。
+- プロファイルは `~/.local/share/steamvr-voice-interface-for-muse/browser-profile-chromium`
+  （XDG_DATA_HOMEがあればそちら。a18以前の
+  `~/.local/share/kleia-vr-overlay/` は初回使用時に自動で
+  移動します）。初回はChromiumウィンドウで
   ログイン＋マイク許可が必要です。ログイン待ち中はページに
   干渉しないa9の対策がそのまま効きます。
 - 起動は fork+exec（setsidで分離）で、CDP接続はループバック

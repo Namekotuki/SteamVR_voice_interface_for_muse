@@ -31,7 +31,7 @@ namespace kleia {
 // Honesty notes:
 //  - The Muse web DOM is not a public API. Button lookup is
 //    heuristic (aria-label / text patterns) and every pattern and
-//    CSS selector is configurable in kleia.cfg so a page redesign
+//    CSS selector is configurable in the config file so a page redesign
 //    can be fixed without recompiling.
 //  - Login wait (a9): while the page looks like a sign-in form the
 //    adapter must not interfere with typing. The probe returns
@@ -62,7 +62,7 @@ struct BrowserConfig {
     // profile/port unless left "auto" (inferred from the file name).
     std::string executable;
     // Legacy a8/a9 key (browser_path), kept as an alias of
-    // executable so existing kleia.cfg files keep working.
+    // executable so existing config files keep working.
     std::string browserPath;
     std::string profileDir;    // empty = per-kind app-data default
     int debugPort = 9333;      // base port; per-kind offset added

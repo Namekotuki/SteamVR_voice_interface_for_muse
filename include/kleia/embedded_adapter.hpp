@@ -38,14 +38,14 @@ namespace kleia {
 //   - WebView2 is still the Edge/Chromium engine under the hood;
 //     what changes is that no Edge window, profile or debug port
 //     is involved. The sign-in lives in a dedicated WebView2
-//     profile (%LOCALAPPDATA%\KleiaVROverlay\embedded-profile),
+//     profile (%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\embedded-profile),
 //     so first use needs a fresh sign-in + mic permission.
 //   - Windows only. On Linux/SteamOS this adapter reports
 //     "EMBEDDED: WINDOWS ONLY" and the CDP browser adapter (with
 //     Chromium) remains the path until a CEF build exists.
 
 struct EmbeddedConfig {
-    // Empty = %LOCALAPPDATA%\KleiaVROverlay\embedded-profile.
+    // Empty = %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\embedded-profile.
     std::string profileDir;
     // Show the embedded window at startup (needed for first
     // sign-in). Closing it only hides it; RELAUNCH BROWSER in

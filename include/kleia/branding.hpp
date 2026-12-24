@@ -7,15 +7,16 @@ namespace kleia {
 // Muse". The connected Muse may have its own name (this user's is
 // "Kleia"); when the web page exposes it (see the probe in
 // browser_adapter.cpp) the UI shows that name, otherwise it falls
-// back to plain "Muse". A configured display_name in kleia.cfg
-// always wins over detection.
+// back to plain "Muse". A configured display_name in the
+// config file (steamvr-voice-interface-for-muse.cfg) always
+// wins over detection.
 //
-// Internal identifiers deliberately keep the historical "kleia"
-// spelling for compatibility: exe name (kleia-vr-overlay.exe),
-// kleia.cfg, the SteamVR app key (com.kleia.vr-overlay), action
-// paths (/actions/kleia/...), profile directories and log tags.
-// Renaming those would break shortcuts, saved bindings, sign-ins
-// and the self-updater's asset pattern for no user-visible gain.
+// a18 renamed the user-visible files to the project name (exe,
+// config, zip, manifest, profile folders) with legacy migration
+// / forwarding; see include/kleia/naming.hpp. Identifiers that
+// SteamVR keys user state by (app_key, action paths) and purely
+// internal names (namespace, log tags) keep the historical
+// "kleia" spelling on purpose.
 inline const char* appName() {
     return "SteamVR Voice Interface for Muse";
 }

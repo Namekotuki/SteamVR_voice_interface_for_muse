@@ -1,4 +1,5 @@
 #include "kleia/browser_launch.hpp"
+#include "kleia/naming.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -95,20 +96,10 @@ int browserDebugPort(const BrowserConfig& cfg, BrowserKind resolved) {
 
 namespace {
 
-fs::path defaultProfileBase() {
-#ifdef _WIN32
-    const char* local = std::getenv("LOCALAPPDATA");
-    if (local && *local) return fs::path(local) / "KleiaVROverlay";
-    return fs::path("KleiaVROverlay");
-#else
-    const char* xdg = std::getenv("XDG_DATA_HOME");
-    if (xdg && *xdg) return fs::path(xdg) / "kleia-vr-overlay";
-    const char* home = std::getenv("HOME");
-    if (home && *home)
-        return fs::path(home) / ".local" / "share" / "kleia-vr-overlay";
-    return fs::path("kleia-vr-overlay");
-#endif
-}
+// a18: profiles live under the project-name data folder; the
+// legacy folder is migrated on first use (see naming.hpp), so
+// the signed-in dedicated profile carries over.
+fs::path defaultProfileBase() { return fs::path(appDataBaseDir()); }
 
 // Candidate executable paths for one kind, most likely first.
 // Windows: well-known install locations. Linux/SteamOS: PATH lookup
@@ -222,7 +213,9 @@ ResolvedBrowser resolveBrowser(const BrowserConfig& cfg) {
     std::string explicitExe =
         !cfg.executable.empty() ? cfg.executable : cfg.browserPath;
     if (explicitExe.empty()) {
-        const char* env = std::getenv("KLEIA_BROWSER_EXECUTABLE");
+        const char* env =
+            std::getenv("STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE");
+        if (!env || !*env) env = std::getenv("KLEIA_BROWSER_EXECUTABLE");
         if (env && *env) explicitExe = env;
     }
     if (!explicitExe.empty()) {
