@@ -77,6 +77,27 @@ if [ -f "$TMPDIR_WORK/keep.cfg" ]; then
 fi
 chmod +x "$DEST/steamvr-voice-interface-for-muse"
 
+# Register a desktop entry so the program shows up in the
+# desktop app launcher (SteamOS desktop mode / KDE).
+APPS_DIR="$HOME/.local/share/applications"
+mkdir -p "$APPS_DIR"
+cat > "$APPS_DIR/steamvr-voice-interface-for-muse.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=SteamVR Voice Interface for Muse
+Comment=Talk to your Muse from inside SteamVR
+Exec=$DEST/steamvr-voice-interface-for-muse
+Path=$DEST
+Icon=$DEST/assets/app-icon.png
+Terminal=false
+Categories=Utility;
+EOF
+chmod +x "$APPS_DIR/steamvr-voice-interface-for-muse.desktop"
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+fi
+echo "Desktop entry registered: $APPS_DIR/steamvr-voice-interface-for-muse.desktop"
+
 echo
 echo "Installed to: $DEST"
 echo "To run it:"
