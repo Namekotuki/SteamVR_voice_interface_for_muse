@@ -11,6 +11,7 @@
 #include "muse_voice/browser_adapter.hpp"
 #include "muse_voice/browser_launch.hpp"
 #include "muse_voice/chat_log.hpp"
+#include "muse_voice/color_space.hpp"
 #include "muse_voice/config.hpp"
 #include "muse_voice/json.hpp"
 #include "muse_voice/log.hpp"
@@ -6633,6 +6634,45 @@ static void testSettingsRevision() {
 }
 
 
+// b13: sRGB -> linear conversion for Linux overlay uploads
+// (standalone UI washed-out under both Auto and Gamma
+// declarations; pixels are made actually linear instead).
+static void testColorSpace() {
+    // Endpoints exact.
+    CHECK(srgbChannelToLinear(0) == 0);
+    CHECK(srgbChannelToLinear(255) == 255);
+    // Known sRGB EOTF values: mid grey 128 -> ~55 (0.2158),
+    // dark navy background channels stay very dark, near-white
+    // text barely moves.
+    CHECK(srgbChannelToLinear(128) == 55);
+    CHECK(srgbChannelToLinear(16) == 1);
+    CHECK(srgbChannelToLinear(35) == 4);
+    CHECK(srgbChannelToLinear(238) == 218);
+    // Linear segment below the 0.04045 knee (v <= 10).
+    CHECK(srgbChannelToLinear(10) == 1);
+    // Monotonic non-decreasing, never brightens.
+    for (int i = 1; i < 256; ++i) {
+        CHECK(srgbToLinearLut()[(size_t)i] >=
+              srgbToLinearLut()[(size_t)i - 1]);
+        CHECK(srgbToLinearLut()[(size_t)i] <= i);
+    }
+    // LUT agrees with the function everywhere.
+    for (int i = 0; i < 256; ++i)
+        CHECK(srgbToLinearLut()[(size_t)i] ==
+              srgbChannelToLinear((uint8_t)i));
+    // Buffer conversion: RGB converted, alpha untouched,
+    // in-place aliasing works.
+    uint8_t px[8] = {16, 22, 35, 244, 255, 128, 0, 70};
+    convertRgbaSrgbToLinear(px, px, 2);
+    CHECK(px[0] == 1 && px[1] == 2 && px[2] == 4 && px[3] == 244);
+    CHECK(px[4] == 255 && px[5] == 55 && px[6] == 0 && px[7] == 70);
+    // Out-of-place leaves the source alone.
+    const uint8_t src[4] = {128, 128, 128, 255};
+    uint8_t dst[4] = {0, 0, 0, 0};
+    convertRgbaSrgbToLinear(src, dst, 1);
+    CHECK(src[0] == 128 && dst[0] == 55 && dst[3] == 255);
+}
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -6666,6 +6706,7 @@ int main() {
     testB4();
     testB5();
     testSettingsRevision();
+    testColorSpace();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

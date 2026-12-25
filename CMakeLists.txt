@@ -8,6 +8,18 @@ project(steamvr-voice-interface-for-muse VERSION 0.2.2 LANGUAGES CXX)
 # project root (beta stage since b1: "b" + number; alpha was "a" + number).
 # Bump the number there for each release; it flows into the startup log,
 # --version, and the packaged zip names (tools/package-release.sh).
+# Register VERSION as a configure dependency: file(READ) alone does
+# not make the build system re-run CMake when VERSION changes, so an
+# existing build directory (the ARM64 one, which is built with a bare
+# `cmake --build`) kept compiling main.cpp with the previous release's
+# -DMUSE_VOICE_VERSION_LABEL after a bump. That shipped a b12 binary
+# self-reporting b11 (UI label + updater), looping the update offer.
+# configure_file COPYONLY records the dependency in Make/Ninja, and
+# CMAKE_CONFIGURE_DEPENDS covers generators that honor the property.
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/VERSION"
+               "${CMAKE_CURRENT_BINARY_DIR}/VERSION.stamp" COPYONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MUSE_VOICE_VERSION_LABEL)
 string(STRIP "${MUSE_VOICE_VERSION_LABEL}" MUSE_VOICE_VERSION_LABEL)
 if(NOT MUSE_VOICE_VERSION_LABEL MATCHES "^[ab][0-9]+$")

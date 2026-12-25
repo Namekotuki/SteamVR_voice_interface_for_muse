@@ -31,6 +31,7 @@
 #include "muse_voice/branding.hpp"
 #include "muse_voice/browser_adapter.hpp"
 #include "muse_voice/chat_log.hpp"
+#include "muse_voice/color_space.hpp"
 #include "muse_voice/embedded_adapter.hpp"
 #include "muse_voice/config.hpp"
 #include "muse_voice/dashboard.hpp"
@@ -1367,27 +1368,23 @@ struct GlPanelTexture {
     // GL_RGBA was already correct, matching SetOverlayRaw and
     // the D3D11 R8G8B8A8 texture.
     //
-    // ColorSpace is declared Gamma explicitly, NOT Auto (b11
-    // device report: hue correct after the R/B swap removal,
-    // but the whole UI looked much brighter / washed-out white
-    // than on Windows). The framebuffer holds display-ready
-    // gamma-encoded values (canvas.hpp palette, e.g. the dark
-    // navy background), which is exactly what ColorSpace_Gamma
-    // means in openvr.h: "displayed directly on the display
-    // without any conversion". Auto is documented as assuming
-    // gamma for 8-bit formats -- and that is how the Windows
-    // D3D11 path (R8G8B8A8_UNORM + Auto) behaves, matching the
-    // user's Windows reference -- but on the Linux GL import
-    // path Auto evidently does not resolve that way: the
-    // washed-out look is the signature of gamma-encoded values
-    // being treated as linear and gamma-encoded a second time
-    // (double gamma lifts dark colours most: the navy
-    // background would come out pale blue-grey). Declaring
-    // Gamma removes the guesswork instead of pre-darkening
-    // pixels. The SetOverlayRaw fallback gets the same
-    // declaration via SetOverlayTextureColorSpace (see
-    // declareGammaColorSpace in runOverlay), so both Linux
-    // paths present identically; Windows is untouched.
+    // Colour values are converted sRGB -> linear in the same
+    // pass as the row flip, and the texture is declared
+    // ColorSpace_Linear (see vrTexture below and
+    // muse_voice/color_space.hpp for the full story). Short
+    // version: the framebuffer holds display-ready sRGB
+    // values, which look correct on Windows (D3D11 UNORM +
+    // ColorSpace_Auto), but on this Linux GL import path both
+    // Auto (b11) and an explicit Gamma declaration (b12)
+    // still rendered much brighter / washed-out than Windows
+    // on device -- double gamma, i.e. the declaration is not
+    // honoured here and the values are treated as linear
+    // regardless. So the pixels are made actually linear;
+    // whatever linear -> display conversion SteamVR applies
+    // then lands back on the intended palette. The
+    // SetOverlayRaw fallback converts the same way (see
+    // uploadRawLinear in runOverlay), so both Linux paths
+    // present identically; Windows uploads unchanged.
     bool upload(const uint8_t* rgba, uint32_t w) {
         GlContext& gl = GlContext::instance();
         constexpr unsigned int kTexture2D = 0x0DE1;
@@ -1399,7 +1396,9 @@ struct GlPanelTexture {
             const uint8_t* src = rgba + (size_t)row * rowBytes;
             uint8_t* dst = flipScratch.data() +
                            (size_t)(height - 1 - row) * rowBytes;
-            std::memcpy(dst, src, rowBytes);
+            // Row flip + sRGB -> linear in one pass (alpha
+            // passes through; see color_space.hpp).
+            convertRgbaSrgbToLinear(src, dst, w);
         }
         gl.bindTexture(kTexture2D, texture);
         gl.texSubImage2D(kTexture2D, 0, 0, 0, (int32_t)w,
@@ -1415,9 +1414,10 @@ struct GlPanelTexture {
         vr::Texture_t tex{};
         tex.handle = (void*)(uintptr_t)texture;
         tex.eType = vr::TextureType_OpenGL;
-        // Explicit Gamma, not Auto: see the long comment in
-        // upload() above (b11 washed-out report).
-        tex.eColorSpace = vr::ColorSpace_Gamma;
+        // Pixels were converted to linear in upload(); declare
+        // exactly that. See the long comment in upload() above
+        // (b11/b12 washed-out reports).
+        tex.eColorSpace = vr::ColorSpace_Linear;
         return tex;
     }
 };
@@ -1440,26 +1440,51 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     logPrintf("[muse-voice] OpenVR overlay app started (adapter=%s)\n",
                 app.adapter->name().c_str());
 
-    // Colour-space declaration for every overlay surface.
-    // The framebuffer palette is display-ready gamma-encoded
-    // values, so on Linux/SteamOS each overlay is declared
-    // ColorSpace_Gamma explicitly: with the Auto default the
-    // standalone UI rendered much brighter / washed-out than
-    // Windows (b11 device report), the double-gamma signature
-    // of gamma values being treated as linear on the GL
-    // import path. This covers the SetOverlayRaw fallback and
-    // the small raw overlays (laser, cursor, dashboard
-    // thumbnail); the GL texture path declares Gamma in its
-    // Texture_t as well. Windows keeps its existing behaviour
-    // (D3D11 R8G8B8A8_UNORM + Auto, which already looks
-    // correct), so this is a no-op there.
-    auto declareGammaColorSpace = [](vr::VROverlayHandle_t handle) {
+    // Colour-space handling for every overlay surface.
+    // The framebuffer palette is display-ready sRGB-encoded
+    // values. On Windows they are uploaded unchanged (D3D11
+    // R8G8B8A8_UNORM + ColorSpace_Auto already looks correct).
+    // On Linux/SteamOS both Auto (b11) and an explicit Gamma
+    // declaration (b12) still rendered much brighter /
+    // washed-out than Windows on device -- the double-gamma
+    // signature of sRGB values being treated as linear, i.e.
+    // the declaration is not honoured on the Linux import
+    // paths. So Linux uploads convert pixels sRGB -> linear
+    // (muse_voice/color_space.hpp) and declare
+    // ColorSpace_Linear: the GL path converts in
+    // GlPanelTexture::upload, every SetOverlayRaw upload
+    // converts through uploadRawLinear below. If this still
+    // looks wrong on device (too dark = conversion overshot
+    // because SteamVR was in fact honouring Gamma on some
+    // path), the tunable is srgbChannelToLinear in
+    // color_space.hpp.
+    auto declareLinearColorSpace = [](vr::VROverlayHandle_t handle) {
 #ifndef _WIN32
         if (handle != vr::k_ulOverlayHandleInvalid)
             vr::VROverlay()->SetOverlayTextureColorSpace(
-                handle, vr::ColorSpace_Gamma);
+                handle, vr::ColorSpace_Linear);
 #else
         (void)handle;
+#endif
+    };
+    // SetOverlayRaw with the Linux sRGB -> linear conversion
+    // applied (scratch buffer reused across calls; presents
+    // are frame-gated and the small raw overlays upload once).
+    // On Windows this is a plain SetOverlayRaw of the original
+    // pixels, byte-for-byte the previous behaviour.
+    std::vector<uint8_t> linearScratch;
+    auto uploadRawLinear = [&](vr::VROverlayHandle_t handle,
+                               const uint8_t* data, int w, int h) {
+#ifndef _WIN32
+        declareLinearColorSpace(handle);
+        linearScratch.resize((size_t)w * (size_t)h * 4);
+        convertRgbaSrgbToLinear(data, linearScratch.data(),
+                                (size_t)w * (size_t)h);
+        return vr::VROverlay()->SetOverlayRaw(
+            handle, linearScratch.data(), w, h, 4);
+#else
+        return vr::VROverlay()->SetOverlayRaw(handle, (void*)data,
+                                              w, h, 4);
 #endif
     };
 
@@ -1856,7 +1881,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         vr::VR_Shutdown();
         return 1;
     }
-    declareGammaColorSpace(overlay);
+    declareLinearColorSpace(overlay);
     vr::VROverlay()->SetOverlayWidthInMeters(overlay,
                                              app.cfg.panelWidthMeters);
     vr::VROverlay()->SetOverlayAlpha(overlay, 0.97f);
@@ -1945,13 +1970,12 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #else
         (void)useGpu;
 #endif
-        // Re-declare on the fallback path too, in case a
-        // previous SetOverlayTexture reset the overlay's
-        // colour space; presents are frame-gated, so this is
-        // not a per-frame cost in practice. No-op on Windows.
-        declareGammaColorSpace(handle);
-        auto e = vr::VROverlay()->SetOverlayRaw(handle, (void*)data,
-                                                 w, h, 4);
+        // Fallback presents the same surface the GL path
+        // would have, so it converts + declares Linear the
+        // same way (uploadRawLinear also re-declares, in case
+        // a previous SetOverlayTexture reset the overlay's
+        // colour space). No conversion on Windows.
+        auto e = uploadRawLinear(handle, data, w, h);
         if (e == vr::VROverlayError_None) {
             presentFailStreak = 0;
             return true;
@@ -1989,7 +2013,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     ? "D3D11 shared handle (in-place updates)"
 #else
                     ? "OpenGL texture via EGL (in-place updates, "
-                      "ColorSpace_Gamma)"
+                      "sRGB->linear, ColorSpace_Linear)"
 #endif
                     : "SetOverlayRaw (fallback)");
     app.chatPopups.setEnabled(app.cfg.chatLogEnabled);
@@ -2026,7 +2050,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         (int)cerr);
             chatOverlay = vr::k_ulOverlayHandleInvalid;
         } else {
-            declareGammaColorSpace(chatOverlay);
+            declareLinearColorSpace(chatOverlay);
             vr::VROverlay()->SetOverlayWidthInMeters(
                 chatOverlay,
                 chatLogPopupWidthMeters(app.cfg.panelWidthMeters,
@@ -2142,7 +2166,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 handle = vr::k_ulOverlayHandleInvalid;
                 return;
             }
-            declareGammaColorSpace(handle);
+            declareLinearColorSpace(handle);
             vr::VROverlay()->SetOverlayInputMethod(
                 handle, vr::VROverlayInputMethod_None);
             vr::VROverlay()->SetOverlayFlag(
@@ -2176,8 +2200,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     px[3] = core ? a : (uint8_t)(a / 3);
                 }
             }
-            vr::VROverlay()->SetOverlayRaw(laserOverlay, beam.data(),
-                                           kBeamW, kBeamH, 4);
+            uploadRawLinear(laserOverlay, beam.data(), kBeamW,
+                            kBeamH);
             vr::VROverlay()->SetOverlayAlpha(laserOverlay, 0.9f);
         }
         if (cursorOverlay != vr::k_ulOverlayHandleInvalid) {
@@ -2197,8 +2221,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         px[3] = 230;
                     }
                 }
-            vr::VROverlay()->SetOverlayRaw(cursorOverlay, dot.data(),
-                                           kDot, kDot, 4);
+            uploadRawLinear(cursorOverlay, dot.data(), kDot, kDot);
             vr::VROverlay()->SetOverlayWidthInMeters(cursorOverlay,
                                                      0.016f);
         }
@@ -2242,8 +2265,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             dashOverlay = vr::k_ulOverlayHandleInvalid;
             dashThumb = vr::k_ulOverlayHandleInvalid;
         } else {
-            declareGammaColorSpace(dashOverlay);
-            declareGammaColorSpace(dashThumb);
+            declareLinearColorSpace(dashOverlay);
+            declareLinearColorSpace(dashThumb);
             vr::VROverlay()->SetOverlayWidthInMeters(dashOverlay, 2.0f);
             vr::VROverlay()->SetOverlayInputMethod(
                 dashOverlay, vr::VROverlayInputMethod_Mouse);
@@ -2257,9 +2280,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                        DashboardPanel::kThumbSize * 4);
             DashboardPanel::renderThumbnail(thumb.data(),
                                             app.museAvatar());
-            vr::VROverlay()->SetOverlayRaw(
-                dashThumb, thumb.data(), DashboardPanel::kThumbSize,
-                DashboardPanel::kThumbSize, 4);
+            uploadRawLinear(dashThumb, thumb.data(),
+                            DashboardPanel::kThumbSize,
+                            DashboardPanel::kThumbSize);
             {
                 DashboardView v = app.dashboardView();
                 if (!hoverHighlightEnabled(useDashGpuTexture))
@@ -4764,10 +4787,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         DashboardPanel::kThumbSize * 4);
                     DashboardPanel::renderThumbnail(thumb.data(),
                                                     avatar);
-                    vr::VROverlay()->SetOverlayRaw(
-                        dashThumb, thumb.data(),
-                        DashboardPanel::kThumbSize,
-                        DashboardPanel::kThumbSize, 4);
+                    uploadRawLinear(dashThumb, thumb.data(),
+                                    DashboardPanel::kThumbSize,
+                                    DashboardPanel::kThumbSize);
                     logPrintf("[muse-voice] dashboard tab icon: "
                                 "%s\n",
                                 avatar ? "connected Muse avatar"
