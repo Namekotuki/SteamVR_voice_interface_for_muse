@@ -79,10 +79,12 @@ cp build-win64/openvr_api.dll "$STAGE/"
 cp "$WEBVIEW2_DIR/build/native/x64/WebView2Loader.dll" "$STAGE/"
 cp "$WEBVIEW2_DIR/LICENSE.txt" "$STAGE/LICENSE-webview2.txt"
 mkdir -p "$STAGE/docs"
-cp docs/embedded-browser.md docs/github-update.md "$STAGE/docs/"
+cp docs/embedded-browser.md docs/github-update.md docs/development.md "$STAGE/docs/"
+mkdir -p "$STAGE/docs/images"
+cp docs/images/*.png "$STAGE/docs/images/"
 # assets/ includes the SteamVR manifests and input bindings.
 cp -r assets "$STAGE/"
-cp "$BASE.cfg.example" README.md README.en.md CHANGELOG.md VERSION LICENSE-noto.txt "$STAGE/"
+cp "$BASE.cfg.example" README.md README.en.md CHANGELOG.md VERSION LICENSE LICENSE-noto.txt THIRD-PARTY-NOTICES.md "$STAGE/"
 # OpenVR license, if present in the SDK checkout
 for lic in "$OPENVR_DIR/LICENSE" "$OPENVR_DIR/LICENSE.txt"; do
   [ -f "$lic" ] && cp "$lic" "$STAGE/LICENSE-openvr.txt" && break

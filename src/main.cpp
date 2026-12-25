@@ -430,7 +430,9 @@ struct App {
         if (!browserStatusOverride.empty() &&
             v.browserRunning.empty())
             v.browserRunning =
-                cfg.browser.kind == "chrome" ? "CHROME" : "EDGE";
+                cfg.browser.kind == "chrome"    ? "CHROME"
+                : cfg.browser.kind == "chromium" ? "CHROMIUM"
+                                                 : "EDGE";
         v.followTarget = cfg.followTarget;  // a47
         v.panelHideWhenNotLooking =
             cfg.panelHideWhenNotLooking;  // b4
@@ -679,6 +681,7 @@ int runPreview(const std::string& path, const std::string& stateName,
     // dashboard-display-input-hmd (HMD follow + note).
     SettingsTab previewTab = SettingsTab::Call;
     bool previewBrowserKind = false;
+    bool previewStandalone = false;
     bool previewHmd = false;
     bool previewChatLogOff = false;
     bool dashboardPreview = stateName == "dashboard" ||
@@ -726,6 +729,11 @@ int runPreview(const std::string& path, const std::string& stateName,
         else if (suffix == "call-browser") {
             previewTab = SettingsTab::Call;
             previewBrowserKind = true;
+        } else if (suffix == "call-standalone") {
+            // Standalone (non-Windows) Call tab: system
+            // Chromium only, no connection/kind selectors.
+            previewTab = SettingsTab::Call;
+            previewStandalone = true;
         } else if (suffix != "call") dashboardPreview = false;
     }
     if (dashboardPreview) {
@@ -749,11 +757,18 @@ int runPreview(const std::string& path, const std::string& stateName,
             app.diag.rightDevice = 4;
             app.diag.scenePid = 1234;
             app.diag.lastEventAgeSec = 12;
-            app.cfg.adapter = previewBrowserKind ? "browser"
-                                                 : "embedded";
+            app.cfg.adapter =
+                (previewBrowserKind || previewStandalone)
+                    ? "browser"
+                    : "embedded";
             // Preview the Windows connection choices (the
-            // embedded option exists there) on any host.
-            app.previewWindowsKinds = true;
+            // embedded option exists there) on any host,
+            // except the standalone variant.
+            app.previewWindowsKinds = !previewStandalone;
+            if (previewStandalone) {
+                app.cfg.browser.kind = "chromium";
+                app.browserStatusOverride = "CONNECTED - READY";
+            }
             if (previewBrowserKind) {
                 app.cfg.browser.kind = "chrome";
                 app.browserStatusOverride = "CONNECTED - READY";
@@ -773,10 +788,13 @@ int runPreview(const std::string& path, const std::string& stateName,
             app.cfg.chatLogEnabled = !previewChatLogOff;
             app.cfg.chatLogSeconds = 8;
             app.settingsTab = previewTab;  // a42
-            app.configPath =
-                "C:\\Users\\user\\AppData\\Local\\"
-                "SteamVRVoiceInterfaceForMuse\\"
-                "steamvr-voice-interface-for-muse.cfg";
+            app.configPath = previewStandalone
+                ? "/home/steamos/.local/share/"
+                  "steamvr-voice-interface-for-muse/"
+                  "steamvr-voice-interface-for-muse.cfg"
+                : "C:\\Users\\user\\AppData\\Local\\"
+                  "SteamVRVoiceInterfaceForMuse\\"
+                  "steamvr-voice-interface-for-muse.cfg";
             app.cfg.update.repo = "owner/steamvr-voice-interface-for-muse";
             app.updater.init(app.cfg.update, MUSE_VOICE_VERSION_LABEL, ".");
             app.dashboard.render(app.dashboardView());
