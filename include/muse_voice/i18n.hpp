@@ -191,6 +191,7 @@ struct UiStrings {
     const char* avatarRefetching;   // b4, while queued
     const char* chatLagSpeed;       // b5 Chat Log tab
     const char* updateAvailable;    // footer notice, left of version
+    const char* standaloneBrowser;  // b12: fixed connection note
 };
 
 const UiStrings& uiStrings(Language lang);

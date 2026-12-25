@@ -683,7 +683,7 @@ static void testDashboardPanel() {
         // every offered button has a rect on any build host.
         DashboardPanel::HitContext baseCtx;
         baseCtx.embeddedAvailable = true;
-        baseCtx.windowsBrowserKinds = false;
+        baseCtx.windowsBrowserKinds = true;
         Panel::Rect r = DashboardPanel::rectFor(b, baseCtx);
         CHECK(r.w > 0 && r.h > 0);
         CHECK(r.x >= 0 && r.y >= 0 &&
@@ -736,10 +736,10 @@ static void testDashboardPanel() {
     CHECK(DashboardPanel::tabFor(
               DashboardButton::ToggleDesktopWindow) ==
           SettingsTab::Other);
-    // b7: browser-kind row only with the external browser.
-    // Windows: Auto/Chrome/Edge (no Chromium, no Firefox);
-    // other platforms: Auto/Chromium/Chrome/Edge. Firefox
-    // has no rect and is never hit anywhere.
+    // Browser-kind row only with the external browser,
+    // and only on Windows (Auto/Chrome/Edge; b12 removed
+    // the row off Windows). Chromium/Firefox have no rect
+    // and are never hit anywhere.
     {
         DashboardPanel::HitContext ctx;
         ctx.tab = SettingsTab::Call;
@@ -761,43 +761,32 @@ static void testDashboardPanel() {
         CHECK(DashboardPanel::rectFor(
                   DashboardButton::BrowserFirefox, ctx)
                   .w == 0);
+        // b12: off Windows there is no connection or
+        // browser-kind choice at all (system Chromium is
+        // the only connection): zero rects, never hit.
+        // The desktop-settings toggle is Windows-only too.
         ctx.windowsBrowserKinds = false;
         ctx.embeddedAvailable = false;
         for (DashboardButton b :
-             {DashboardButton::BrowserAuto,
+             {DashboardButton::AdapterBrowser,
+              DashboardButton::AdapterEmbedded,
+              DashboardButton::BrowserAuto,
               DashboardButton::BrowserChromium,
               DashboardButton::BrowserChrome,
-              DashboardButton::BrowserEdge}) {
+              DashboardButton::BrowserEdge,
+              DashboardButton::BrowserFirefox,
+              DashboardButton::ToggleDesktopWindow}) {
             Panel::Rect r = DashboardPanel::rectFor(b, ctx);
-            CHECK(r.w > 0 && r.h > 0);
-            CHECK(DashboardPanel::hitTest(
-                      r.x + r.w / 2, r.y + r.h / 2, ctx) == b);
+            CHECK(r.w == 0 && r.h == 0);
         }
-        CHECK(DashboardPanel::rectFor(
-                  DashboardButton::BrowserFirefox, ctx)
-                  .w == 0);
-        // No embedded option off Windows: zero rect, never
-        // hit, and the browser choice takes the whole row.
-        CHECK(DashboardPanel::rectFor(
-                  DashboardButton::AdapterEmbedded, ctx)
-                  .w == 0);
-        Panel::Rect wide = DashboardPanel::rectFor(
-            DashboardButton::AdapterBrowser, ctx);
-        CHECK(wide.w >= 400);
-        CHECK(DashboardPanel::hitTest(
-                  wide.x + wide.w - 4, wide.y + wide.h / 2,
-                  ctx) == DashboardButton::AdapterBrowser);
-        ctx.browserKindVisible = false;
-        Panel::Rect cr = DashboardPanel::rectFor(
-            DashboardButton::BrowserChromium, ctx);
-        CHECK(DashboardPanel::hitTest(
-                  cr.x + cr.w / 2, cr.y + cr.h / 2, ctx) ==
+        // Former kind-row pixels hit nothing on Call tab.
+        CHECK(DashboardPanel::hitTest(100, 470, ctx) ==
               DashboardButton::None);
-        ctx.browserKindVisible = true;
+        CHECK(DashboardPanel::hitTest(250, 386, ctx) ==
+              DashboardButton::None);
         ctx.tab = SettingsTab::Other;
-        CHECK(DashboardPanel::hitTest(
-                  cr.x + cr.w / 2, cr.y + cr.h / 2, ctx) !=
-              DashboardButton::BrowserChromium);
+        CHECK(DashboardPanel::hitTest(250, 290, ctx) ==
+              DashboardButton::None);
     }
     // a47: Call tab has one wide call-state button (no mute
     // button); auto-start and desktop-settings are separate
@@ -808,8 +797,10 @@ static void testDashboardPanel() {
         CHECK(conv.w >= 400);
         Panel::Rect al = DashboardPanel::rectFor(
             DashboardButton::ToggleAutoLaunch);
+        DashboardPanel::HitContext dwCtx;
+        dwCtx.windowsBrowserKinds = true;
         Panel::Rect dw = DashboardPanel::rectFor(
-            DashboardButton::ToggleDesktopWindow);
+            DashboardButton::ToggleDesktopWindow, dwCtx);
         CHECK(al.y + al.h <= dw.y);
     }
     {
@@ -837,6 +828,7 @@ static void testDashboardPanel() {
     {
         DashboardPanel::HitContext ctx;
         ctx.embeddedAvailable = true;
+        ctx.windowsBrowserKinds = true;
         Panel::Rect rb = DashboardPanel::rectFor(
             DashboardButton::AdapterBrowser, ctx);
         Panel::Rect re = DashboardPanel::rectFor(
@@ -882,12 +874,17 @@ static void testDashboardPanel() {
 
     // Hover changes only on button change, with edge hysteresis.
     DashboardHoverTracker hover;
-    auto c = center(DashboardPanel::rectFor(DashboardButton::AdapterBrowser));
-    CHECK(hover.update(c.first, c.second));
+    DashboardPanel::HitContext hoverCtx;
+    hoverCtx.windowsBrowserKinds = true;
+    hoverCtx.embeddedAvailable = true;
+    auto c = center(DashboardPanel::rectFor(
+        DashboardButton::AdapterBrowser, hoverCtx));
+    CHECK(hover.update(c.first, c.second, hoverCtx));
     CHECK(hover.button() == DashboardButton::AdapterBrowser);
-    CHECK(!hover.update(c.first + 3, c.second + 2));  // jitter, same button
-    Panel::Rect r = DashboardPanel::rectFor(DashboardButton::AdapterBrowser);
-    CHECK(!hover.update(r.x + r.w + 3, c.second));  // within hysteresis
+    CHECK(!hover.update(c.first + 3, c.second + 2, hoverCtx));
+    Panel::Rect r = DashboardPanel::rectFor(
+        DashboardButton::AdapterBrowser, hoverCtx);
+    CHECK(!hover.update(r.x + r.w + 3, c.second, hoverCtx));
     CHECK(hover.button() == DashboardButton::AdapterBrowser);
     CHECK(hover.update(700, 400));
     CHECK(hover.button() == DashboardButton::None);
@@ -1374,24 +1371,28 @@ static void testBrowserAdapter() {
     v.browserRunning = "CHROMIUM";
     CHECK(dash.render(v));
     CHECK(!dash.render(v));
-    for (DashboardButton b :
-         {DashboardButton::BrowserAuto, DashboardButton::BrowserChrome,
-          DashboardButton::BrowserEdge}) {
-        Panel::Rect r = DashboardPanel::rectFor(b);
-        CHECK(r.w > 0 && r.h > 0);
-        CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2) == b);
+    {
+        DashboardPanel::HitContext kindCtx;
+        kindCtx.windowsBrowserKinds = true;
+        kindCtx.embeddedAvailable = true;
+        for (DashboardButton b :
+             {DashboardButton::BrowserAuto,
+              DashboardButton::BrowserChrome,
+              DashboardButton::BrowserEdge}) {
+            Panel::Rect r = DashboardPanel::rectFor(b, kindCtx);
+            CHECK(r.w > 0 && r.h > 0);
+            CHECK(DashboardPanel::hitTest(
+                      r.x + r.w / 2, r.y + r.h / 2, kindCtx) == b);
+        }
     }
     {
-        // b7: Chromium slot exists only off Windows;
-        // Firefox is never offered.
+        // b12: no browser-kind slot off Windows at all;
+        // Chromium/Firefox are never offered on Windows.
         DashboardPanel::HitContext ctx;
         ctx.windowsBrowserKinds = false;
         Panel::Rect r = DashboardPanel::rectFor(
             DashboardButton::BrowserChromium, ctx);
-        CHECK(r.w > 0);
-        CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
-                                      ctx) ==
-              DashboardButton::BrowserChromium);
+        CHECK(r.w == 0);
         ctx.windowsBrowserKinds = true;
         CHECK(DashboardPanel::rectFor(
                   DashboardButton::BrowserChromium, ctx)
@@ -1885,6 +1886,14 @@ static void testBrowserLaunch() {
     // b7: leftover firefox config falls back to auto.
     CHECK(normalizeBrowserKind("firefox", true) == "auto");
     CHECK(normalizeBrowserKind("firefox", false) == "auto");
+    // b12: leftover Chrome/Edge kinds off Windows are
+    // ignored (system Chromium via auto); Windows keeps
+    // them, and custom stays an escape hatch.
+    CHECK(normalizeBrowserKind("chrome", false) == "auto");
+    CHECK(normalizeBrowserKind("edge", false) == "auto");
+    CHECK(normalizeBrowserKind("chrome", true) == "chrome");
+    CHECK(normalizeBrowserKind("edge", true) == "edge");
+    CHECK(normalizeBrowserKind("custom", false) == "custom");
     CHECK(normalizeBrowserKind("Firefox", true) == "auto");
     CHECK(normalizeBrowserKind("nonsense", true) == "auto");
     CHECK(parseBrowserKind("Chrome") == BrowserKind::Chrome);
@@ -1949,8 +1958,15 @@ static void testBrowserLaunch() {
     CHECK(r.debugPort == 9335);
     cfg.kind = "edge";
     r = resolveBrowser(cfg);
+#ifdef _WIN32
     CHECK(r.kind == BrowserKind::Edge);
     CHECK(r.debugPort == 9333);
+#else
+    // b12: kind choice is ignored off Windows; the
+    // explicit executable's kind is inferred instead.
+    CHECK(r.kind == BrowserKind::Chromium);
+    CHECK(r.debugPort == 9335);
+#endif
     cfg.kind = "auto";
     cfg.executable.clear();
     cfg.browserPath = "/opt/brave/brave";  // legacy alias still works
@@ -2077,7 +2093,12 @@ static void testBrowserLaunch() {
     Config loaded;
     std::string err;
     CHECK(loadConfig(path, loaded, err));
+#ifdef _WIN32
     CHECK(loaded.browser.kind == "chrome");
+#else
+    // b12: leftover kind loads as auto off Windows.
+    CHECK(loaded.browser.kind == "auto");
+#endif
     c.browser.kind = "firefox";
     CHECK(saveSettingsToConfig(path, c));
     CHECK(loadConfig(path, loaded, err));
@@ -4148,12 +4169,14 @@ static void testChatLog() {
         rp.setSeconds(8);
         settleChatBaseline(rp, {{"muse", "history"}}, 0);
         CHECK(rp.entries().empty());
-        CHECK(rp.update({{"muse", "history"},
-                         {"muse", "settle0"}, {"muse", "settle1"},
-                         {"muse", "settle2"}, {"", "hello"}},
-                        1));
-        CHECK(rp.entries().size() == 1);
-        CHECK(rp.entries()[0].role.empty());
+        // b12: an unknown-role tail turn is held, not
+        // popped with the unknown-speaker label; it pops
+        // once the role resolves (next poll here).
+        CHECK(!rp.update({{"muse", "history"},
+                          {"muse", "settle0"}, {"muse", "settle1"},
+                          {"muse", "settle2"}, {"", "hello"}},
+                         1));
+        CHECK(rp.entries().empty());
         rp.update({{"muse", "history"}, {"muse", "settle0"},
                    {"muse", "settle1"}, {"muse", "settle2"},
                    {"user", "hello"}},
@@ -5915,6 +5938,89 @@ static void testB5() {
         CHECK(pop.update(win, 10));
         CHECK(pop.entries().size() == 1);
         CHECK(pop.entries()[0].text == "new turn");
+    }
+    {
+        // b11 standalone log pattern: 16-message window,
+        // unknowns resolving slowly (8 -> 0 over 11 changed
+        // reads), with old-message readings changing along
+        // the way (a mid-window old text gains page chrome,
+        // another is replaced by a re-rendered variant).
+        // Nothing old may pop; the known-role greeting
+        // appended at the tail during resolution pops; a
+        // later unknown tail turn is held until its role
+        // resolves; unknowns returning mid-window after
+        // settle (the log's late ?=2) stay silent.
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        pop.setMaxVisible(8);
+        std::vector<ChatMessage> win;
+        for (int i = 0; i < 16; ++i)
+            win.push_back({"", "history message number " +
+                                    std::to_string(i) +
+                                    " with enough text"});
+        // Baseline: u=2 m=6 ?=8.
+        for (int i = 0; i < 16; ++i)
+            win[i].role = i < 2 ? "user" : i < 8 ? "muse" : "";
+        CHECK(!pop.update(win, 0));
+        CHECK(pop.entries().empty());
+        // Resolution reads: one unknown resolves per read;
+        // at read 4 a mid-window old text gains chrome
+        // (containment identity), at read 6 another old
+        // text is re-read as a different variant while
+        // still unknown (mid-window unknown: suppressed).
+        double t = 0;
+        for (int read = 0; read < 8; ++read) {
+            t += 7;
+            // Greeting appended at the tail on read 2
+            // (window shifts, unknowns still present).
+            if (read == 2) {
+                win.erase(win.begin());
+                win.push_back({"muse", "greeting at call start"});
+            }
+            // After the greeting shift the remaining
+            // unknowns sit one index lower.
+            win[(read < 2 ? 8 : 7) + read].role =
+                read % 2 ? "muse" : "user";
+            if (read == 3)
+                win[5].text = "React Reply " + win[5].text;
+            if (read == 5)
+                win[12].text = "re-rendered old variant text";
+            pop.update(win, t);
+            if (read < 2) CHECK(pop.entries().empty());
+        }
+        // Only the greeting popped, exactly once.
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "greeting at call start");
+        CHECK(pop.entries()[0].role == "muse");
+        // Settle is done (unknowns resolved); role flips
+        // and returning mid-window unknowns stay silent,
+        // even with a changed old reading.
+        win[3].role = "user";
+        win[4].role = "";
+        win[6].text = "another re-read old variant";
+        win[6].role = "";
+        CHECK(!pop.update(win, t + 7));
+        CHECK(pop.entries().size() == 1);
+        // New unknown tail turn: held, then pops resolved.
+        win.erase(win.begin());
+        win.push_back({"", "fresh unknown turn"});
+        CHECK(!pop.update(win, t + 14));
+        CHECK(pop.entries().size() == 1);
+        win.back().role = "user";
+        CHECK(pop.update(win, t + 15));
+        CHECK(pop.entries().size() == 2);
+        CHECK(pop.entries()[1].text == "fresh unknown turn");
+        CHECK(pop.entries()[1].role == "user");
+        // Unknown tail turn that never resolves pops after
+        // a few seconds still at the tail.
+        win.erase(win.begin());
+        win.push_back({"", "never attributed turn"});
+        CHECK(!pop.update(win, t + 21));
+        CHECK(pop.entries().size() == 2);
+        CHECK(pop.update(win, t + 27));
+        CHECK(pop.entries().size() == 3);
+        CHECK(pop.entries()[2].text == "never attributed turn");
+        CHECK(pop.entries()[2].role.empty());
     }
     // Probe JS: repeats kept, long messages truncated not
     // skipped, tail window widened.

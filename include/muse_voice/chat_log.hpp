@@ -142,7 +142,10 @@ public:
     static constexpr size_t kMaxVisible = 3;
 
     void setEnabled(bool enabled) {
-        if (enabled_ && !enabled) entries_.clear();
+        if (enabled_ && !enabled) {
+            entries_.clear();
+            pendingUnknown_.clear();
+        }
         if (!enabled_ && enabled) {
             baselinePending_ = true;
             baselineSettlePolls_ = 0;
@@ -214,9 +217,11 @@ public:
     // page finished rendering it.
     void reset() {
         entries_.clear();
+        pendingUnknown_.clear();
         lastSnapshot_.clear();
         baselinePending_ = true;
         baselineSettlePolls_ = 0;
+        settleDone_ = false;
     }
 
 private:
@@ -226,8 +231,32 @@ private:
     bool keepExpanded_ = true;  // a26
     bool baselinePending_ = true;
     // b7: polls absorbed silently after the baseline while
-    // role inference settles (see update()).
+    // role inference settles (see update()). b12: the
+    // settle window lasts at least 3 changed snapshots and
+    // continues while unknown roles remain (capped), since
+    // on the standalone build role resolution was still
+    // progressing 10+ changed reads / ~80 s after call
+    // start, long past the old fixed window.
     int baselineSettlePolls_ = 0;
+    double baselineAt_ = 0;
+    // Set once the settle window has completed; unknown
+    // roles reappearing later (layout flips) must not
+    // re-arm it -- steady-state handling covers those.
+    bool settleDone_ = false;
+    // b12: a genuinely new tail message whose role is not
+    // known yet is held here instead of popping with the
+    // neutral unknown-speaker label. It pops once its role
+    // resolves near the tail, or after a few seconds still
+    // unknown at the tail. Unknown-role candidates in the
+    // middle of the window are never held or popped: new
+    // turns append at the tail, so a mid-window unknown is
+    // old history whose reading changed (staged rendering,
+    // layout shift, text gaining/losing page chrome).
+    struct PendingUnknown {
+        std::string text;
+        double firstSeen = 0;
+    };
+    std::vector<PendingUnknown> pendingUnknown_;
     std::vector<ChatMessage> lastSnapshot_;
     std::vector<ChatPopupEntry> entries_;
     // Session memory of message texts already seen, as a

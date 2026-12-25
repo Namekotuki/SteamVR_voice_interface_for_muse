@@ -24,19 +24,18 @@ Rect tabRect(int i) { return {32 + i * 194, 104, 184, 44}; }
 Rect convRect() { return {32, 184, 460, 52}; }
 Rect talkHoldRect() { return {32, 272, 224, 52}; }
 Rect talkToggleRect() { return {268, 272, 224, 52}; }
-// b7: without the embedded option (non-Windows) the
-// external-browser choice takes the whole row.
+// Without the embedded option the external-browser
+// choice takes the whole row (Windows preview layouts).
 Rect adapterBrowserRect(bool embeddedAvailable) {
     return {32, 360, embeddedAvailable ? 224 : 460, 52};
 }
 Rect adapterEmbeddedRect() { return {268, 360, 224, 52}; }
-// b7: Windows kinds are Auto/Chrome/Edge in three wide
-// slots; other platforms add Chromium as a fourth slot.
+// Windows kinds are Auto/Chrome/Edge in three wide slots.
+// b12: off Windows there is no kind row at all.
 Rect browserAutoRect(bool windows) {
     return windows ? Rect{32, 448, 148, 44}
                    : Rect{32, 448, 108, 44};
 }
-Rect browserChromiumRect() { return {148, 448, 112, 44}; }
 Rect browserChromeRect(bool windows) {
     return windows ? Rect{188, 448, 148, 44}
                    : Rect{268, 448, 108, 44};
@@ -544,25 +543,33 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b,
         case DashboardButton::AdapterHotkey:
             return {0, 0, 0, 0};  // a19: not shown in the UI
         case DashboardButton::AdapterBrowser:
-            return adapterBrowserRect(ctx.embeddedAvailable);
+            // b12: no connection choice off Windows.
+            return ctx.windowsBrowserKinds
+                       ? adapterBrowserRect(ctx.embeddedAvailable)
+                       : Rect{0, 0, 0, 0};
         case DashboardButton::AdapterEmbedded:
             // b7: no embedded option off Windows.
             return ctx.embeddedAvailable
                        ? adapterEmbeddedRect()
                        : Rect{0, 0, 0, 0};
         case DashboardButton::BrowserAuto:
-            return browserAutoRect(ctx.windowsBrowserKinds);
         case DashboardButton::BrowserChromium:
-            // Chromium is not a Windows kind choice.
-            return ctx.windowsBrowserKinds
-                       ? Rect{0, 0, 0, 0}
-                       : browserChromiumRect();
         case DashboardButton::BrowserFirefox:
-            return {0, 0, 0, 0};  // b7: no longer offered
         case DashboardButton::BrowserChrome:
-            return browserChromeRect(ctx.windowsBrowserKinds);
         case DashboardButton::BrowserEdge:
-            return browserEdgeRect(ctx.windowsBrowserKinds);
+            // b12: browser-kind choices exist on Windows
+            // only (Auto/Chrome/Edge). Off Windows the
+            // system Chromium is the only connection, so
+            // no kind button has a rect there; Chromium
+            // and Firefox are not Windows choices either.
+            if (!ctx.windowsBrowserKinds) return {0, 0, 0, 0};
+            if (b == DashboardButton::BrowserAuto)
+                return browserAutoRect(true);
+            if (b == DashboardButton::BrowserChrome)
+                return browserChromeRect(true);
+            if (b == DashboardButton::BrowserEdge)
+                return browserEdgeRect(true);
+            return {0, 0, 0, 0};
         case DashboardButton::TalkHold: return talkHoldRect();
         case DashboardButton::TalkToggle: return talkToggleRect();
         case DashboardButton::VolumeDown: return volumeDownRect();
@@ -637,7 +644,11 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b,
         case DashboardButton::ToggleAutoLaunch:
             return autoLaunchRect();
         case DashboardButton::ToggleDesktopWindow:
-            return desktopWindowRect();
+            // b12: the desktop settings window is Windows
+            // only; no toggle off Windows.
+            return ctx.windowsBrowserKinds
+                       ? desktopWindowRect()
+                       : Rect{0, 0, 0, 0};
         case DashboardButton::UpdateAction: return updateActionRect();
         case DashboardButton::OpenConfigFolder:
             return openConfigFolderRect();
@@ -806,21 +817,29 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
             b != DashboardButton::TabChatLog &&
             b != DashboardButton::ToggleChatLog)
             continue;
-        // Browser-kind row exists only for the external
-        // browser; Chromium is not a Windows choice and
-        // Firefox is no longer offered anywhere (b7).
-        if (b == DashboardButton::BrowserAuto ||
+        // b12: connection/browser-kind choices exist on
+        // Windows only. Off Windows the system Chromium
+        // is the only connection, so none of these buttons
+        // is hittable there. On Windows the kind row also
+        // only exists for the external browser, and
+        // Chromium/Firefox are not choices (b7).
+        if (b == DashboardButton::AdapterBrowser ||
+            b == DashboardButton::BrowserAuto ||
             b == DashboardButton::BrowserChromium ||
             b == DashboardButton::BrowserFirefox ||
             b == DashboardButton::BrowserChrome ||
             b == DashboardButton::BrowserEdge) {
-            if (!ctx.browserKindVisible) continue;
-            if (b == DashboardButton::BrowserChromium &&
-                ctx.windowsBrowserKinds)
+            if (!ctx.windowsBrowserKinds) continue;
+            if (b != DashboardButton::AdapterBrowser &&
+                !ctx.browserKindVisible)
                 continue;
-            if (b == DashboardButton::BrowserFirefox)
+            if (b == DashboardButton::BrowserChromium ||
+                b == DashboardButton::BrowserFirefox)
                 continue;
         }
+        if (b == DashboardButton::ToggleDesktopWindow &&
+            !ctx.windowsBrowserKinds)
+            continue;
         // b7: embedded option and its Browser-tab controls
         // do not exist off Windows.
         if (!ctx.embeddedAvailable &&
@@ -974,6 +993,12 @@ bool DashboardPanel::render(const DashboardView& v) {
             ch = (char)std::toupper((unsigned char)ch);
         if (v.adapter == "embedded")
             return std::string(ui.engineWebView2);
+        if (v.adapter == "browser" && !v.windowsBrowserKinds)
+            // b12: no kind choice to report; name the
+            // browser actually running (system Chromium).
+            return std::string(ui.kindPrefix) +
+                   (v.browserRunning.empty() ? "CHROMIUM"
+                                             : v.browserRunning);
         if (v.adapter == "browser")
             return std::string(ui.kindPrefix) + kind +
                    (v.browserRunning.empty() ||
@@ -1052,31 +1077,33 @@ bool DashboardPanel::render(const DashboardView& v) {
                v.talkMode == TalkMode::Toggle);
 
         sectionLabel(32, 340, ui.sectionConnection);
-        button(DashboardButton::AdapterBrowser, ui.browser,
-               v.adapter == "browser");
-        // b7: embedded option only where it exists
-        // (Windows); elsewhere the browser button is wide.
-        if (v.embeddedAvailable)
-            button(DashboardButton::AdapterEmbedded, ui.embedded,
-                   v.adapter == "embedded");
-
-        // The browser-kind row only exists for the
-        // external-browser connection. Windows offers
-        // Auto/Chrome/Edge; other platforms also Chromium.
-        if (v.adapter == "browser") {
-            sectionLabel(32, 428, ui.sectionBrowserKind);
-            button(DashboardButton::BrowserAuto, ui.autoKind,
-                   v.browserKind == "auto", kButton, 2);
-            if (!v.windowsBrowserKinds)
-                button(DashboardButton::BrowserChromium, "CHROMIUM",
-                       v.browserKind == "chromium", kButton, 2);
-            button(DashboardButton::BrowserChrome, "CHROME",
-                   v.browserKind == "chrome", kButton, 2);
-            button(DashboardButton::BrowserEdge, "EDGE",
-                   v.browserKind == "edge", kButton, 2);
-        } else if (v.embeddedAvailable &&
-                   v.adapter == "embedded") {
-            line(32, 448, ui.browserTabNote, kAccent);
+        if (!v.windowsBrowserKinds) {
+            // b12: standalone has exactly one connection
+            // (system Chromium), so there is nothing to
+            // choose: a static note instead of the
+            // connection/browser-kind selectors.
+            line(32, 368, ui.standaloneBrowser, kAccent);
+        } else {
+            button(DashboardButton::AdapterBrowser, ui.browser,
+                   v.adapter == "browser");
+            if (v.embeddedAvailable)
+                button(DashboardButton::AdapterEmbedded,
+                       ui.embedded, v.adapter == "embedded");
+            // The browser-kind row only exists for the
+            // external-browser connection (Windows:
+            // Auto/Chrome/Edge).
+            if (v.adapter == "browser") {
+                sectionLabel(32, 428, ui.sectionBrowserKind);
+                button(DashboardButton::BrowserAuto, ui.autoKind,
+                       v.browserKind == "auto", kButton, 2);
+                button(DashboardButton::BrowserChrome, "CHROME",
+                       v.browserKind == "chrome", kButton, 2);
+                button(DashboardButton::BrowserEdge, "EDGE",
+                       v.browserKind == "edge", kButton, 2);
+            } else if (v.embeddedAvailable &&
+                       v.adapter == "embedded") {
+                line(32, 448, ui.browserTabNote, kAccent);
+            }
         }
 
         // b2: call-audio volume 0-100% (step 5). The probe
@@ -1524,11 +1551,15 @@ bool DashboardPanel::render(const DashboardView& v) {
                v.autoLaunch ? ui.autoOn : ui.autoOff, v.autoLaunch,
                kButton, 2);
 
-        sectionLabel(32, 252, ui.sectionDesktopSettings);
-        button(DashboardButton::ToggleDesktopWindow,
-               v.desktopWindowVisible ? ui.desktopSettingsOn
-                                      : ui.desktopSettingsOff,
-               v.desktopWindowVisible, kButton, 2);
+        // b12: desktop settings window is Windows only.
+        if (v.windowsBrowserKinds) {
+            sectionLabel(32, 252, ui.sectionDesktopSettings);
+            button(DashboardButton::ToggleDesktopWindow,
+                   v.desktopWindowVisible
+                       ? ui.desktopSettingsOn
+                       : ui.desktopSettingsOff,
+                   v.desktopWindowVisible, kButton, 2);
+        }
 
         sectionLabel(32, 340, ui.sectionUpdate);
         c.roundedRect(32, 360, 460, 52, 16, Color{23, 32, 48, 255});

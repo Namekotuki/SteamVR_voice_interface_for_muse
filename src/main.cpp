@@ -1347,10 +1347,29 @@ struct GlPanelTexture {
     // alone fixed the orientation. So the framebuffer's RGBA
     // byte order (canvas.hpp Color{r,g,b,a}) declared as
     // GL_RGBA was already correct, matching SetOverlayRaw and
-    // the D3D11 R8G8B8A8 texture. ColorSpace stays Auto, same
-    // as the D3D11 path and the SetOverlayRaw overlay default:
-    // per openvr.h Auto means gamma for 8-bit formats, and
-    // there is no evidence the GL path resolves it differently.
+    // the D3D11 R8G8B8A8 texture.
+    //
+    // ColorSpace is declared Gamma explicitly, NOT Auto (b11
+    // device report: hue correct after the R/B swap removal,
+    // but the whole UI looked much brighter / washed-out white
+    // than on Windows). The framebuffer holds display-ready
+    // gamma-encoded values (canvas.hpp palette, e.g. the dark
+    // navy background), which is exactly what ColorSpace_Gamma
+    // means in openvr.h: "displayed directly on the display
+    // without any conversion". Auto is documented as assuming
+    // gamma for 8-bit formats -- and that is how the Windows
+    // D3D11 path (R8G8B8A8_UNORM + Auto) behaves, matching the
+    // user's Windows reference -- but on the Linux GL import
+    // path Auto evidently does not resolve that way: the
+    // washed-out look is the signature of gamma-encoded values
+    // being treated as linear and gamma-encoded a second time
+    // (double gamma lifts dark colours most: the navy
+    // background would come out pale blue-grey). Declaring
+    // Gamma removes the guesswork instead of pre-darkening
+    // pixels. The SetOverlayRaw fallback gets the same
+    // declaration via SetOverlayTextureColorSpace (see
+    // declareGammaColorSpace in runOverlay), so both Linux
+    // paths present identically; Windows is untouched.
     bool upload(const uint8_t* rgba, uint32_t w) {
         GlContext& gl = GlContext::instance();
         constexpr unsigned int kTexture2D = 0x0DE1;
@@ -1378,7 +1397,9 @@ struct GlPanelTexture {
         vr::Texture_t tex{};
         tex.handle = (void*)(uintptr_t)texture;
         tex.eType = vr::TextureType_OpenGL;
-        tex.eColorSpace = vr::ColorSpace_Auto;
+        // Explicit Gamma, not Auto: see the long comment in
+        // upload() above (b11 washed-out report).
+        tex.eColorSpace = vr::ColorSpace_Gamma;
         return tex;
     }
 };
@@ -1400,6 +1421,29 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     logPrintf("[muse-voice] %s %s\n", appName(), MUSE_VOICE_VERSION_LABEL);
     logPrintf("[muse-voice] OpenVR overlay app started (adapter=%s)\n",
                 app.adapter->name().c_str());
+
+    // Colour-space declaration for every overlay surface.
+    // The framebuffer palette is display-ready gamma-encoded
+    // values, so on Linux/SteamOS each overlay is declared
+    // ColorSpace_Gamma explicitly: with the Auto default the
+    // standalone UI rendered much brighter / washed-out than
+    // Windows (b11 device report), the double-gamma signature
+    // of gamma values being treated as linear on the GL
+    // import path. This covers the SetOverlayRaw fallback and
+    // the small raw overlays (laser, cursor, dashboard
+    // thumbnail); the GL texture path declares Gamma in its
+    // Texture_t as well. Windows keeps its existing behaviour
+    // (D3D11 R8G8B8A8_UNORM + Auto, which already looks
+    // correct), so this is a no-op there.
+    auto declareGammaColorSpace = [](vr::VROverlayHandle_t handle) {
+#ifndef _WIN32
+        if (handle != vr::k_ulOverlayHandleInvalid)
+            vr::VROverlay()->SetOverlayTextureColorSpace(
+                handle, vr::ColorSpace_Gamma);
+#else
+        (void)handle;
+#endif
+    };
 
     // a15 self-update: only when update_repo is configured (public
     // GitHub repo; no account/token on the app side). The startup
@@ -1794,6 +1838,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         vr::VR_Shutdown();
         return 1;
     }
+    declareGammaColorSpace(overlay);
     vr::VROverlay()->SetOverlayWidthInMeters(overlay,
                                              app.cfg.panelWidthMeters);
     vr::VROverlay()->SetOverlayAlpha(overlay, 0.97f);
@@ -1882,6 +1927,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #else
         (void)useGpu;
 #endif
+        // Re-declare on the fallback path too, in case a
+        // previous SetOverlayTexture reset the overlay's
+        // colour space; presents are frame-gated, so this is
+        // not a per-frame cost in practice. No-op on Windows.
+        declareGammaColorSpace(handle);
         auto e = vr::VROverlay()->SetOverlayRaw(handle, (void*)data,
                                                  w, h, 4);
         if (e == vr::VROverlayError_None) {
@@ -1920,7 +1970,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #ifdef MUSE_VOICE_HAVE_D3D11
                     ? "D3D11 shared handle (in-place updates)"
 #else
-                    ? "OpenGL texture via EGL (in-place updates)"
+                    ? "OpenGL texture via EGL (in-place updates, "
+                      "ColorSpace_Gamma)"
 #endif
                     : "SetOverlayRaw (fallback)");
     app.chatPopups.setEnabled(app.cfg.chatLogEnabled);
@@ -1957,6 +2008,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         (int)cerr);
             chatOverlay = vr::k_ulOverlayHandleInvalid;
         } else {
+            declareGammaColorSpace(chatOverlay);
             vr::VROverlay()->SetOverlayWidthInMeters(
                 chatOverlay,
                 chatLogPopupWidthMeters(app.cfg.panelWidthMeters,
@@ -2072,6 +2124,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 handle = vr::k_ulOverlayHandleInvalid;
                 return;
             }
+            declareGammaColorSpace(handle);
             vr::VROverlay()->SetOverlayInputMethod(
                 handle, vr::VROverlayInputMethod_None);
             vr::VROverlay()->SetOverlayFlag(
@@ -2171,6 +2224,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             dashOverlay = vr::k_ulOverlayHandleInvalid;
             dashThumb = vr::k_ulOverlayHandleInvalid;
         } else {
+            declareGammaColorSpace(dashOverlay);
+            declareGammaColorSpace(dashThumb);
             vr::VROverlay()->SetOverlayWidthInMeters(dashOverlay, 2.0f);
             vr::VROverlay()->SetOverlayInputMethod(
                 dashOverlay, vr::VROverlayInputMethod_Mouse);

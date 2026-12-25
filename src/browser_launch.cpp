@@ -40,6 +40,14 @@ std::string normalizeBrowserKind(const std::string& kind,
     std::string v;
     for (unsigned char c : kind) v += (char)std::tolower(c);
     if (windows && v == "chromium") return "auto";
+    // b12: off Windows there is no browser choice (the
+    // system Chromium is the connection; the settings UI
+    // no longer offers kinds), so a leftover Chrome/Edge
+    // config is ignored in favour of auto, whose priority
+    // is Chromium first. Custom (explicit executable)
+    // remains as a config-file escape hatch.
+    if (!windows && (v == "chrome" || v == "edge"))
+        return "auto";
     // b7: Firefox left the choices on every platform; a
     // leftover config falls back to auto instead of
     // selecting an undrivable browser.

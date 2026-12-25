@@ -1,4 +1,4 @@
-# SteamVR Voice Interface for Muse (beta b11)
+# SteamVR Voice Interface for Muse (beta b12)
 
 [日本語版 README](README.md) | English
 
@@ -22,13 +22,13 @@ https://github.com/Namekotuki/SteamVR_voice_interface_for_muse
 > arising from the use of this app. Please understand this before
 > using it.
 
-## Latest release b11 overview (beta)
+## Latest release b12 overview (beta)
 
-This release fixes red and blue being swapped in the standalone
-Steam Frame build since b10, adds a standalone uninstall
-command that also removes the SteamVR dashboard program
-launch-list registration, and fixes old chat log entries
-reappearing as if they were new messages.
+This release fixes the standalone Steam Frame build looking much
+brighter and more washed-out than the Windows build, further fixes
+old chat log entries with an unknown speaker reappearing as new
+messages, and removes the now-meaningless browser selection options
+from the standalone settings screen.
 
 > **The standalone Steam Frame build is at an early stage and its
 > operation is not yet stable.** Flickering, a frozen display, and
@@ -39,49 +39,52 @@ reappearing as if they were new messages.
 > **If you are updating from a49 or earlier, please download a b1 or
 > later zip once and replace the app manually.** Apps at a49 and
 > earlier cannot interpret b-numbered versions, so they cannot detect
-> the update in-app. The Windows build can update to b11 in-app from
-> b1–b10. The standalone Steam Frame build can update from b10 to
-> b11 in-app (re-running the install command also works). Standalone
-> builds at b9 and earlier have no in-app updater, so please re-run
-> the install command once to update. Your settings file and login
-> (profile) are carried over as they are.
+> the update in-app. The Windows build can update to b12 in-app from
+> b1-b11. The standalone Steam Frame build can update from b10/b11
+> to b12 in-app (re-running the install command also works).
+> Standalone builds at b9 and earlier have no in-app updater, so
+> please re-run the install command once to update. Your settings
+> file and login (profile) are carried over as they are.
 
-- **Color fix (standalone Steam Frame build)**:
-  b10 added a red/blue channel swap, but on real hardware red and
-  blue were displayed completely swapped (blue areas looked yellow,
-  and so on). The b10 color change was wrong, so the swap has been
-  removed. The vertical-flip fix remains (not yet verified on real
-  hardware).
-- **Standalone uninstall command**:
-  Quit the app, keep SteamVR running, and run the uninstall command
-  to remove the SteamVR dashboard program launch-list registration
-  (including the auto-launch flag), the app folder, and the desktop
-  entry, all together. Settings and login are kept by default and
-  can be deleted together with `--purge`. Registration removal needs
-  a b11 or later binary (against b10 or earlier, the script warns
-  and deletes only the files). On Windows,
-  `steamvr-voice-interface-for-muse.exe --unregister` likewise
-  removes the registration and auto-launch flag (not yet verified on
-  real hardware).
-- **Old chat log entries reappearing (fixed)**:
-  In a chat with existing history, old messages could pop up again
-  as if they were new (seen on the standalone Steam Frame build).
-  Speaker attribution could flip between reads of the page, and
-  that flip made the same message look new. Messages are now
-  treated as the same message even if attribution flips (not yet
-  verified on real hardware). The Windows build includes the same
-  fix.
+- **Brightness (gamma) fix (standalone Steam Frame build)**:
+  Hue and orientation were fixed in b11, but on the standalone
+  build the whole UI still looked much brighter and more
+  washed-out than on Windows. The color space declaration was left
+  on automatic, so gamma-encoded values appear to have been
+  converted a second time. The color space is now declared
+  correctly, so the standalone build should match the Windows
+  build's darkness (not yet verified on real hardware).
+- **Old chat log entries reappearing (further fix)**:
+  Even in b11, old messages with an unknown speaker could pop up
+  as if they were new. Speaker attribution takes much longer to
+  settle after a call starts than expected (10+ reads over about
+  80 seconds in a device log), so the silent history-absorption
+  window now lasts until attribution settles. Old history that is
+  still unattributed is no longer shown, and a new message is
+  shown once its speaker is known. A message appended at the tail
+  during the wait, such as the greeting right after a call starts,
+  is shown. The Windows build includes the same fix (not yet
+  verified on real hardware).
+- **Standalone settings cleanup**:
+  The standalone build only ever connects with the system
+  Chromium, so the connection-method and browser-kind
+  (Auto/Chromium/Chrome/Edge) selectors were removed from its
+  settings screen. The desktop-settings-window toggle (a
+  Windows-only feature) is also no longer shown there. Existing
+  config values such as `browser_kind` still load, but are ignored
+  on the standalone build. The Windows settings screen is
+  unchanged.
 
-Real-hardware check points: whether the panel, dashboard settings
-screen, and chat log colors are correct (navy background, teal
-frame, amber accents, green call button, red danger indication),
-whether orientation and laser click positions are correct, whether
-b10 can update to b11 in-app, whether the uninstall command removes
-the entry from the dashboard launch list, whether old chat log
-entries no longer reappear in a chat with history and new
-messages still pop up without delay, and whether flickering, a
-frozen display, or forced termination recurs (if it does, please
-report it with `muse-voice.log` attached).
+Real-hardware check points: whether the standalone colors now
+match the Windows build's darkness (the navy background should not
+look washed out), whether old chat log entries (including
+unknown-speaker ones) no longer reappear in a chat with history,
+whether the greeting right after a call starts and new messages
+still pop up without delay, whether the standalone settings screen
+no longer shows browser selectors, whether b11 can update to b12
+in-app, and whether flickering, a frozen display, or forced
+termination recurs (if it does, please report it with
+`muse-voice.log` attached).
 
 This is the first prototype of a SteamVR overlay app for talking to
 your own Muse from inside VR while using a Steam Frame.
@@ -204,15 +207,15 @@ After the alpha stage (a1–a49), from b1 the version is written as
 each release. In version comparison, every beta is newer than every
 alpha, and numbers are compared numerically (b2 < b10).
 
-- Latest version: **b11**
-- Windows runnable zip: `steamvr-voice-interface-for-muse-win64-b11.zip`
-  (extracts to `steamvr-voice-interface-for-muse-b11\`. Multiple
+- Latest version: **b12**
+- Windows runnable zip: `steamvr-voice-interface-for-muse-win64-b12.zip`
+  (extracts to `steamvr-voice-interface-for-muse-b12\`. Multiple
   versions can sit side by side)
 - Standalone Steam Frame build:
-  `steamvr-voice-interface-for-muse-linux-arm64-b11.tar.gz`
+  `steamvr-voice-interface-for-muse-linux-arm64-b12.tar.gz`
   (early stage, unstable. Installing with the command in the
   standalone section below is easiest)
-- Source zip: `steamvr-voice-interface-for-muse-b11.zip`
+- Source zip: `steamvr-voice-interface-for-muse-b12.zip`
 - The exe name is fixed as `steamvr-voice-interface-for-muse.exe`.
   Releases from a20 onward attach only the project-name zip (the
   old-name zip ended. From a19 and earlier, replace manually once).
@@ -229,7 +232,7 @@ alpha, and numbers are compared numerically (b2 < b10).
   next number (e.g. `b11`) and run `tools/package-release.sh`, and it
   is reflected automatically in the startup log display and zip file
   names.
-- Zips at a19 and earlier contain the old name, so use the b11 file
+- Zips at a19 and earlier contain the old name, so use the b12 file
   above for the latest version. From a20–a49 the in-app updater works,
   but a49 and earlier cannot interpret b-numbered versions, so
   **replace the zip manually just once for a49 → b1**. From b1 onward,
@@ -238,9 +241,9 @@ alpha, and numbers are compared numerically (b2 < b10).
 
 ## Using the prebuilt binary (Windows x64)
 
-`steamvr-voice-interface-for-muse-win64-b11.zip` contains a prebuilt
+`steamvr-voice-interface-for-muse-win64-b12.zip` contains a prebuilt
 executable set. Extracting it creates a
-`steamvr-voice-interface-for-muse-b11\` folder.
+`steamvr-voice-interface-for-muse-b12\` folder.
 To use it standalone on a Steam Frame, see
 "Standalone Steam Frame build (early stage, unstable)" below. Visual Studio and CMake
 are not required.
@@ -546,13 +549,13 @@ curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_
 ```
 
 It downloads the standalone tarball from the latest release
-(`steamvr-voice-interface-for-muse-linux-arm64-b11.tar.gz`), verifies
+(`steamvr-voice-interface-for-muse-linux-arm64-b12.tar.gz`), verifies
 its SHA-256, and installs into `~/steamvr-voice-interface-for-muse`.
 It also registers a desktop entry so the app appears in the desktop
 mode app launcher.
 
 **To update**, in-app updates from the settings screen work from
-b10 onward, including from b10 to b11. To update from b9 or
+b10 onward, including from b10/b11 to b12. To update from b9 or
 earlier, run the same command once more (b9 and earlier have no
 in-app updater). Re-running the command also works at any time.
 Your settings file and login (browser profile) are kept.

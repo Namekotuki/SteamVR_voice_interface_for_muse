@@ -293,6 +293,23 @@ bool sameStreamingMessage(const ChatMessage& a, const ChatMessage& b) {
     return l.compare(0, s.size(), s) == 0;
 }
 
+// b12: the same message read with page chrome attached or
+// detached (hover action labels, timestamps, a speaker row
+// the probe sometimes includes): one text contains the
+// other whole, not merely as a prefix. Only for texts long
+// enough that containment cannot be coincidence; short
+// replies keep exact/prefix identity so distinct turns
+// that happen to share a word are never merged.
+bool sameContainedMessage(const ChatMessage& a, const ChatMessage& b) {
+    const std::string& s = a.text.size() <= b.text.size() ? a.text : b.text;
+    const std::string& l = a.text.size() <= b.text.size() ? b.text : a.text;
+    return s.size() >= 30 && l.find(s) != std::string::npos;
+}
+bool sameAnyMessage(const ChatMessage& a, const ChatMessage& b) {
+    return sameMessage(a, b) || sameStreamingMessage(a, b) ||
+           sameContainedMessage(a, b);
+}
+
 
 void ChatLogPopups::setMaxVisible(int count) {
     // b3: snap like the config loader (3|5|8).
@@ -357,38 +374,174 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
             seenTextOrder_.pop_front();
         }
     };
+    auto trimEntries = [&]() {
+        while (entries_.size() > (size_t)maxVisible_) {
+            auto it = std::find_if(
+                entries_.begin(), entries_.end(),
+                [&](const ChatPopupEntry& e) { return !isPinned(e); });
+            if (it == entries_.end()) break;
+            entries_.erase(it);
+        }
+    };
+    // Refresh live entries from this snapshot (role
+    // resolution, streaming growth) without popping
+    // anything new. Used on the settle path, where the
+    // full alignment below does not run.
+    auto refreshEntries = [&]() {
+        bool any = false;
+        for (ChatPopupEntry& e : entries_) {
+            for (const ChatMessage& msg : snap) {
+                ChatMessage cur{e.role, e.text};
+                if (!sameAnyMessage(cur, msg)) continue;
+                if (!msg.role.empty()) e.role = msg.role;
+                if (e.text != msg.text) {
+                    e.text = msg.text;
+                    e.updatedAt = now;
+                    any = true;
+                }
+                break;
+            }
+        }
+        return any;
+    };
+    auto entryShown = [&](const std::string& text) {
+        for (const ChatPopupEntry& e : entries_)
+            if (e.text == text) return true;
+        return false;
+    };
+    auto holdPending = [&](const std::string& text) {
+        if (entryShown(text)) return;
+        for (const PendingUnknown& q : pendingUnknown_)
+            if (q.text == text) return;
+        pendingUnknown_.push_back({text, now});
+    };
+    // b12: resolve held unknown-role tail candidates
+    // against this snapshot. A held message pops when its
+    // role becomes known while it is still near the tail,
+    // or after a few seconds still unknown at the very
+    // tail (a genuinely new turn the probe cannot
+    // attribute). One that resolves deep in the window is
+    // old history and is dropped silently, as is one that
+    // never reappears.
+    auto processPending = [&]() {
+        bool any = false;
+        std::vector<PendingUnknown> keep;
+        for (const PendingUnknown& q : pendingUnknown_) {
+            long found = -1;
+            for (size_t j = 0; j < snap.size(); ++j)
+                if (snap[j].text == q.text) found = (long)j;
+            double age = now - q.firstSeen;
+            if (found >= 0 && enabled_ && !entryShown(q.text)) {
+                const ChatMessage& msg = snap[(size_t)found];
+                bool nearTail =
+                    found >= (long)snap.size() - 4;
+                if (!msg.role.empty() && nearTail) {
+                    entries_.push_back(
+                        {msg.role, msg.text, now, now});
+                    any = true;
+                    continue;
+                }
+                if (msg.role.empty() &&
+                    found == (long)snap.size() - 1 &&
+                    age >= 5.0) {
+                    entries_.push_back(
+                        {msg.role, msg.text, now, now});
+                    any = true;
+                    continue;
+                }
+                if (!msg.role.empty()) continue;  // old, drop
+            }
+            if (age <= 30.0) keep.push_back(q);
+        }
+        pendingUnknown_ = keep;
+        if (any) trimEntries();
+        return any;
+    };
     if (baselinePending_) {
         baselinePending_ = false;
         baselineSettlePolls_ = 0;
+        settleDone_ = false;
+        baselineAt_ = now;
         lastSnapshot_ = snap;
         recordSeen();
         return false;
     }
-    // b7: settle window after the baseline. At call start
-    // the probe's role inference is unstable: the first
-    // reading can carry many unknown roles that resolve
-    // over the next polls, and the window itself shifts
-    // as the call UI lays out. Absorb the first few
-    // changed snapshots silently (refreshing the baseline
-    // each time) so old history whose role merely
-    // resolved does not pop as new, rendered neutrally
-    // with the "CHAT" label while still unknown. A
-    // genuinely new turn in this window is absorbed too;
-    // it is in the baseline for the next diff, and the
-    // window is only a few polls at call start.
-    if (baselineSettlePolls_ < 3) {
+    // b7/b12: settle window after the baseline. At call
+    // start the probe's role inference is unstable: the
+    // first reading can carry many unknown roles that
+    // resolve over the next polls, and the window itself
+    // shifts as the call UI lays out. b11 device log: role
+    // counts kept resolving for 10+ changed reads over
+    // ~80 s (unknowns 8 -> 0), far past the old fixed
+    // 3-poll window, and old messages popped with the
+    // unknown-speaker label once that window ended --
+    // their readings were still changing (text/window
+    // churn defeats text identity and the seen multiset,
+    // which only remember texts already read verbatim).
+    // So the settle now lasts at least 3 changed snapshots
+    // and continues while unknown roles remain, capped at
+    // 30 changed snapshots / 120 s so a page that never
+    // attributes roles cannot absorb forever.
+    //
+    // One exception, for the call-start greeting that the
+    // old window swallowed: while role resolution is
+    // still in progress (unknown roles remain), a
+    // known-role message appended at the very tail
+    // (unseen text, with overlap against the previous
+    // snapshot) pops even during settle. When no unknowns
+    // remain the plain 3-poll window absorbs everything,
+    // as before. Only
+    // the final message qualifies, so staged history
+    // entering mid-window or as a block stays absorbed,
+    // and an unknown-role tail append is still absorbed
+    // (indistinguishable from staged old history; the
+    // no-old-popups side wins that trade).
+    bool hasUnknown = false;
+    for (const ChatMessage& msg : snap)
+        if (msg.role.empty()) hasUnknown = true;
+    if (baselineSettlePolls_ >= 3 && !hasUnknown)
+        settleDone_ = true;
+    bool settling = !settleDone_ &&
+                    (baselineSettlePolls_ < 3 ||
+                     (hasUnknown && baselineSettlePolls_ < 30 &&
+                      now - baselineAt_ < 120.0));
+    if (settling) {
         if (snap == lastSnapshot_) {
             recordSeen();
             return false;
         }
         ++baselineSettlePolls_;
+        if (baselineSettlePolls_ >= 3 && !hasUnknown)
+            settleDone_ = true;
+        bool changed = refreshEntries();
+        if (enabled_ && hasUnknown && !snap.empty() &&
+            !snap.back().role.empty() &&
+            !alreadySeen(snap.back().text, occurrence.back()) &&
+            !entryShown(snap.back().text)) {
+            bool overlaps = false, tailKnown = false;
+            for (const ChatMessage& old : lastSnapshot_) {
+                for (const ChatMessage& msg : snap)
+                    if (sameAnyMessage(old, msg)) overlaps = true;
+                if (sameAnyMessage(old, snap.back()))
+                    tailKnown = true;
+            }
+            if (overlaps && !tailKnown) {
+                entries_.push_back({snap.back().role,
+                                    snap.back().text, now, now});
+                trimEntries();
+                changed = true;
+            }
+        }
         lastSnapshot_ = snap;
         recordSeen();
-        return false;
+        return changed;
     }
+    // Steady state. Held unknown-tail candidates resolve
+    // even on an otherwise identical snapshot (ageing).
+    bool pendingChanged = processPending();
     if (snap == lastSnapshot_) {
         recordSeen();
-        return false;
+        return pendingChanged;
     }
 
     // b5: sequence alignment (LCS) between the previous
@@ -405,8 +558,7 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
     // (matched by count).
     const size_t n = lastSnapshot_.size(), m = snap.size();
     auto matchable = [&](size_t i, size_t j) {
-        return sameMessage(lastSnapshot_[i], snap[j]) ||
-               sameStreamingMessage(lastSnapshot_[i], snap[j]);
+        return sameAnyMessage(lastSnapshot_[i], snap[j]);
     };
     // dp[i][j] = LCS length of last[i..] and snap[j..].
     std::vector<std::vector<short>> dp(
@@ -440,7 +592,7 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
             if (firstMatch < 0) firstMatch = (long)j;
         }
 
-    bool changed = false;
+    bool changed = pendingChanged;
     if (enabled_) {
         if (matched == 0) {
             // No overlap at all: a replaced transcript
@@ -459,7 +611,9 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
                 if (e.text == newest.text &&
                     roleCompatible(e.role, newest.role))
                     alreadyShown = true;
-            if (!alreadyShown) {
+            if (!alreadyShown && newest.role.empty()) {
+                holdPending(newest.text);
+            } else if (!alreadyShown) {
                 entries_.push_back(
                     {newest.role, newest.text, now, now});
                 changed = true;
@@ -497,7 +651,18 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
                     }
                 } else if ((long)j > firstMatch &&
                            !alreadySeen(snap[j].text,
-                                        occurrence[j])) {
+                                        occurrence[j]) &&
+                           snap[j].role.empty() &&
+                           j + 1 == m) {
+                    // b12: new tail turn, role not known
+                    // yet: hold it (see processPending)
+                    // instead of popping it with the
+                    // unknown-speaker label.
+                    holdPending(snap[j].text);
+                } else if ((long)j > firstMatch &&
+                           !alreadySeen(snap[j].text,
+                                        occurrence[j]) &&
+                           !snap[j].role.empty()) {
                     // Genuinely new (appended, or inserted
                     // after known history). Unmatched items
                     // before the first match are older
@@ -507,7 +672,12 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
                     // simultaneous count: that is old
                     // history re-entering (staged rendering,
                     // window shift, reconnect), however it
-                    // failed to align this poll.
+                    // failed to align this poll. Unknown-role
+                    // candidates before the tail never reach
+                    // here: new turns append at the tail, so
+                    // a mid-window unknown is old history
+                    // whose reading changed, and it is
+                    // suppressed outright (b12).
                     entries_.push_back(
                         {snap[j].role, snap[j].text, now, now});
                     changed = true;

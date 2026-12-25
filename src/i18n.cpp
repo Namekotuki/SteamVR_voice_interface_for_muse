@@ -105,6 +105,7 @@ const UiStrings& uiStrings(Language lang) {
         "RE-FETCH AVATAR", "RE-FETCHING AVATAR...",
         "LAG FOLLOW SPEED",
         "UPDATE AVAILABLE",
+        "CHROMIUM (SYSTEM BROWSER)",
     };
     static const UiStrings ja = {
         "Voice Interface for Muse", "Voice Interface for Muse",
@@ -201,6 +202,7 @@ const UiStrings& uiStrings(Language lang) {
         "アバターを再取得する", "アバターを再取得中…",
         "遅延追従の速さ",
         "更新があります",
+        "Chromium（システムのブラウザー）",
     };
     return lang == Language::Japanese ? ja : en;
 }
