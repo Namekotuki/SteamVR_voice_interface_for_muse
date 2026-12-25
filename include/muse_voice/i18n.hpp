@@ -184,9 +184,10 @@ std::string subtitleText(Language lang, Status s, bool conversationActive,
                          TalkMode talkMode = TalkMode::Hold,
                          bool thinking = false);
 // Localize a known dynamic status line (browser adapter summary,
-// subtitle override, updater button label). Unknown lines (error
-// details, captions, diagnostics) pass through unchanged: they
-// stay ASCII technical text in both languages.
+// settings detail line, subtitle override, updater button
+// label), including the variable parts (attempt counters, ports,
+// retry seconds). Unknown lines (captions, diagnostics) pass
+// through unchanged.
 std::string localizeLine(Language lang, const std::string& line);
 
 }  // namespace muse_voice

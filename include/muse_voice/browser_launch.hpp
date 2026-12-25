@@ -142,8 +142,15 @@ int browserRecoveryDebugPort(const ResolvedBrowser& browser);
 // browser on the right port and report a precise error.
 ResolvedBrowser resolveBrowser(const BrowserConfig& cfg);
 
+// UI language code for the browser launch flag: "ja"
+// when cfg.uiLanguage asks for Japanese, "en" otherwise
+// (the app only has those two UI languages). Pure
+// function, exposed for tests.
+std::string browserLaunchLanguage(const BrowserConfig& cfg);
+
 // Command-line arguments for launching the resolved browser
-// (dedicated profile, loopback-only CDP port, no throttling).
+// (dedicated profile, loopback-only CDP port, no throttling,
+// --lang matching the app UI language).
 // Pure function, exposed for tests.
 std::vector<std::string> browserLaunchArgs(const BrowserConfig& cfg,
                                            const ResolvedBrowser& browser);

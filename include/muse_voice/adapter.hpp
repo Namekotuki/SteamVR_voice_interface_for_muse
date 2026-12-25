@@ -60,6 +60,14 @@ public:
     // b2: call-audio volume 0-100 percent (Call tab). Web
     // adapters apply it to the page's call media elements.
     virtual void setCallVolume(int /*percent*/) {}
+    // App UI language ("en" | "ja"), for adapters that
+    // launch an external browser: the browser's own UI
+    // language is chosen at launch time (--lang), so a
+    // change only takes effect the next time that browser
+    // process starts. An already-running browser that is
+    // reused over CDP keeps its language until restarted;
+    // nothing here kills it to force the change.
+    virtual void setUiLanguage(const std::string& /*code*/) {}
     // a48: page shows a typing/generating indicator. False
     // unless positively seen, so the panel reads standby
     // rather than thinking whenever nothing is prepared.
@@ -70,7 +78,8 @@ public:
     // contains the image URL (it may be signed).
     virtual std::string avatarDiag() const { return ""; }
     // a14: second diagnostics line for the settings UI (browser
-    // recovery / mic-gate detail). Empty when nothing to add.
+    // recovery detail; mic-gate state is log-only). Empty when
+    // nothing to add.
     virtual std::string detailLine() const { return ""; }
     // a11: manual recovery from the settings UI (RELAUNCH BROWSER).
     // Only the browser adapter implements it; returns true when a

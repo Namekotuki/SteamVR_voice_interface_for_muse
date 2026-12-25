@@ -343,7 +343,7 @@ std::string EmbeddedAdapter::statusLine() const {
 }
 
 std::string EmbeddedAdapter::detailLine() const {
-    return status().detail;
+    return settingsDetailLine(status().detail);
 }
 
 std::string EmbeddedAdapter::subtitleOverride() const {

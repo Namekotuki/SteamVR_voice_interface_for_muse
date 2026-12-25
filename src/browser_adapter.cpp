@@ -1937,6 +1937,36 @@ MuteAction muteGateAction(const MuteGate& gate, bool inCall,
                              : MuteAction::ClickUnmute;
 }
 
+const char* micGateStateLabel(const MuteGate& gate,
+                              bool mutedKnown, bool muted) {
+    if (!gate.desiredKnown) return "";
+    if (gate.desiredMuted)
+        return (mutedKnown && muted) ? "MIC MUTED (PTT GATE)"
+                                     : "MIC OPEN? MUTING...";
+    return (mutedKnown && !muted) ? "MIC OPEN (TALK)"
+                                  : "MIC MUTED? UNMUTING...";
+}
+
+bool isMicGateDebugDetail(const std::string& detail) {
+    return detail == "MIC OPEN (TALK)" ||
+           detail == "MIC MUTED (PTT GATE)" ||
+           detail == "MIC OPEN? MUTING..." ||
+           detail == "MIC MUTED? UNMUTING...";
+}
+
+std::string settingsDetailLine(const std::string& detail) {
+    // Mic-gate state is log-only (see micGateStateLabel); the
+    // settings detail line is for states the user may need to
+    // act on (connection lost, sign in again, page timed out).
+    // "EMBEDDED (WEBVIEW2)" is the same kind of normal-state
+    // debug label: the connection line already names the
+    // embedded browser, so it does not belong in settings.
+    if (isMicGateDebugDetail(detail) ||
+        detail == "EMBEDDED (WEBVIEW2)")
+        return std::string();
+    return detail;
+}
+
 void CallGate::want(bool inCall) {
     // a44: flipping away from a desire whose click was
     // already dispatched (this request or an earlier one
@@ -2913,6 +2943,7 @@ std::string asciiUpperTruncate(const std::string& s, size_t maxLen) {
 // ---------------------------------------------------------------
 BrowserAdapter::BrowserAdapter(BrowserConfig cfg) : cfg_(std::move(cfg)) {
     volumePercent_ = cfg_.volumePercent;
+    uiLanguageJapanese_ = cfg_.uiLanguage == "ja";
     status_.error = "STARTING";
     worker_ = std::thread(&BrowserAdapter::workerMain, this);
 }
@@ -3066,6 +3097,7 @@ void BrowserAdapter::workerMain() {
     // a13 PTT mute gate + enforcement bookkeeping.
     MuteGate gate;
     int muteAttempts = 0;
+    std::string lastMicGateLabel;  // log transitions only
     // a39: call-audio output unmute repair (see probe).
     int outputAttempts = 0;
     auto lastOutputEnforce = std::chrono::steady_clock::now() -
@@ -3842,8 +3874,18 @@ void BrowserAdapter::workerMain() {
                                : "");
                 nextRetrySeconds = 0;
                 setStatus(st);
+                // Note: --lang only takes effect when the
+                // browser process starts. If this connection
+                // reused an already-running dedicated
+                // browser, its UI language stays whatever it
+                // was launched with until that browser is
+                // restarted; we deliberately do not kill it
+                // just to apply a language change.
                 logPrintf("[muse-voice][adapter:browser] connected "
-                            "to %s on port %d\n",
+                            "to %s on port %d (browser UI language "
+                            "is set at browser launch; an "
+                            "already-running browser keeps its "
+                            "language until restarted)\n",
                             browser.label().c_str(),
                             connectedPort);
                 std::fflush(stdout);
@@ -3988,6 +4030,11 @@ void BrowserAdapter::workerMain() {
                             browserRecoveryDebugPort(browser);
                     }
                     std::string launchError;
+                    // Pick up a UI-language change made
+                    // since this adapter was created, so
+                    // this launch gets the current --lang.
+                    cfg_.uiLanguage =
+                        uiLanguageJapanese_ ? "ja" : "en";
                     if (launchBrowserProcess(cfg_, launchTarget,
                                              launchError)) {
                         ++launchAttempts;
@@ -4308,21 +4355,24 @@ void BrowserAdapter::workerMain() {
                 runAction(act == MuteAction::ClickMute ? "mute"
                                                        : "unmute");
             }
-            // Dashboard/desktop detail line: mic state at a glance.
-            std::string micDetail;
-            if (gate.desiredKnown && gate.desiredMuted)
-                micDetail = (st.mutedKnown && st.muted)
-                                ? "MIC MUTED (PTT GATE)"
-                                : "MIC OPEN? MUTING...";
-            else if (gate.desiredKnown)
-                micDetail = (st.mutedKnown && !st.muted)
-                                ? "MIC OPEN (TALK)"
-                                : "MIC MUTED? UNMUTING...";
-            if (!micDetail.empty() &&
-                st.detail != micDetail &&
-                !usingRecoveryProfile) {
-                st.detail = micDetail;
-                setStatus(st);
+            // Mic-gate state is log-only: it used to be the
+            // settings detail line ("MIC OPEN (TALK)" under
+            // the Browser tab note), which read as debug text.
+            // The wrist panel / Call tab already show the mic
+            // state; transitions stay in the log for triage.
+            std::string micLabel = micGateStateLabel(
+                gate, st.mutedKnown, st.muted);
+            if (!micLabel.empty() &&
+                micLabel != lastMicGateLabel) {
+                lastMicGateLabel = micLabel;
+                logPrintf("[muse-voice][adapter:browser] "
+                          "mic gate: %s (page muted=%d "
+                          "known=%d attempts=%d)\n",
+                          micLabel.c_str(),
+                          st.muted ? 1 : 0,
+                          st.mutedKnown ? 1 : 0,
+                          muteAttempts);
+                std::fflush(stdout);
             }
             // a39: if the call-audio output reads muted,
             // unmute it (a38 could leave it muted; see probe

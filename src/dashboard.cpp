@@ -986,6 +986,13 @@ bool DashboardPanel::render(const DashboardView& v) {
                     ? localizeLine(v.language, v.browserStatus)
                     : std::string(ui.starting));
     };
+    // Adapter detail line (connection lost / sign in again /
+    // page timed out ...): the adapters publish stable
+    // English strings, so localize at display time like the
+    // status line above.
+    auto detailLine = [&]() {
+        return localizeLine(v.language, v.browserDetail);
+    };
     auto connectionDetail = [&]() {
         std::string kind = v.browserKind;
         for (char& ch : kind)
@@ -1141,7 +1148,7 @@ bool DashboardPanel::render(const DashboardView& v) {
                                          : ui.signInBrowser,
                  kAccent);
         else if (webAdapter && !v.browserDetail.empty())
-            line(548, y + 48, truncChars(v.browserDetail, boxChars),
+            line(548, y + 48, truncChars(detailLine(), boxChars),
                  kAccent);
         button(DashboardButton::OpenBrowserTab, ui.openBrowserTab,
                false, kButton, 2);
@@ -1159,7 +1166,7 @@ bool DashboardPanel::render(const DashboardView& v) {
                             : ui.micMutedHint);
         stateRow(y + 56, ui.currentAudio,
                  !v.browserDetail.empty()
-                     ? v.browserDetail
+                     ? detailLine()
                      : (!v.browserStatus.empty()
                             ? localizeLine(v.language, v.browserStatus)
                             : std::string(ui.starting)));
@@ -1536,7 +1543,7 @@ bool DashboardPanel::render(const DashboardView& v) {
                                2, kAccent);
             else if (webAdapter && !v.browserDetail.empty())
                 c.textCentered(kWidth / 2, 460,
-                               truncChars(v.browserDetail, 40), 2,
+                               truncChars(detailLine(), 40), 2,
                                kAccent);
             if (v.embeddedAvailable)
                 button(DashboardButton::OpenDesktopSettings,

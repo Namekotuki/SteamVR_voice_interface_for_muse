@@ -1580,6 +1580,52 @@ static void testBrowserAdapter() {
         CHECK(!gate2.desiredKnown);
     }
 
+    // Mic-gate state is log-only: the label still exists for
+    // muse-voice.log transitions, but the settings detail
+    // line must not show it (it read as debug text under the
+    // Browser tab note). Actionable details pass through.
+    {
+        MuteGate gate;
+        CHECK(std::string(micGateStateLabel(gate, true, true))
+                  .empty());
+        gate.onEvent(AdapterEvent::ConversationStarted, true,
+                     true);
+        CHECK(std::string(micGateStateLabel(gate, true, true)) ==
+              "MIC MUTED (PTT GATE)");
+        CHECK(std::string(micGateStateLabel(gate, true, false)) ==
+              "MIC OPEN? MUTING...");
+        CHECK(std::string(micGateStateLabel(gate, false, false)) ==
+              "MIC OPEN? MUTING...");
+        gate.onEvent(AdapterEvent::TalkStarted, true, true);
+        CHECK(std::string(micGateStateLabel(gate, true, false)) ==
+              "MIC OPEN (TALK)");
+        CHECK(std::string(micGateStateLabel(gate, true, true)) ==
+              "MIC MUTED? UNMUTING...");
+        for (const char* label :
+             {"MIC OPEN (TALK)", "MIC MUTED (PTT GATE)",
+              "MIC OPEN? MUTING...", "MIC MUTED? UNMUTING..."}) {
+            CHECK(isMicGateDebugDetail(label));
+            CHECK(settingsDetailLine(label).empty());
+        }
+        // Connection / login / recovery guidance stays visible.
+        for (const char* detail :
+             {"CONNECTION LOST: RECONNECTING",
+              "RECOVERY PROFILE: SIGN IN AGAIN",
+              "PAGE TIMED OUT: AUTO RELOADING (1/3)",
+              "PAGE TIMED OUT: RELOAD IN BROWSER TAB",
+              "PORT 9333 CLOSED: NO DEBUG PORT?",
+              "TAB CLOSED: RELAUNCH = NEW TAB",
+              "SIGN IN IN THE EMBEDDED WINDOW",
+              "EMBEDDED: LOADING PAGE...",
+              "EMBEDDED WINDOW: SIGN IN IF ASKED", ""}) {
+            CHECK(!isMicGateDebugDetail(detail));
+            CHECK(settingsDetailLine(detail) == detail);
+        }
+        // The embedded normal-state label is debug text of
+        // the same kind and is dropped from settings too.
+        CHECK(settingsDetailLine("EMBEDDED (WEBVIEW2)").empty());
+    }
+
     // a38 call gate: a start/end press is a desired state,
     // enforced with retries instead of one droppable click
     // (on device the end press did nothing when a script was
@@ -2085,6 +2131,33 @@ static void testBrowserLaunch() {
     // fresh muse.ai tab to the running browser (tabs piled up
     // while CDP was unreachable); the tab is opened once over CDP.
     CHECK(!has(cfg.url));
+    // Browser UI language follows the app UI language
+    // (--lang at launch; default en, ja when configured,
+    // anything else falls back to en). It sits before
+    // extraArgs so the escape hatch can override it.
+    CHECK(browserLaunchLanguage(cfg) == "en");
+    CHECK(has("--lang=en"));
+    CHECK(!has("--lang=ja"));
+    {
+        BrowserConfig jaCfg = cfg;
+        jaCfg.uiLanguage = "ja";
+        jaCfg.extraArgs = "--lang=fr";
+        std::vector<std::string> jaArgs =
+            browserLaunchArgs(jaCfg, fake);
+        auto indexOf = [&](const std::string& a) {
+            for (size_t i = 0; i < jaArgs.size(); ++i)
+                if (jaArgs[i] == a) return (int)i;
+            return -1;
+        };
+        CHECK(browserLaunchLanguage(jaCfg) == "ja");
+        CHECK(indexOf("--lang=ja") >= 0);
+        CHECK(indexOf("--lang=fr") > indexOf("--lang=ja"));
+        BrowserConfig oddCfg = cfg;
+        oddCfg.uiLanguage = "fr";
+        CHECK(browserLaunchLanguage(oddCfg) == "en");
+        oddCfg.uiLanguage.clear();
+        CHECK(browserLaunchLanguage(oddCfg) == "en");
+    }
 
     // Flatpak fallback (SteamOS: Chromium exists only as the
     // Flatpak app org.chromium.Chromium, no native executable).
@@ -2117,6 +2190,16 @@ static void testBrowserLaunch() {
         CHECK(argv.size() == args.size() + 1);
         CHECK(argv[0] == "/usr/bin/chromium");
         CHECK(argv[1] == "--remote-debugging-address=127.0.0.1");
+        // --lang rides with the browser args (after the
+        // executable), in the app UI language.
+        BrowserConfig jaCfg = cfg;
+        jaCfg.uiLanguage = "ja";
+        std::vector<std::string> jaArgv =
+            browserLaunchArgv(jaCfg, fake);
+        bool jaLangAfterExe = false;
+        for (size_t i = 1; i < jaArgv.size(); ++i)
+            if (jaArgv[i] == "--lang=ja") jaLangAfterExe = true;
+        CHECK(jaLangAfterExe);
         CHECK(!fake.isFlatpak());
         CHECK(fake.describe() == "/usr/bin/chromium");
     }
@@ -2153,6 +2236,25 @@ static void testBrowserLaunch() {
         CHECK(argvHas("--remote-debugging-address=127.0.0.1"));
         CHECK(argvHas("--remote-debugging-port=9335"));
         CHECK(argvHas("--user-data-dir=" + fp.profileDir));
+        // --lang must come AFTER the app id so it reaches
+        // Chromium, not flatpak itself; and it carries
+        // the app UI language.
+        {
+            BrowserConfig jaCfg = cfg;
+            jaCfg.uiLanguage = "ja";
+            std::vector<std::string> jaArgv =
+                browserLaunchArgv(jaCfg, fp);
+            int appIdAt = -1, langAt = -1;
+            for (size_t i = 0; i < jaArgv.size(); ++i) {
+                if (jaArgv[i] == "org.chromium.Chromium")
+                    appIdAt = (int)i;
+                if (jaArgv[i] == "--lang=ja") langAt = (int)i;
+            }
+            CHECK(appIdAt >= 0);
+            CHECK(langAt > appIdAt);
+            CHECK(!argvHas("--lang=ja"));  // cfg here is en
+            CHECK(argvHas("--lang=en"));
+        }
         // Chromium's sandbox stays on inside Flatpak.
         CHECK(!argvHas("--no-sandbox"));
         CHECK(!argvHas(cfg.url));
@@ -3431,6 +3533,90 @@ static void testI18n() {
           "SOME ERROR DETAIL");
     CHECK(localizeLine(Language::English, "CONNECTED - READY") ==
           "CONNECTED - READY");
+    // Settings detail line: actionable states localize,
+    // variable parts (attempts / ports / seconds) survive,
+    // and the English UI keeps the original strings.
+    {
+        const std::pair<const char*, const char*> details[] = {
+            {"CONNECTION LOST: RECONNECTING",
+             "接続が切れました：再接続中"},
+            {"RECOVERY PROFILE: SIGN IN AGAIN",
+             "復旧用プロファイル：再ログインを"},
+            {"RECOVERY PROFILE: SIGN IN (1/3)",
+             "復旧用プロファイル：ログインを（1/3）"},
+            {"PAGE TIMED OUT: AUTO RELOADING (2/3)",
+             "ページ応答なし：自動再読込中（2/3）"},
+            {"PAGE TIMED OUT: AUTO RELOADING",
+             "ページ応答なし：自動再読込中"},
+            {"PAGE TIMED OUT: RELOAD IN BROWSER TAB",
+             "ページ応答なし：タブで再読込を"},
+            {"MANUAL RELAUNCH...",
+             "ブラウザーを再起動しています…"},
+            {"LAUNCHED CHROMIUM - WAITING FOR PORT 9335 (1/3)",
+             "ブラウザー起動：接続待ち（1/3）"},
+            {"LAUNCH FAILED: CHECK KIND/EXE",
+             "起動失敗：種類／実行ファイル確認"},
+            {"AUTO-LAUNCH OFF: PRESS RELAUNCH",
+             "自動起動OFF：再起動で開始"},
+            {"LIMIT HIT: CLOSE, THEN RELAUNCH",
+             "起動上限：閉じてから再起動を"},
+            {"BROWSER CLOSED? RELAUNCH 12S",
+             "ブラウザー終了？12秒後に再起動"},
+            {"PORT 9335 CLOSED: NO DEBUG PORT?",
+             "ポート9335に接続できません"},
+            {"CDP TIMEOUT P9335: RETRYING, AUTO RESTART IF "
+             "STUCK",
+             "ブラウザー応答なし：再試行中"},
+            {"TAB CLOSED: RELAUNCH = NEW TAB",
+             "タブが閉じました：再起動で新規"},
+            {"RETRY IN 5S (TRY 3)", "5秒後に再試行（3回目）"},
+            {"EXISTING BROWSER, PORT 9333",
+             "起動中のブラウザーに接続中"},
+            {"USE CHROMIUM / CHROME / EDGE",
+             "Chromium／Chrome／Edgeを選択"},
+            {"EMBEDDED: LOADING PAGE...",
+             "ページを読み込んでいます…"},
+            {"EMBEDDED WINDOW: SIGN IN IF ASKED",
+             "必要なら内蔵画面でログインを"},
+            {"SIGN IN IN THE EMBEDDED WINDOW",
+             "内蔵画面でログインしてください"},
+            {"EMBEDDED: SCRIPT ERROR (RETRYING)",
+             "内蔵画面エラー：再試行中"},
+            {"EMBEDDED: SCRIPT TIMEOUT (RETRYING)",
+             "内蔵画面応答なし：再試行中"},
+            {"RELAUNCH = RETRY",
+             "「ブラウザーを再起動」で再試行"},
+            {"RECOVERING (RELAUNCH = RETRY NOW)",
+             "復旧中（再起動で今すぐ再試行）"},
+            {"USE EXTERNAL BROWSER",
+             "外部ブラウザーを使ってください"},
+            {"USE BROWSER ADAPTER OR REBUILD WITH WEBVIEW2",
+             "外部ブラウザーを使ってください"},
+            {"WEBVIEW2LOADER.DLL NEXT TO EXE?",
+             "WebView2Loader.dllがありません"},
+            {"ENTRY POINT NOT FOUND",
+             "WebView2の読み込みに失敗"},
+            {"INSTALL EDGE WEBVIEW2 RUNTIME",
+             "WebView2ランタイムが必要です"},
+            {"TIMEOUT HTTP 503 (AUTO RELOADING...)",
+             "ページ読み込み失敗（HTTP 503）：自動再読込中"},
+            {"NAV TIMEOUT (RETRYING...)",
+             "ページ読み込み失敗：再試行中"},
+            {"SERVER_UNREACHABLE (RELAUNCH = RETRY)",
+             "ページ読み込み失敗：再起動で再試行"},
+        };
+        for (const auto& [enLine, jaLine] : details) {
+            CHECK(localizeLine(Language::Japanese, enLine) ==
+                  jaLine);
+            CHECK(localizeLine(Language::English, enLine) ==
+                  enLine);
+            // Fits the settings detail box (26 chars).
+            size_t chars = 0;
+            for (unsigned char ch : std::string(jaLine))
+                if ((ch & 0xC0) != 0x80) ++chars;
+            CHECK(chars <= 26);
+        }
+    }
     // a29: natural Japanese settings wording (no literal
     // calques like the old hand / global-input labels).
     const UiStrings& ja = uiStrings(Language::Japanese);
@@ -6235,6 +6421,34 @@ static void testB5() {
         CHECK(std::fabs(chatLagPosePredictionForPhaseSeconds(
                             -1.0, 90.0) -
                         period) < 1e-9);
+        // Pacing diagnostics aggregation: counts, maxima,
+        // worst section, and reset between windows.
+        {
+            LagPacingStats st;
+            st.addFrame(11.1, 4.0, 5.0, false, false);
+            st.addFrame(23.4, 18.2, 6.1, true, true);
+            st.addFrame(11.0, 3.0, 4.0, false, false);
+            CHECK(st.frames == 3 && st.overrun == 1 &&
+                  st.missedVsync == 1);
+            CHECK(std::fabs(st.intervalMaxMs - 23.4) < 1e-9);
+            CHECK(std::fabs(st.workMaxMs - 18.2) < 1e-9);
+            CHECK(std::fabs(st.phaseMaxMs - 6.1) < 1e-9);
+            st.addSection(LagPacingSection::ChatPresent, 9.8);
+            st.addSection(LagPacingSection::ChatPresent, 2.0);
+            st.addSection(LagPacingSection::DeviceCheck, 1.5);
+            CHECK(st.worstSection() ==
+                  LagPacingSection::ChatPresent);
+            CHECK(std::fabs(st.worstSectionMs() - 9.8) < 1e-9);
+            CHECK(std::string(lagPacingSectionName(
+                      st.worstSection())) == "chatPresent");
+            CHECK(st.sectionCount[(int)
+                      LagPacingSection::ChatPresent] == 2);
+            CHECK(st.sectionCount[(int)
+                      LagPacingSection::DeviceCheck] == 1);
+            st.reset();
+            CHECK(st.frames == 0 && st.overrun == 0 &&
+                  st.worstSectionMs() == 0.0);
+        }
         // Critically damped spring: a step never overshoots
         // and the per-frame step grows then shrinks
         // smoothly (velocity starts at rest instead of

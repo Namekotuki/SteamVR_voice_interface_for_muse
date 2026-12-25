@@ -382,6 +382,10 @@ ResolvedBrowser resolveBrowser(const BrowserConfig& cfg) {
     return r;
 }
 
+std::string browserLaunchLanguage(const BrowserConfig& cfg) {
+    return cfg.uiLanguage == "ja" ? "ja" : "en";
+}
+
 std::vector<std::string> browserLaunchArgs(
     const BrowserConfig& cfg, const ResolvedBrowser& browser) {
     // Launch flags (a9 notes still apply):
@@ -395,6 +399,20 @@ std::vector<std::string> browserLaunchArgs(
     //  - --disable-sync trims first-run work in the fresh profile.
     //  - The debug port is loopback-only; the profile is dedicated
     //    to Muse (see README security note).
+    //  - --lang=<app UI language>: Chromium-family UI
+    //    language is fixed at process start. On
+    //    Linux/SteamOS it otherwise follows the system
+    //    locale (the Steam Frame standalone Chromium
+    //    stayed English with no in-browser UI-language
+    //    switch; "Preferred languages" there only covers
+    //    web content), so pass the app language
+    //    explicitly. Same flag works for Chrome/Edge on
+    //    Windows. It only applies when this launch
+    //    actually starts the browser process: reusing an
+    //    already-running dedicated browser over CDP keeps
+    //    that process's language until it is restarted.
+    //    Placed before extraArgs so the user's escape
+    //    hatch can still override it.
     //  - a12: NO URL argument. Passing cfg.url made every
     //    (re)launch hand a fresh muse.ai tab to the already
     //    running browser process (profile singleton handoff), so
@@ -413,6 +431,7 @@ std::vector<std::string> browserLaunchArgs(
         "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
         "--disable-features=CalculateNativeWinOcclusion",
+        "--lang=" + browserLaunchLanguage(cfg),
     };
     // User escape hatch (SteamOS/Chromium quirks), simple
     // space-separated split; quoting is not supported on purpose.
@@ -479,9 +498,10 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
     std::error_code ec;
     fs::create_directories(browser.profileDir, ec);
     logPrintf("[muse-voice][adapter:browser] launching %s (%s, profile "
-                "%s, debug port %d)\n",
+                "%s, debug port %d, ui language %s)\n",
                 browser.label().c_str(), browser.describe().c_str(),
-                browser.profileDir.c_str(), browser.debugPort);
+                browser.profileDir.c_str(), browser.debugPort,
+                browserLaunchLanguage(cfg).c_str());
     std::fflush(stdout);
 #ifdef _WIN32
     std::vector<std::string> args = browserLaunchArgs(cfg, browser);

@@ -277,6 +277,7 @@ struct EmbeddedAdapter::Impl {
     BrowserStatus st;
     MuteGate gate;
     int muteAttempts = 0;
+    std::string lastMicGateLabel;  // log transitions only
     // a39: call-audio output unmute repair (see probe).
     int outputAttempts = 0;
     std::chrono::steady_clock::time_point lastOutputEnforce =
@@ -1539,6 +1540,11 @@ struct EmbeddedAdapter::Impl {
                                       "RELOADING"
                                     : "PAGE TIMED OUT: RELOAD "
                                       "IN BROWSER TAB");
+        else
+            // In call there is no settings detail to show
+            // (mic-gate state is log-only now); do not leave
+            // the pre-call detail sitting in the Browser tab.
+            st.detail.clear();
         auto now = std::chrono::steady_clock::now();
         if (page.inCall && !page.caption.empty() &&
             page.caption != lastCaption) {
@@ -2152,18 +2158,19 @@ struct EmbeddedAdapter::Impl {
                 runAction(act == MuteAction::ClickMute ? "mute"
                                                        : "unmute");
             }
-            std::string micDetail;
-            if (gate.desiredKnown && gate.desiredMuted)
-                micDetail = (st.mutedKnown && st.muted)
-                                ? "MIC MUTED (PTT GATE)"
-                                : "MIC OPEN? MUTING...";
-            else if (gate.desiredKnown)
-                micDetail = (st.mutedKnown && !st.muted)
-                                ? "MIC OPEN (TALK)"
-                                : "MIC MUTED? UNMUTING...";
-            if (!micDetail.empty() && st.detail != micDetail) {
-                st.detail = micDetail;
-                a->setStatus(st);
+            // Mic-gate state is log-only (see the CDP
+            // adapter): the settings detail line no longer
+            // shows "MIC OPEN (TALK)" etc.; transitions stay
+            // in the log for triage.
+            std::string micLabel = micGateStateLabel(
+                gate, st.mutedKnown, st.muted);
+            if (!micLabel.empty() &&
+                micLabel != lastMicGateLabel) {
+                lastMicGateLabel = micLabel;
+                log("mic gate: %s (page muted=%d known=%d "
+                    "attempts=%d)",
+                    micLabel.c_str(), st.muted ? 1 : 0,
+                    st.mutedKnown ? 1 : 0, muteAttempts);
             }
         }
         // b3: periodic avatar verification (see browser

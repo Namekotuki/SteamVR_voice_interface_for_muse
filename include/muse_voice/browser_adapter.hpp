@@ -71,6 +71,15 @@ struct BrowserConfig {
     // Extra launch flags, space-separated (no quoting), appended
     // before the URL. Escape hatch for SteamOS/Chromium quirks.
     std::string extraArgs;
+    // App UI language ("en" | "ja"), copied from
+    // Config.language by the shell (not a config-file
+    // key of its own). Passed to the external browser
+    // as --lang=<code> at launch so its menus/settings
+    // match the app; on Linux/SteamOS the browser UI
+    // otherwise follows the system locale and the
+    // in-browser "Preferred languages" setting only
+    // covers web content. See browserLaunchArgs.
+    std::string uiLanguage = "en";
     bool autoLaunch = true;    // launch browser if port not answering
     // a11 recovery: cap on automatic (re)launches between successful
     // connections, and the minimum gap between launches (a starting
@@ -311,6 +320,24 @@ enum class MuteAction { None, ClickMute, ClickUnmute };
 // is trusted after one attempt for the same reason.
 MuteAction muteGateAction(const MuteGate& gate, bool inCall,
                           bool mutedKnown, bool muted, int attempts);
+// Log-only label for the mic-gate state ("MIC OPEN (TALK)" /
+// "MIC MUTED (PTT GATE)" / converging variants), "" when the
+// gate has no desired state. This used to be published as the
+// settings detail line, where it read as unexplained debug
+// text under the Browser tab note; the wrist panel talk box
+// and the Call tab mic row already show the mic state in the
+// UI language, so the label now only reaches muse-voice.log
+// (on transitions) for bug-report triage.
+const char* micGateStateLabel(const MuteGate& gate,
+                              bool mutedKnown, bool muted);
+// True for the mic-gate debug labels above.
+bool isMicGateDebugDetail(const std::string& detail);
+// Detail line as shown in the settings UI: mic-gate debug
+// labels and the normal-state "EMBEDDED (WEBVIEW2)" label
+// are dropped, everything else (connection errors,
+// login/recovery guidance, page timeout) passes through.
+// Display localization happens in localizeLine.
+std::string settingsDetailLine(const std::string& detail);
 
 // a38 call gate (pure, unit-tested): the desired call state,
 // enforced with retries like the mute gate. Before a38 a
@@ -528,7 +555,7 @@ public:
     std::string statusLine() const override;
     std::string detailLine() const override {
         std::lock_guard<std::mutex> lock(mutex_);
-        return status_.detail;
+        return settingsDetailLine(status_.detail);
     }
     bool relaunchBrowser() override;
     bool requestAvatarRefetch() override;
@@ -547,6 +574,9 @@ public:
     void setCallVolume(int percent) override {
         volumePercent_ = percent < 0 ? 0
                          : percent > 100 ? 100 : percent;
+    }
+    void setUiLanguage(const std::string& code) override {
+        uiLanguageJapanese_ = code == "ja";
     }
     bool museAvatarProvisional() const override {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -597,6 +627,10 @@ private:
     std::atomic<bool> relaunchRequested_{false};
     std::atomic<bool> avatarRefetchRequested_{false};  // b4
     std::atomic<int> volumePercent_{100};  // b2, see cfg_
+    // Live UI language for the next browser launch
+    // (--lang); see IAdapter::setUiLanguage. The worker
+    // copies it into cfg_ right before launching.
+    std::atomic<bool> uiLanguageJapanese_{false};
     mutable std::mutex mutex_;  // const getters lock it directly
     std::condition_variable cv_;
     std::queue<AdapterEvent> queue_;

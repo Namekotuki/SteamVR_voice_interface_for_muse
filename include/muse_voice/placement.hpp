@@ -368,6 +368,43 @@ double chatLagPosePredictionSeconds(double displayHz);
 // (negative) falls back to the fixed one-period value.
 double chatLagPosePredictionForPhaseSeconds(
     double sinceVsyncSeconds, double displayHz);
+
+// Aggregated delayed-follow pacing diagnostics (b17): the
+// remaining intermittent judder is suspected to be main-loop
+// frame drops (loop work overrunning one display period, so
+// the absolute transform misses a compositor deadline and
+// the same pose shows for two frames). The shell feeds one
+// sample per paced frame plus per-section timings for the
+// heavy loop blocks, and logs one summary line every 10 s
+// while delayed follow is on and the strip is shown, so a
+// pasted log shows whether drops happen and which section
+// caused the worst one. Pure aggregation: unit-testable.
+enum class LagPacingSection {
+    DeviceCheck = 0,
+    DiagDump,
+    ChatPresent,
+    PanelPresent,
+    DashPresent,
+    Count,
+};
+const char* lagPacingSectionName(LagPacingSection section);
+struct LagPacingStats {
+    long frames = 0;
+    long overrun = 0;      // loop work >= one display period
+    long missedVsync = 0;  // vsync frame counter jumped >= 2
+    double intervalMaxMs = 0.0;  // loop-top to loop-top
+    double workMaxMs = 0.0;      // loop-top to pacing point
+    double phaseMaxMs = 0.0;     // vsync phase at pacing
+    double sectionMaxMs[(int)LagPacingSection::Count] = {};
+    long sectionCount[(int)LagPacingSection::Count] = {};
+    void reset() { *this = LagPacingStats(); }
+    void addFrame(double intervalMs, double workMs,
+                  double phaseMs, bool overran,
+                  bool missed);
+    void addSection(LagPacingSection section, double ms);
+    LagPacingSection worstSection() const;
+    double worstSectionMs() const;
+};
 class LaggedTransform {
 public:
     static constexpr float kSnapDistanceMeters = 1.5f;

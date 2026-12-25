@@ -247,6 +247,135 @@ std::string localizeLine(Language lang, const std::string& line) {
         return "エラー：" + line.substr(7);
     if (line.rfind("BROWSER: ", 0) == 0)
         return "ブラウザー：" + localizeLine(lang, line.substr(9));
+    if (line.rfind("EMBEDDED: ", 0) == 0 &&
+        line != "EMBEDDED: LOADING PAGE..." &&
+        line != "EMBEDDED: SCRIPT ERROR (RETRYING)" &&
+        line != "EMBEDDED: SCRIPT TIMEOUT (RETRYING)")
+        return "内蔵ブラウザー：" +
+               localizeLine(lang, line.substr(10));
+    // Settings detail line (Browser tab / Call tab): states
+    // the user may need to act on. The adapters keep these as
+    // stable English strings (they also reach the log); only
+    // the display is localized here. Keep each Japanese line
+    // within the settings box width (26 chars).
+    auto startsWith = [&](const char* prefix) {
+        return line.rfind(prefix, 0) == 0;
+    };
+    // Trailing " (n/m)" attempt counter, kept verbatim.
+    auto attemptSuffix = [&]() -> std::string {
+        size_t p = line.rfind(" (");
+        if (p != std::string::npos && !line.empty() &&
+            line.back() == ')' &&
+            line.find('/', p) != std::string::npos)
+            return "（" + line.substr(p + 2, line.size() - p - 3) +
+                   "）";
+        return "";
+    };
+    // First run of digits after `pos` (port / seconds / try).
+    auto numberAfter = [&](size_t pos) -> std::string {
+        size_t b = line.find_first_of("0123456789", pos);
+        if (b == std::string::npos) return "";
+        size_t e = line.find_first_not_of("0123456789", b);
+        return line.substr(b, e == std::string::npos
+                                  ? std::string::npos
+                                  : e - b);
+    };
+    if (line == "CONNECTION LOST: RECONNECTING")
+        return "接続が切れました：再接続中";
+    if (line == "RECOVERY PROFILE: SIGN IN AGAIN")
+        return "復旧用プロファイル：再ログインを";
+    if (startsWith("RECOVERY PROFILE: SIGN IN"))
+        return "復旧用プロファイル：ログインを" + attemptSuffix();
+    if (startsWith("PAGE TIMED OUT: AUTO RELOADING"))
+        return "ページ応答なし：自動再読込中" + attemptSuffix();
+    if (line == "PAGE TIMED OUT: RELOAD IN BROWSER TAB")
+        return "ページ応答なし：タブで再読込を";
+    if (line == "MANUAL RELAUNCH...")
+        return "ブラウザーを再起動しています…";
+    if (startsWith("LAUNCHED ") &&
+        line.find(" - WAITING FOR PORT ") != std::string::npos)
+        return "ブラウザー起動：接続待ち" + attemptSuffix();
+    if (line == "LAUNCH FAILED: CHECK KIND/EXE")
+        return "起動失敗：種類／実行ファイル確認";
+    if (line == "AUTO-LAUNCH OFF: PRESS RELAUNCH")
+        return "自動起動OFF：再起動で開始";
+    if (line == "LIMIT HIT: CLOSE, THEN RELAUNCH")
+        return "起動上限：閉じてから再起動を";
+    if (startsWith("BROWSER CLOSED? RELAUNCH ")) {
+        std::string secs = numberAfter(25);
+        return secs.empty() || secs == "0"
+                   ? "ブラウザー終了？再起動できます"
+                   : "ブラウザー終了？" + secs + "秒後に再起動";
+    }
+    if (startsWith("PORT ") &&
+        line.find(" CLOSED: NO DEBUG PORT?") !=
+            std::string::npos)
+        return "ポート" + numberAfter(5) + "に接続できません";
+    if (startsWith("CDP TIMEOUT P"))
+        return "ブラウザー応答なし：再試行中";
+    if (line == "TAB CLOSED: RELAUNCH = NEW TAB")
+        return "タブが閉じました：再起動で新規";
+    if (startsWith("RETRY IN ")) {
+        std::string secs = numberAfter(9);
+        size_t tp = line.find("(TRY ");
+        std::string tries =
+            tp == std::string::npos ? "" : numberAfter(tp + 5);
+        return secs + "秒後に再試行" +
+               (tries.empty() ? "" : "（" + tries + "回目）");
+    }
+    if (startsWith("EXISTING BROWSER, PORT "))
+        return "起動中のブラウザーに接続中";
+    if (line == "USE CHROMIUM / CHROME / EDGE")
+        return "Chromium／Chrome／Edgeを選択";
+    if (line == "EMBEDDED: LOADING PAGE...")
+        return "ページを読み込んでいます…";
+    if (line == "EMBEDDED WINDOW: SIGN IN IF ASKED")
+        return "必要なら内蔵画面でログインを";
+    if (line == "SIGN IN IN THE EMBEDDED WINDOW" ||
+        line == "LOGIN WAIT: SIGN IN IN APP WINDOW")
+        return "内蔵画面でログインしてください";
+    if (line == "EMBEDDED: SCRIPT ERROR (RETRYING)")
+        return "内蔵画面エラー：再試行中";
+    if (line == "EMBEDDED: SCRIPT TIMEOUT (RETRYING)")
+        return "内蔵画面応答なし：再試行中";
+    if (line == "RELAUNCH = RETRY")
+        return "「ブラウザーを再起動」で再試行";
+    if (line == "RECOVERING (RELAUNCH = RETRY NOW)")
+        return "復旧中（再起動で今すぐ再試行）";
+    if (line == "USE BROWSER ADAPTER OR REBUILD WITH WEBVIEW2" ||
+        line == "USE EXTERNAL BROWSER")
+        return "外部ブラウザーを使ってください";
+    if (line == "WEBVIEW2LOADER.DLL NEXT TO EXE?")
+        return "WebView2Loader.dllがありません";
+    if (line == "ENTRY POINT NOT FOUND")
+        return "WebView2の読み込みに失敗";
+    if (line == "INSTALL EDGE WEBVIEW2 RUNTIME")
+        return "WebView2ランタイムが必要です";
+    // Embedded navigation failures: "<reason> (AUTO
+    // RELOADING...)" / "(RETRYING...)" / "(RELAUNCH =
+    // RETRY)", where <reason> is a WebView2 error name,
+    // optionally with " HTTP nnn". The reason itself is
+    // log-grade detail; the display only needs the state
+    // (and the HTTP code, when there is one).
+    for (const auto& suffix :
+         {std::pair<const char*, const char*>{
+              " (AUTO RELOADING...)", "：自動再読込中"},
+          {" (RETRYING...)", "：再試行中"},
+          {" (RELAUNCH = RETRY)", "：再起動で再試行"}}) {
+        size_t sl = std::string(suffix.first).size();
+        if (line.size() > sl &&
+            line.compare(line.size() - sl, sl, suffix.first) ==
+                0) {
+            std::string head = line.substr(0, line.size() - sl);
+            size_t hp = head.rfind(" HTTP ");
+            std::string code =
+                hp == std::string::npos
+                    ? ""
+                    : "（HTTP " +
+                          head.substr(hp + 6) + "）";
+            return "ページ読み込み失敗" + code + suffix.second;
+        }
+    }
     // Updater button labels / status.
     if (line == "UPDATE OFF") return "更新確認はOFF";
     if (line == "CHECK UPDATE") return "更新を確認する";

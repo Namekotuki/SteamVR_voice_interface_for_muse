@@ -307,6 +307,48 @@ double chatLagPosePredictionForPhaseSeconds(
     return std::clamp(period - phase, 0.5 * period, period);
 }
 
+const char* lagPacingSectionName(LagPacingSection section) {
+    switch (section) {
+        case LagPacingSection::DeviceCheck: return "deviceCheck";
+        case LagPacingSection::DiagDump: return "diagDump";
+        case LagPacingSection::ChatPresent: return "chatPresent";
+        case LagPacingSection::PanelPresent: return "panelPresent";
+        case LagPacingSection::DashPresent: return "dashPresent";
+        case LagPacingSection::Count: break;
+    }
+    return "none";
+}
+
+void LagPacingStats::addFrame(double intervalMs, double workMs,
+                              double phaseMs, bool overran,
+                              bool missed) {
+    ++frames;
+    if (overran) ++overrun;
+    if (missed) ++missedVsync;
+    if (intervalMs > intervalMaxMs) intervalMaxMs = intervalMs;
+    if (workMs > workMaxMs) workMaxMs = workMs;
+    if (phaseMs > phaseMaxMs) phaseMaxMs = phaseMs;
+}
+
+void LagPacingStats::addSection(LagPacingSection section,
+                                double ms) {
+    int i = (int)section;
+    if (i < 0 || i >= (int)LagPacingSection::Count) return;
+    ++sectionCount[i];
+    if (ms > sectionMaxMs[i]) sectionMaxMs[i] = ms;
+}
+
+LagPacingSection LagPacingStats::worstSection() const {
+    int worst = 0;
+    for (int i = 1; i < (int)LagPacingSection::Count; ++i)
+        if (sectionMaxMs[i] > sectionMaxMs[worst]) worst = i;
+    return (LagPacingSection)worst;
+}
+
+double LagPacingStats::worstSectionMs() const {
+    return sectionMaxMs[(int)worstSection()];
+}
+
 namespace {
 // Rotation vector (axis * angle, shortest path) of q.
 Vec3 quatToRotationVector(const Quat& qIn) {

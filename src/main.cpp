@@ -547,6 +547,13 @@ std::unique_ptr<IAdapter> makeAdapter(const Config& cfg) {
     // the saved volume; live changes go via setCallVolume.
     BrowserConfig browser = cfg.browser;
     browser.volumePercent = cfg.callVolumePercent;
+    // External-browser UI language follows the app UI
+    // language (--lang at browser launch; see
+    // browserLaunchArgs). The embedded WebView2
+    // connection ignores this: it has no browser chrome
+    // of its own to localize, and its environment
+    // language is left to WebView2/the OS.
+    browser.uiLanguage = languageCode(cfg.language);
 #ifdef _WIN32
     const std::string adapterName =
         normalizeAdapterForPlatform(cfg.adapter, true);
@@ -843,7 +850,9 @@ int runPreview(const std::string& path, const std::string& stateName,
 // Useful on the PC desktop before putting the headset on, and in CI
 // against a mock CDP server.
 int runBrowserTest(const Config& cfg) {
-    BrowserAdapter adapter(cfg.browser);
+    BrowserConfig browser = cfg.browser;
+    browser.uiLanguage = languageCode(cfg.language);
+    BrowserAdapter adapter(browser);
     auto waitStatus = [&](int seconds) {
         for (int i = 0; i < seconds * 4; ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
@@ -2634,6 +2643,37 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                !app.cfg.chatLogDocked &&
                !app.chatPlacement.grabbing();
     };
+    // b17: delayed-follow pacing diagnostics (see
+    // LagPacingStats). Aggregated over 10 s windows and
+    // logged as one line while delayed follow is on and
+    // the strip is shown; reset whenever it is not, so a
+    // window never mixes paced and unpaced frames.
+    LagPacingStats lagStats;
+    auto lagStatsSince = std::chrono::steady_clock::now();
+    auto lagPrevLoopTop = lagStatsSince;
+    uint64_t lagPrevFrameCounter = 0;
+    bool lagHaveFrameCounter = false;
+    struct LagSectionTimer {
+        LagPacingStats& stats;
+        LagPacingSection section;
+        bool active;
+        std::chrono::steady_clock::time_point t0;
+        LagSectionTimer(LagPacingStats& st, LagPacingSection sec,
+                        bool on)
+            : stats(st), section(sec), active(on),
+              t0(std::chrono::steady_clock::now()) {}
+        ~LagSectionTimer() {
+            if (!active) return;
+            stats.addSection(
+                section,
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - t0)
+                    .count());
+        }
+    };
+    auto lagTimingOn = [&]() {
+        return chatShown && chatLagActive();
+    };
     auto currentChatTransform = [&]() {
         if (chatLagActive() && chatLag.initialized())
             return chatLag.current();
@@ -3105,7 +3145,16 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 if (lang != app.cfg.language) {
                     app.cfg.language = lang;
                     app.dirty = true;
-                    logPrintf("[muse-voice] UI language: %s\n",
+                    // Next external-browser launch gets the
+                    // new --lang; an already-running browser
+                    // keeps its UI language until restarted
+                    // (we do not kill it for this).
+                    if (app.adapter)
+                        app.adapter->setUiLanguage(
+                            languageCode(lang));
+                    logPrintf("[muse-voice] UI language: %s "
+                                "(external browser UI follows "
+                                "at its next launch)\n",
                                 languageCode(lang));
                     saveSettings();
                 }
@@ -3685,113 +3734,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         lastFrame = now;
         if (dt > 0.1f) dt = 0.1f;
 
-        // Track device indices (follow target + pointer hand).
-        if (now - lastDeviceCheck > std::chrono::seconds(1)) {
-            lastDeviceCheck = now;
-            auto idx = app.cfg.followTarget == "hmd"
-                           ? vr::k_unTrackedDeviceIndex_Hmd
-                           : vr::VRSystem()
-                                 ->GetTrackedDeviceIndexForControllerRole(
-                                     role);
-            if (idx != device) {
-                device = idx;
-                placementDirty = true;
-                logPrintf("[muse-voice] follow device (%s): %u\n",
-                          app.cfg.followTarget.c_str(), device);
-            }
-            pointerDevice =
-                vr::VRSystem()->GetTrackedDeviceIndexForControllerRole(
-                    pointerRole);
-            // a48: separated chat-log follow device.
-            {
-                auto cidx =
-                    app.cfg.chatLogFollowTarget == "hmd"
-                        ? vr::k_unTrackedDeviceIndex_Hmd
-                        : vr::VRSystem()
-                              ->GetTrackedDeviceIndexForControllerRole(
-                                  app.cfg.chatLogFollowTarget ==
-                                          "right"
-                                      ? vr::TrackedControllerRole_RightHand
-                                      : vr::TrackedControllerRole_LeftHand);
-                if (cidx != chatDevice) {
-                    chatDevice = cidx;
-                    placementDirty = true;
-                    logPrintf("[muse-voice] chat log device "
-                                "(%s): %u\n",
-                                app.cfg.chatLogFollowTarget.c_str(),
-                                chatDevice);
-                }
-            }
-            // Keep the log diagnostics current: the global-input
-            // setting may be flipped in SteamVR settings while we
-            // run. The controller family below is drawn (binding
-            // explanation), so its change marks the dashboard
-            // dirty directly; the diag fields themselves are
-            // log-only and no longer force a redraw.
-            refreshGlobalInput(false);
-            {
-                vr::ETrackedPropertyError err;
-                float hz = vr::VRSystem()
-                               ->GetFloatTrackedDeviceProperty(
-                                   vr::k_unTrackedDeviceIndex_Hmd,
-                                   vr::Prop_DisplayFrequency_Float,
-                                   &err);
-                if (err == vr::TrackedProp_Success && hz > 0 &&
-                    hz != displayHz) {
-                    displayHz = hz;
-                    logPrintf("[muse-voice] display frequency: "
-                              "%.1f Hz\n",
-                              displayHz);
-                }
-            }
-            {
-                ControllerKind kindBefore = app.controllerKind;
-                auto li = vr::VRSystem()
-                              ->GetTrackedDeviceIndexForControllerRole(
-                                  vr::TrackedControllerRole_LeftHand);
-                auto ri = vr::VRSystem()
-                              ->GetTrackedDeviceIndexForControllerRole(
-                                  vr::TrackedControllerRole_RightHand);
-                app.diag.leftDevice =
-                    li == vr::k_unTrackedDeviceIndexInvalid ? -1 : (int)li;
-                app.diag.rightDevice =
-                    ri == vr::k_unTrackedDeviceIndexInvalid ? -1 : (int)ri;
-                // Controller family for the binding
-                // explanation (Display+Input tab).
-                {
-                    auto typeOf = [](vr::TrackedDeviceIndex_t idx) {
-                        if (idx == vr::k_unTrackedDeviceIndexInvalid)
-                            return std::string();
-                        char buf[128] = {0};
-                        vr::ETrackedPropertyError err;
-                        uint32_t n =
-                            vr::VRSystem()->GetStringTrackedDeviceProperty(
-                                idx, vr::Prop_ControllerType_String,
-                                buf, sizeof(buf), &err);
-                        if (err != vr::TrackedProp_Success || n == 0)
-                            return std::string();
-                        return std::string(buf);
-                    };
-                    app.controllerKind =
-                        chooseControllerKind(typeOf(li), typeOf(ri));
-                }
-                app.diag.inputAvailable =
-                    vr::VRSystem()->IsInputAvailable();
-                app.diag.scenePid =
-                    vr::VRApplications()
-                        ? (int)vr::VRApplications()
-                              ->GetCurrentSceneProcessId()
-                        : 0;
-                if (app.controllerKind != kindBefore)
-                    app.dashDirty = true;
-            }
-            if (haveInputEvent && app.diag.dashboardVisible) {
-                app.diag.lastEventAgeSec =
-                    (int)std::chrono::duration_cast<
-                        std::chrono::seconds>(now - lastInputEventAt)
-                        .count();
-            }
-        }
 
         // Apply the follow offset when it changes (grabbing
         // applies an absolute transform every frame further
@@ -3900,6 +3842,124 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 chatLag.snap(target);
             }
         }
+        // b17: the 1 s device check runs *after* the
+        // delayed-follow transform above, not before it.
+        // It is a burst of OpenVR IPC calls; before the
+        // transform it could push the sample late in the
+        // display frame (or past the compositor deadline)
+        // once a second -- a regular, periodic judder.
+        // Device-index changes now take effect one frame
+        // later, which is invisible next to that.
+        // Track device indices (follow target + pointer hand).
+        if (now - lastDeviceCheck > std::chrono::seconds(1)) {
+            LagSectionTimer lagTimer(lagStats,
+                LagPacingSection::DeviceCheck, lagTimingOn());
+            lastDeviceCheck = now;
+            auto idx = app.cfg.followTarget == "hmd"
+                           ? vr::k_unTrackedDeviceIndex_Hmd
+                           : vr::VRSystem()
+                                 ->GetTrackedDeviceIndexForControllerRole(
+                                     role);
+            if (idx != device) {
+                device = idx;
+                placementDirty = true;
+                logPrintf("[muse-voice] follow device (%s): %u\n",
+                          app.cfg.followTarget.c_str(), device);
+            }
+            pointerDevice =
+                vr::VRSystem()->GetTrackedDeviceIndexForControllerRole(
+                    pointerRole);
+            // a48: separated chat-log follow device.
+            {
+                auto cidx =
+                    app.cfg.chatLogFollowTarget == "hmd"
+                        ? vr::k_unTrackedDeviceIndex_Hmd
+                        : vr::VRSystem()
+                              ->GetTrackedDeviceIndexForControllerRole(
+                                  app.cfg.chatLogFollowTarget ==
+                                          "right"
+                                      ? vr::TrackedControllerRole_RightHand
+                                      : vr::TrackedControllerRole_LeftHand);
+                if (cidx != chatDevice) {
+                    chatDevice = cidx;
+                    placementDirty = true;
+                    logPrintf("[muse-voice] chat log device "
+                                "(%s): %u\n",
+                                app.cfg.chatLogFollowTarget.c_str(),
+                                chatDevice);
+                }
+            }
+            // Keep the log diagnostics current: the global-input
+            // setting may be flipped in SteamVR settings while we
+            // run. The controller family below is drawn (binding
+            // explanation), so its change marks the dashboard
+            // dirty directly; the diag fields themselves are
+            // log-only and no longer force a redraw.
+            refreshGlobalInput(false);
+            {
+                vr::ETrackedPropertyError err;
+                float hz = vr::VRSystem()
+                               ->GetFloatTrackedDeviceProperty(
+                                   vr::k_unTrackedDeviceIndex_Hmd,
+                                   vr::Prop_DisplayFrequency_Float,
+                                   &err);
+                if (err == vr::TrackedProp_Success && hz > 0 &&
+                    hz != displayHz) {
+                    displayHz = hz;
+                    logPrintf("[muse-voice] display frequency: "
+                              "%.1f Hz\n",
+                              displayHz);
+                }
+            }
+            {
+                ControllerKind kindBefore = app.controllerKind;
+                auto li = vr::VRSystem()
+                              ->GetTrackedDeviceIndexForControllerRole(
+                                  vr::TrackedControllerRole_LeftHand);
+                auto ri = vr::VRSystem()
+                              ->GetTrackedDeviceIndexForControllerRole(
+                                  vr::TrackedControllerRole_RightHand);
+                app.diag.leftDevice =
+                    li == vr::k_unTrackedDeviceIndexInvalid ? -1 : (int)li;
+                app.diag.rightDevice =
+                    ri == vr::k_unTrackedDeviceIndexInvalid ? -1 : (int)ri;
+                // Controller family for the binding
+                // explanation (Display+Input tab).
+                {
+                    auto typeOf = [](vr::TrackedDeviceIndex_t idx) {
+                        if (idx == vr::k_unTrackedDeviceIndexInvalid)
+                            return std::string();
+                        char buf[128] = {0};
+                        vr::ETrackedPropertyError err;
+                        uint32_t n =
+                            vr::VRSystem()->GetStringTrackedDeviceProperty(
+                                idx, vr::Prop_ControllerType_String,
+                                buf, sizeof(buf), &err);
+                        if (err != vr::TrackedProp_Success || n == 0)
+                            return std::string();
+                        return std::string(buf);
+                    };
+                    app.controllerKind =
+                        chooseControllerKind(typeOf(li), typeOf(ri));
+                }
+                app.diag.inputAvailable =
+                    vr::VRSystem()->IsInputAvailable();
+                app.diag.scenePid =
+                    vr::VRApplications()
+                        ? (int)vr::VRApplications()
+                              ->GetCurrentSceneProcessId()
+                        : 0;
+                if (app.controllerKind != kindBefore)
+                    app.dashDirty = true;
+            }
+            if (haveInputEvent && app.diag.dashboardVisible) {
+                app.diag.lastEventAgeSec =
+                    (int)std::chrono::duration_cast<
+                        std::chrono::seconds>(now - lastInputEventAt)
+                        .count();
+            }
+        }
+
 
         // b4/b5: panel visibility = master setting, plus
         // the hide-when-not-looking gate while
@@ -4440,15 +4500,24 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 chatForceRedraw = true;
             }
-            // a7 diagnostics: every 10 s, dump enough state that a
+            // a7 diagnostics: dump enough state that a
             // pasted console log identifies why buttons do or do
             // not arrive (binding origins, controller type, focus
             // state, priorities, global-input setting).
             {
+                // b17: every 60 s (was 10 s). The dump does
+                // several OpenVR IPC calls plus multi-line
+                // logging on the main loop; at 10 s cadence
+                // it could itself overrun a display frame
+                // and judder the delayed-follow strip. The
+                // first dump still lands ~2 s in, so a short
+                // log still identifies the binding state.
                 static auto lastDiagLog =
                     std::chrono::steady_clock::now() -
-                    std::chrono::seconds(8);  // first dump ~2 s in
-                if (now - lastDiagLog > std::chrono::seconds(10)) {
+                    std::chrono::seconds(58);  // first dump ~2 s in
+                if (now - lastDiagLog > std::chrono::seconds(60)) {
+                    LagSectionTimer lagTimer(lagStats,
+                        LagPacingSection::DiagDump, lagTimingOn());
                     lastDiagLog = now;
                     auto dumpAction = [&](const char* name,
                                           vr::VRActionHandle_t h,
@@ -5041,6 +5110,16 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 // 15 ms present gate: with the shortened loop
                 // sleep below this lands at ~60 fps, not the
                 // ~45 fps an 11 ms sleep + 16 ms gate gives.
+                // b17: while delayed follow paces the loop to
+                // the display, animation-only presents are
+                // capped at ~30 fps instead: each present is
+                // a ~2 MB convert+upload+finish on the same
+                // loop that must submit the strip transform
+                // every display frame, and halving that load
+                // leaves headroom against frame drops. Fades
+                // and the remaining-time bar still read
+                // smooth at 30 fps; content changes below
+                // still present immediately.
                 // On the SetOverlayRaw fallback, animation-only
                 // frames (fade / remaining-time bar) are not
                 // presented at all: each would blink the strip.
@@ -5049,9 +5128,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 // once animating() goes false.
                 if (chatChanged || chatForceRedraw ||
                     (now - lastChatUpload >=
-                         std::chrono::milliseconds(15) &&
+                         std::chrono::milliseconds(
+                             chatLagActive() ? 33 : 15) &&
                      (useChatGpuTexture ||
                       !app.chatPanel.animating()))) {
+                    LagSectionTimer lagTimer(
+                        lagStats, LagPacingSection::ChatPresent,
+                        lagTimingOn());
                     chatForceRedraw = false;
                     ChatPopupView cv = app.chatView(nowSec);
                     if (!hoverHighlightEnabled(useChatGpuTexture))
@@ -5085,6 +5168,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         // surface on the previous texture.
         if (panelGate.due(app.dirty, app.panelOverlayShown) &&
             now - lastUpload >= kMinUploadInterval) {
+            LagSectionTimer lagTimer(lagStats,
+                LagPacingSection::PanelPresent, lagTimingOn());
             // render() reports whether the pixels actually changed;
             // presenting an identical texture is skipped unless a
             // forced re-present is pending (show transition / retry).
@@ -5104,6 +5189,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (dashGate.due(app.dashDirty, app.diag.dashboardVisible) &&
             dashOverlay != vr::k_ulOverlayHandleInvalid &&
             now - lastDashUpload >= kMinUploadInterval) {
+            LagSectionTimer lagTimer(lagStats,
+                LagPacingSection::DashPresent, lagTimingOn());
             DashboardView v = app.dashboardView();
             if (!hoverHighlightEnabled(useDashGpuTexture))
                 v.hover = DashboardButton::None;
@@ -5136,17 +5223,75 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         // display period measured from the loop top.
         if (chatShown && chatLagActive()) {
             double period = chatLagFramePeriodSeconds(displayHz);
+            auto paceNow = std::chrono::steady_clock::now();
             double elapsed =
-                std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() - lastFrame)
+                std::chrono::duration<double>(paceNow - lastFrame)
                     .count();
             float sinceVsync = 0.0f;
             uint64_t frameCounter = 0;
-            if (elapsed < period &&
-                vr::VRSystem()->GetTimeSinceLastVsync(
-                    &sinceVsync, &frameCounter)) {
-                double phase = std::fmod((double)sinceVsync,
-                                         period);
+            bool haveVsync = vr::VRSystem()->GetTimeSinceLastVsync(
+                &sinceVsync, &frameCounter);
+            double phase = haveVsync
+                               ? std::fmod((double)sinceVsync,
+                                           period)
+                               : 0.0;
+            // b17 pacing diagnostics: one sample per paced
+            // frame, summarised every 10 s (see
+            // LagPacingStats). missedVsync uses the vsync
+            // frame counter: a jump of 2+ between pacing
+            // points means a whole display frame went by
+            // without a fresh transform.
+            {
+                bool missed = haveVsync && lagHaveFrameCounter &&
+                              frameCounter >= lagPrevFrameCounter &&
+                              frameCounter - lagPrevFrameCounter >= 2;
+                if (haveVsync) {
+                    lagPrevFrameCounter = frameCounter;
+                    lagHaveFrameCounter = true;
+                }
+                lagStats.addFrame(
+                    std::chrono::duration<double, std::milli>(
+                        lastFrame - lagPrevLoopTop)
+                        .count(),
+                    elapsed * 1000.0, phase * 1000.0,
+                    elapsed >= period, missed);
+                lagPrevLoopTop = lastFrame;
+                if (paceNow - lagStatsSince >=
+                        std::chrono::seconds(10) &&
+                    lagStats.frames > 0) {
+                    logPrintf(
+                        "[muse-voice] lag pacing 10s: "
+                        "frames=%ld overrun=%ld "
+                        "missedVsync=%ld intervalMax=%.1fms "
+                        "workMax=%.1fms phaseMax=%.1fms "
+                        "worstSection=%s(%.1fms) "
+                        "deviceCheck=%ld(%.1fms) "
+                        "diagDump=%ld(%.1fms) "
+                        "chatPresent=%ld(%.1fms)\n",
+                        lagStats.frames, lagStats.overrun,
+                        lagStats.missedVsync,
+                        lagStats.intervalMaxMs,
+                        lagStats.workMaxMs, lagStats.phaseMaxMs,
+                        lagPacingSectionName(
+                            lagStats.worstSection()),
+                        lagStats.worstSectionMs(),
+                        lagStats.sectionCount[(int)
+                            LagPacingSection::DeviceCheck],
+                        lagStats.sectionMaxMs[(int)
+                            LagPacingSection::DeviceCheck],
+                        lagStats.sectionCount[(int)
+                            LagPacingSection::DiagDump],
+                        lagStats.sectionMaxMs[(int)
+                            LagPacingSection::DiagDump],
+                        lagStats.sectionCount[(int)
+                            LagPacingSection::ChatPresent],
+                        lagStats.sectionMaxMs[(int)
+                            LagPacingSection::ChatPresent]);
+                    lagStats.reset();
+                    lagStatsSince = paceNow;
+                }
+            }
+            if (elapsed < period && haveVsync) {
                 double wait = period - phase;
                 if (wait > 0.0 && wait <= period)
                     std::this_thread::sleep_for(
@@ -5157,6 +5302,12 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     std::chrono::duration<double>(period));
             }
         } else {
+            // Not pacing: drop any partial window so the
+            // next summary only covers paced frames.
+            lagStats.reset();
+            lagStatsSince = std::chrono::steady_clock::now();
+            lagPrevLoopTop = lastFrame;
+            lagHaveFrameCounter = false;
             std::this_thread::sleep_for(std::chrono::milliseconds(
                 chatShown && app.chatPanel.animating() ? 5 : 11));
         }
