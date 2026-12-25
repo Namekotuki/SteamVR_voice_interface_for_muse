@@ -145,3 +145,77 @@ rm -rf ~/.local/share/steamvr-voice-interface-for-muse  # 設定とログイン�
   単体版は初期段階で、動作が安定していません。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b11 (English)
+
+SteamVR Voice Interface for Muse beta b11.
+A fix for red and blue being swapped since b10 on the Steam Frame standalone version (SteamOS / ARM64), an uninstall command for the standalone version (including unregistering from the SteamVR dashboard program launch list), and a fix for old chat logs being re-displayed as if new messages.
+
+> **The Steam Frame standalone version is at an early stage and is not stable.** Screen flickering, frozen display, and forced termination of the app or Steam Frame itself may occur. Try it at your own risk. If a problem occurs, a report with `muse-voice.log` from the app folder attached would help.
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b11.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b11.zip.sha256`
+  (SHA-256 checksum)
+- `steamvr-voice-interface-for-muse-linux-arm64-b11.tar.gz`
+  (Steam Frame standalone. Early stage, unstable)
+- `steamvr-voice-interface-for-muse-linux-arm64-b11.tar.gz.sha256`
+  (SHA-256 checksum)
+
+## Installing the Steam Frame standalone version (early stage, unstable)
+
+Open Konsole in Steam Frame desktop mode, paste the following command, and run it.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/install-linux-arm64.sh | bash
+```
+
+It installs to `~/steamvr-voice-interface-for-muse` and is also registered in the desktop-mode app list. From b10, in-app update can update to b11 (re-running the command also updates). Updating from b9 or earlier is done by re-running this command once (settings and sign-in are kept).
+
+To launch, start SteamVR, then use the dashboard program launch list, the desktop-mode app list, or run `~/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse` in Konsole. On first launch, sign in to Muse in the Chromium window and grant microphone permission.
+
+The standalone version has no embedded browser and connects only via the system Chromium (Flatpak `org.chromium.Chromium`). See "Steam Frame standalone (early stage, unstable)" in the README for details.
+
+## Uninstalling the Steam Frame standalone version
+
+First quit the app, keep SteamVR running, and run the following command in desktop-mode Konsole. It unregisters from the SteamVR dashboard program launch list (including disabling auto-start), and deletes the app folder and desktop entry, all together.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/uninstall-linux-arm64.sh | bash
+```
+
+Settings and sign-in (browser profile) remain by default (carried over on reinstall). To delete those too, add `--purge`. Deleting them requires signing in again on reinstall.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/uninstall-linux-arm64.sh | bash -s -- --purge
+```
+
+Unregistering requires a b11-or-later binary. Running it while still on b10 or earlier makes the script warn and skip unregistering, deleting only files (the registration may remain in the list). Updating to b11 before uninstalling is reliable. Registration also cannot be removed if SteamVR is not running. The list entry may disappear after restarting SteamVR.
+
+To delete manually, quit the app and run the following (the registration remains on the SteamVR side).
+
+```bash
+rm -rf ~/steamvr-voice-interface-for-muse ~/.local/share/applications/steamvr-voice-interface-for-muse.desktop
+rm -rf ~/.local/share/steamvr-voice-interface-for-muse  # To also delete settings and sign-in
+```
+
+## Changes
+
+- **Color fix (Steam Frame standalone)**: The red/blue swap added in b10 made red and blue display completely inverted on device (blue parts looking yellow, purplish, etc.). The b10 color fix was wrong, so that swap was removed. The vertical flip fix remains (not verified on device).
+- **Uninstall command / unregistering**: Added an `--unregister` flag to disable auto-start and then unregister from the SteamVR dashboard program launch list. The standalone version can do everything from unregistering to file deletion with the uninstall command (see above). On Windows, `steamvr-voice-interface-for-muse.exe --unregister` also removes the registration and auto-start (not verified on device).
+- **Old chat log re-display fix**: In chats with history, old messages could pop up as if they were new (confirmed on the Steam Frame standalone version). Speaker detection could waver each time the page was read, and that wavering made the same message be mistaken for a new one. Messages are now treated as the same even if speaker detection wavers. The same fix is included in the Windows version (not verified on device).
+
+## How to update
+
+- Windows: from b1–b10, in-app update can update.
+- From a49 or earlier, manually replace with a b1-or-later zip once. Settings and sign-in are carried over.
+- Steam Frame standalone: from b10, in-app update can update to b11 (re-running the install command also updates). From b9 or earlier, re-run the install command once. Settings and sign-in are kept.
+
+## Notes
+
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk. The Steam Frame standalone version in particular is at an early stage and is not stable.
+- This project is built entirely by Muse, Meta's personal AI agent.

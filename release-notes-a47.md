@@ -38,3 +38,46 @@ a45公開後の変更（a46〜a47）をまとめて公開します。
 - `steamvr-voice-interface-for-muse-win64-a47.zip.sha256`（SHA-256照合用）
 
 このプロジェクトは、MetaのパーソナルAIエージェント Museが全て作っています。
+
+---
+
+# a47 (English)
+
+This release combines the changes since a45 (a46–a47).
+
+## Main changes
+
+- Improved chat log speaker detection: your messages are shown with a blue frame and "You"; undetectable speakers get a neutral display (a46)
+- Chat log popup appearance, disappearance, and movement are smooth at about 60 fps (a46)
+- Settings tabs reorganized into "Call / Display & Input / Chat Log / Browser / Other" (a47)
+- Button input now uses SteamVR Input actions only; the legacy method was removed
+- The custom laser pointer is always on and its on/off setting was removed. It can be adjusted as "laser pointer angle"
+- Global input is fixed off and its setting was removed (to avoid affecting game buttons)
+- The "Open SteamVR binding settings" button opens the binding screen directly
+- The Call tab is organized around start/end call operations, and the mute button was removed
+- Removed the debug console window. Logs go to `muse-voice.log`. Quit from the task tray right-click menu
+- "Browser to use" is shown only when an external browser is selected. Windows choices are Auto / Firefox / Chrome / Edge
+- The Other tab shows "Show settings screen on desktop" as a separate item from auto-start
+- "Overlay window follow target" can be left hand / right hand / HMD. While following the HMD, direct panel operation is disabled
+- Panel position can be adjusted from the settings screen in 6 items: XYZ movement (1 cm steps) and rotation (2° steps)
+- Chat log settings are collected in a dedicated tab, and the preview text is now test text
+- Added a double-click guard when starting a call
+
+## Notes / not supported
+
+- Firefox appears as a choice but is not supported yet. Selecting it shows a not-supported message and does not launch. For an external browser, choose Edge/Chrome, or use the embedded browser.
+- The connected Muse's avatar image may be fetched depending on the environment.
+- Loading the connected Muse's proper name is not implemented yet and is planned for later. The display name remains the generic "MUSE".
+- Old config keys such as `input_mode`, `button_input_mode`, and `own_laser` are ignored. If `browser_kind = chromium` remains on Windows, it falls back to auto selection.
+
+## Updating
+
+- From a20 or later, in-app update is available via the update check in the settings screen.
+- From a19 or earlier, in-app update is not available; manually extract this zip and replace the old version once.
+
+## Attachments
+
+- `steamvr-voice-interface-for-muse-win64-a47.zip` (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-a47.zip.sha256` (SHA-256 checksum)
+
+This project is built entirely by Muse, Meta's personal AI agent.

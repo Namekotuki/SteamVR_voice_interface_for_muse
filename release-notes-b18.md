@@ -2,7 +2,6 @@
 
 SteamVR Voice Interface for Muse ベータ版 b18 です。
 
-> Steam Frame単体版は初期段階で、動作が安定していません。
 > インストール・アンインストール方法はREADMEを参照してください。
 
 ## 変更点
@@ -41,7 +40,36 @@ SteamVR Voice Interface for Muse ベータ版 b18 です。
   ログイン状態は消えません。b15以降からの
   更新ではこの操作は不要です。
 - ベータ版です。動作は保証されず、不具合が発生した
-  場合は自己責任となります。特にSteam Frame
-  単体版は初期段階で、動作が安定していません。
+  場合は自己責任となります。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b18 (English)
+
+SteamVR Voice Interface for Muse beta b18.
+
+> See the README for installation and uninstallation instructions.
+
+## Changes
+
+- **Faster avatar display recovery**:
+  If a default-looking avatar image is captured first, such as right after startup, the wait before re-checking for the real avatar was shortened from up to 45 seconds to about 10 seconds. Captures made before the name is confirmed are also re-checked at the same interval. Even if an icon-like display appears, it is expected to switch to the real avatar within about 10 seconds (not verified on device).
+
+## How to update
+
+- Windows: from b1–b17, in-app update can update. From a49 or earlier, manually replace with a b1-or-later zip once.
+- Steam Frame standalone: from b10–b17, in-app update can update. From b9 or earlier, re-run the install command once (see README). Settings and sign-in are kept.
+
+## Notes
+
+- **When updating the standalone version from b14**: Due to the old b14-side problem, the app may not start after updating. In that case, run the following command once in Konsole, then start it again.
+
+  ```bash
+  pkill -f 'browser-profile-chromium'
+  ```
+
+  Sign-in state is not lost. This operation is unnecessary for updates from b15 onward.
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk.
+- This project is built entirely by Muse, Meta's personal AI agent.

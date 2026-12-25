@@ -31,3 +31,39 @@
 - `steamvr-voice-interface-for-muse-win64-a48.zip.sha256`（SHA-256照合用）
 
 このプロジェクトは、MetaのパーソナルAIエージェント Museが全て作っています。
+
+---
+
+# a48 (English)
+
+A quit button, more accurate status display, revised panel display, and separated chat log display.
+
+## Main changes
+
+- Added a "Quit app" button to the "Other" settings tab. Pressing it fully ends the task (hiding the desktop settings window does not quit; tray right-click → "Quit" also still works)
+- The central "○○ is thinking" status now appears only when an input/generation indicator is visible on the page. Even during a call, it shows "Standby" while nothing is being prepared. If detection fails, standby is the default (`browser_thinking_selector` was also added for element selection)
+- If avatar fetching fails, the app keeps retrying at intervals instead of giving up. Once fetched, it is reflected in the wrist panel, settings UI, dashboard tab icon, and the separated chat log avatar area
+- The proper name is also retried, and is picked up from Japanese button labels such as "○○と通話". Japanese names are shown as-is in the Japanese UI
+- While following the HMD, the panel shows no grab bar or reset; the left side shows "Standby / In call" and the talk area shows "Muted / Voice input active"
+- While following the wrist, the talk area shows "Unmute / Voice input active". Both HMD and wrist modes show a "Hold / Toggle" talk-mode badge at the top right of the talk area
+- Chat log display modes: "Docked to panel" (previous) and "Separated". When separated, it follows the left hand, right hand, or HMD, and while following a wrist it can be moved by grabbing the bottom bar. Position can be adjusted, saved, and reset with 6 items (XYZ + rotation)
+- Added an on/off setting to show the Muse avatar next to the separated chat log (the setting itself is hidden while docked)
+- A controller button can now expand all visible folded chat logs to full text (SteamVR Input action `expand_chat_log`, rebindable). Defaults: left D-pad right on Steam Frame, right stick click on Touch/Knuckles. Can be toggled in the "Chat Log" tab
+
+## Notes / not supported
+
+- Firefox appears as a choice but is not supported yet. Selecting it shows a not-supported message and does not launch. For an external browser, choose Edge/Chrome, or use the embedded browser.
+- The connected Muse's avatar image and proper name are reflected if they can be fetched from the page; until then, fetching keeps being retried. Because this depends on page display, the generic mark and "MUSE" may remain depending on the environment. In that case, specify them explicitly with `browser_avatar_selector` / `display_name` in the config file.
+- Old config files can be read as-is (missing new keys fall back to defaults such as docking).
+
+## Updating
+
+- From a20 or later, in-app update is available via the update check in the settings screen.
+- From a19 or earlier, in-app update is not available; manually extract this zip and replace the old version once.
+
+## Attachments
+
+- `steamvr-voice-interface-for-muse-win64-a48.zip` (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-a48.zip.sha256` (SHA-256 checksum)
+
+This project is built entirely by Muse, Meta's personal AI agent.

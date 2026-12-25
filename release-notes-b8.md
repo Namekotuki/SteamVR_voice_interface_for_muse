@@ -39,3 +39,32 @@ SteamVRへのアプリ登録（ダッシュボード表示・
   場合は自己責任となります。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b8 (English)
+
+SteamVR Voice Interface for Muse beta b8.
+Improved Chromium-based browser detection/launching and more reliable app registration with SteamVR (dashboard display and auto-start).
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b8.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b8.zip.sha256`
+  (SHA-256 checksum)
+
+## Changes
+
+- **Improved Chromium-based browser detection/launching**: Chromium-based browsers installed in a form not found as a normal executable can now also be detected and launched. Windows behavior is as before.
+- **More reliable app registration with SteamVR**: The startup manifest registration sometimes did not remain on the SteamVR side, so the app did not appear in the dashboard program launch list. The manifest contents and registration procedure were reviewed; after registering, the saved contents on the SteamVR side are checked and re-registered if necessary. The auto-start on/off state is carried over.
+
+## How to update
+
+- From b1–b7, in-app update can update.
+- From a49 or earlier, manually replace with a b1-or-later zip once. Settings and sign-in are carried over.
+
+## Notes
+
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk.
+- This project is built entirely by Muse, Meta's personal AI agent.

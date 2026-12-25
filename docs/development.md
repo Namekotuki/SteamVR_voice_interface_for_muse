@@ -109,7 +109,13 @@ and auto-start; SteamVR must be running).
 ## Release process
 
 1. Bump `VERSION`, update `CHANGELOG.md`, write
-   `release-notes-<version>.md` (changes only). Do not
+   `release-notes-<version>.md` (changes only). Release
+   notes are bilingual: Japanese first, then a `---`
+   separator, then a faithful English translation headed
+   `# <version> (English)` (headings such as Changes /
+   How to update / Notes; version numbers, commands, and
+   code blocks identical in both languages). The GitHub
+   release page uses the same bilingual text. Do not
    describe the Steam Frame standalone version as early
    stage or unstable in release notes or the README; it
    is stable as of b18 (the general beta disclaimer

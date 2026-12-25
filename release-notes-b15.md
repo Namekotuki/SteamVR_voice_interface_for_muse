@@ -76,3 +76,44 @@ SteamVR Voice Interface for Muse ベータ版 b15 です。
   単体版は初期段階で、動作が安定していません。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b15 (English)
+
+SteamVR Voice Interface for Muse beta b15.
+
+> The Steam Frame standalone version is at an early stage and is not stable.
+> See the README for installation and uninstallation instructions.
+
+## Changes
+
+- **Fixed the standalone version not starting after update**:
+  In b14, the dedicated Chromium remaining after the app exited held the startup lock, and the new main process could judge "already running" and exit immediately. Lock inheritance was stopped, and on update restart the dedicated Chromium is closed before starting again. Sign-in state is kept. The reason is now also logged when startup is refused.
+- **Automatic recovery when the page times out**:
+  If Muse page loading times out, it reloads automatically up to 3 times with intervals. If the browser connection itself gets stuck, the dedicated browser is restarted after a certain time and reconnected. No automatic reload happens during a call or while waiting for sign-in.
+- **Fixed the chat log preview remaining**:
+  Even after closing the SteamVR dashboard with the chat log settings tab open, the test preview could remain displayed. The preview now disappears when the dashboard closes.
+- **Improved lag-follow judder**:
+  With lag follow enabled, moving the head could make following look juddery. Updates are now timed to display timing, and poses are fetched with slight prediction. Applies to both Windows and standalone versions.
+- **Talk action display name changed**:
+  The action shown in SteamVR binding settings as "Museに話しかける（長押し）" was changed to "マイクのミュート切り替え" (a natural name for toggle talk as well).
+- **Dashboard tile image correction**:
+  A wide image for the app list tile was prepared and is now used separately from the square icon. Icon display may improve in some environments.
+
+## How to update
+
+- Windows: from b1–b14, in-app update can update. From a49 or earlier, manually replace with a b1-or-later zip once.
+- Steam Frame standalone: from b10–b14, in-app update can update. From b9 or earlier, re-run the install command once (see README). Settings and sign-in are kept.
+
+## Notes
+
+- **When updating the standalone version from b14**: Due to the old b14-side problem, the app may not start after updating. In that case, run the following command once in Konsole, then start it again.
+
+  ```bash
+  pkill -f 'browser-profile-chromium'
+  ```
+
+  Sign-in state is not lost. In updates from b15 onward, the browser closes automatically, so this operation is expected to be unnecessary.
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk. The Steam Frame standalone version in particular is at an early stage and is not stable.
+- This project is built entirely by Muse, Meta's personal AI agent.

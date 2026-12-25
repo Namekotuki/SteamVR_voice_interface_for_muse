@@ -24,3 +24,32 @@
 SHA-256: `20bc6828bf269649ee8fe1e8a624a4c37b24633931f68a71848cf39011353eb2`
 
 このプロジェクトは、MetaのパーソナルAIエージェント Museが全て作っています。
+
+---
+
+# b1 (English)
+
+The beta begins. Version notation changes from a○○ (alpha a1–a49) to b○○ (beta), with numbering restarting at 1. Avatar fetch timing fix, removal of a mute operation, chat log full-display toggle, and always-on preview while the chat log settings tab is shown.
+
+## Main changes
+
+- Fixed avatar fetch timing. An avatar fetched on the initial screen (while the title is still "Muse") may be the default avatar, so it is treated as provisional and not saved to cache. When the chat screen appears and the name is obtained, it rescans and applies that result to the display and cache (`avatar-cache.rgba`). The fetch stage (`stage=early` / `stage=named`) appears in the log
+- Removed the D-pad down (Touch: left X, Knuckles: left A) mute toggle operation, including its action definition, default bindings, and related code. Mute release/hold via the talk button hold/toggle (muted at call start, unmuted only while talking, muted again on release) is unchanged. Leftover old bindings or the old config key `toggle_mute_hotkey` do not affect startup
+- The chat log full-display button is now a toggle. Pressing it expands folded logs to full text; pressing again returns to folded
+- While the chat log settings tab is shown, the actual chat log always shows the preview test text and is not overwritten by new messages. Leaving the tab or closing settings returns to normal display. The preview text now includes a slightly longer message so folding (over 3 lines) can be checked
+
+## Notes / not supported
+
+- **When updating from a49 or earlier, manually download this b1 zip and replace the old version once.** Apps at a49 or earlier cannot interpret b○○ version notation, so a49→b1 cannot be detected by in-app update. From b1 onward (b2, b10, …), in-app update works again. The config file and sign-in (profile) are carried over as-is.
+- Firefox appears as a choice but is not supported yet. Selecting it shows a not-supported message and does not launch. For an external browser, choose Edge/Chrome, or use the embedded browser.
+- The connected Muse's avatar image and proper name are reflected if they can be fetched from the page; until then, fetching keeps being retried. Because this depends on page display, the generic mark and "MUSE" may remain depending on the environment. In that case, specify them explicitly with `browser_avatar_selector` / `display_name` in the config file. The avatar is a still image and is not updated in real time.
+- Old config files can be read as-is (no new keys).
+
+## Attachments
+
+- `steamvr-voice-interface-for-muse-win64-b1.zip` (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b1.zip.sha256` (SHA-256 checksum)
+
+SHA-256: `20bc6828bf269649ee8fe1e8a624a4c37b24633931f68a71848cf39011353eb2`
+
+This project is built entirely by Muse, Meta's personal AI agent.

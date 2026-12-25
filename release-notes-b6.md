@@ -89,3 +89,39 @@ SteamVR Voice Interface for Muse ベータ版 b6 です。
   になる場合があります。
 - このプロジェクトは、MetaのパーソナルAI
   エージェント Museが全て作っています。
+
+---
+
+# b6 (English)
+
+SteamVR Voice Interface for Muse beta b6.
+A fix for no laser coming from the right hand to a left-hand-following chat log, and settings screen cleanup. Unnecessary displays such as diagnostics and hints were removed, the language setting moved to the top, and button assignment explanations now switch automatically to match the connected controller. When an update is available, "Update available" is shown to the left of the version display at the bottom right of the settings screen.
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b6.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b6.zip.sha256`
+  (SHA-256 checksum)
+
+## Changes
+
+- **Laser fix from the opposite hand**: Fixed the operation laser not coming from the right hand to a chat log following the left hand, making it inoperable even though the grab bar was shown. In both left panel + right log and right panel + left log, the panel-side hand is expected to operate the separated chat log grab bar and full-display arrow. Direct panel operation while following the HMD remains disabled as before.
+- **Settings screen cleanup**: Removed the "CHAT: ..." diagnostic display in the chat log tab, the "Hint" in the call tab, the version display at the top of the settings screen (bottom right only remains), and the input diagnostic display in the "Display & Input" tab. Diagnostic output to the log file is kept.
+- **Automatic button assignment display switching**: The "Button assignments (default)" explanation in the "Display & Input" tab now switches automatically to match the connected controller type (Steam Frame / Oculus Touch / Index). If it cannot be determined, generic wording is shown instead of wrong button names. The "Open SteamVR binding settings" button moved below the button assignment display.
+- **Language setting at the top**: The language setting moved to the empty space at the very top, above the tabs, so it is visible and operable on every tab (both SteamVR dashboard and desktop settings screen).
+- **Chat log setting wording and expansion**: "Chat log popup" became "Chat log display settings", the show on/off became "Show log", and "Show avatar on the left" became "Show avatar to the left of the log". When "Show log" is off, the settings below it and the preview are hidden; they expand only when on. The display-seconds setting got a "Log display time" heading (values like "8 sec").
+- **Update notification display**: When the startup update check finds a new version, "Update available (new version)" is shown to the left of the version display at the bottom right of the settings screen (all tabs). It is not shown while checking, when up to date, or when the check fails. Downloading and applying are done from the "Other" tab as before. Also fixed the Japanese update status line in the "Other" tab being cut off midway.
+
+## Updating
+
+- **From b1–b5, in-app update can update to b6.** The config file and sign-in (profile) are carried over as-is.
+- **When updating from a49 or earlier, manually download a b1-or-later zip and replace the old version once.** Apps at a49 or earlier cannot interpret b○○ version notation, so in-app update cannot detect it.
+- Old config files can be read as-is.
+
+## Notes
+
+- This app is a beta; operation is not guaranteed. Any problems are at your own risk. The developer/distributor is not liable for damages arising from use of this app.
+- Firefox is not supported (selecting it as the connection method shows not-supported and does not launch).
+- Avatar and name fetching depend on the web Muse page display and may remain generic depending on the environment.
+- This project is built entirely by Muse, Meta's personal AI agent.

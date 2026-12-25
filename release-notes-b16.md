@@ -49,3 +49,34 @@ SteamVR Voice Interface for Muse ベータ版 b16 です。
   単体版は初期段階で、動作が安定していません。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b16 (English)
+
+SteamVR Voice Interface for Muse beta b16.
+
+> The Steam Frame standalone version is at an early stage and is not stable.
+> See the README for installation and uninstallation instructions.
+
+## Changes
+
+- **Further improved lag-follow blur**:
+  Lag follow became much smoother in b15, but a blur like the window appearing double could remain while moving the head. Follow smoothing was changed to a critically damped spring with velocity, so velocity does not jump when movement starts or stops. Calculation also uses the actual interval of pose acquisition times, and prediction is aligned to the next display timing. The amount of follow delay and the meaning of the follow speed setting are as before. Applies to both Windows and standalone versions.
+
+## How to update
+
+- Windows: from b1–b15, in-app update can update. From a49 or earlier, manually replace with a b1-or-later zip once.
+- Steam Frame standalone: from b10–b15, in-app update can update. From b9 or earlier, re-run the install command once (see README). Settings and sign-in are kept.
+
+## Notes
+
+- **When updating the standalone version from b14**: Due to the old b14-side problem, the app may not start after updating. In that case, run the following command once in Konsole, then start it again.
+
+  ```bash
+  pkill -f 'browser-profile-chromium'
+  ```
+
+  Sign-in state is not lost. This operation is unnecessary for updates from b15 onward.
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk. The Steam Frame standalone version in particular is at an early stage and is not stable.
+- This project is built entirely by Muse, Meta's personal AI agent.

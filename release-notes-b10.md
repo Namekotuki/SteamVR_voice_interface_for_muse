@@ -99,3 +99,55 @@ Chromium（Flatpak版 `org.chromium.Chromium`）のみで
   単体版は初期段階で、動作が安定していません。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b10 (English)
+
+SteamVR Voice Interface for Muse beta b10.
+A fix for the whole screen being flipped vertically with wrong colors on the Steam Frame standalone version (SteamOS / ARM64), and in-app update added to the standalone version.
+
+> **The Steam Frame standalone version is at an early stage and is not stable.** Screen flickering, frozen display, and forced termination of the app or Steam Frame itself may occur. Try it at your own risk. If a problem occurs, a report with `muse-voice.log` from the app folder attached would help.
+
+> **When updating the Steam Frame standalone version from b9 or earlier, re-run the install command once.** Standalone versions at b9 or earlier do not support in-app update, so they cannot update to b10 from within the app. From b10 onward, in-app update works on the standalone version too.
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b10.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b10.zip.sha256`
+  (SHA-256 checksum)
+- `steamvr-voice-interface-for-muse-linux-arm64-b10.tar.gz`
+  (Steam Frame standalone. Early stage, unstable)
+- `steamvr-voice-interface-for-muse-linux-arm64-b10.tar.gz.sha256`
+  (SHA-256 checksum)
+
+## Installing the Steam Frame standalone version (early stage, unstable)
+
+Open Konsole in Steam Frame desktop mode, paste the following command, and run it.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/install-linux-arm64.sh | bash
+```
+
+It installs to `~/steamvr-voice-interface-for-muse` and is also registered in the desktop-mode app list. Updating from b9 or earlier is also done by re-running this command (settings and sign-in are kept). Updates from b10 onward can also use in-app update.
+
+To launch, start SteamVR, then use the dashboard program launch list, the desktop-mode app list, or run `~/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse` in Konsole. On first launch, sign in to Muse in the Chromium window and grant microphone permission.
+
+The standalone version has no embedded browser and connects only via the system Chromium (Flatpak `org.chromium.Chromium`). See "Steam Frame standalone (early stage, unstable)" in the README for details.
+
+## Changes
+
+- **Vertical flip and color fix (Steam Frame standalone)**: In b9 the whole panel, dashboard settings screen, and chat log were flipped vertically and colors were wrong. The rendering method's (OpenGL) row orientation and color order were fixed to match how SteamVR ingests them (not verified on device. The color fix is inferred from the symptoms, so if colors are still wrong, please report how they look).
+- **Standalone in-app update**: As on Windows, download (with SHA-256 verification), apply, and restart can now be done from the settings update check. On failure it returns to the old version, and settings and sign-in are kept. However, standalone versions at b9 or earlier do not have this mechanism, so update to b10 by re-running the install command once. From b10 onward, in-app update works (not verified on device).
+
+## How to update
+
+- Windows: from b1–b9, in-app update can update.
+- From a49 or earlier, manually replace with a b1-or-later zip once. Settings and sign-in are carried over.
+- Steam Frame standalone: from b9 or earlier, update to b10 by re-running the install command. From b10 onward, in-app update works (re-running the command also updates). Settings and sign-in are kept.
+
+## Notes
+
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk. The Steam Frame standalone version in particular is at an early stage and is not stable.
+- This project is built entirely by Muse, Meta's personal AI agent.

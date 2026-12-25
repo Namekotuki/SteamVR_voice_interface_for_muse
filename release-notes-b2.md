@@ -67,3 +67,39 @@ SHA-256:
 - b1からアプリ内アップデートでb2を検出・適用できるか
 - 通話開始・終了、長押し／トグル、レーザー、音声が
   従来通りか
+
+---
+
+# b2 (beta) (English)
+
+Tag/title: `b2` (Latest)
+Attachments: `steamvr-voice-interface-for-muse-win64-b2.zip` and
+`steamvr-voice-interface-for-muse-win64-b2.zip.sha256`
+
+SHA-256:
+`26dd27c24d4e81ba230f73a8986ac3ac74fb3fe1ef3d9b6d3cb2a898022fd1b8  steamvr-voice-interface-for-muse-win64-b2.zip`
+
+## Changes
+
+- **Call volume adjustment**: Added "Call volume (0–100%)" −/+ buttons (5% steps) and a bar to the "Call" settings tab. It adjusts the web Muse call audio volume and is saved/restored as a setting. At 0%, output mute is not auto-released either.
+- **Close-up avatar preferred**: When fetching the avatar, the face close-up image at the top of the screen is preferred over a full-body image, reflecting the displayed crop. If it cannot be fetched, it falls back to previous candidates or the generic mark.
+- **Chat log side avatar moves during calls**: The avatar next to the separated chat log shows the moving avatar from the call screen during a call (chat log overlay only; wrist panel, settings UI, and tab icon remain still images). If it cannot be fetched, it falls back to a still image. When the chat log shows nothing, the side avatar is not shown either.
+- **Removed the "自分：" label**: Speaker labels such as "自分：" before your messages are removed. Also fixed the last character of Japanese chat log messages being cut off.
+- **Release-date-based latest-version detection**: In-app update now judges newness by GitHub release publication date in addition to version notation comparison. Even if beta notation is dropped and the notation changes in the future, apps from b2 onward can detect new releases.
+
+## Notes
+
+- **When updating from a49 or earlier, manually download a b1-or-later zip and replace the old version once.** Apps at a49 or earlier cannot interpret b○○ version notation, so in-app update cannot detect it. From b1, in-app update can update to b2.
+- The config file and sign-in (profile) are carried over as-is. Old config files can be read as-is (the new volume setting starts at 100% if absent).
+- Firefox is not supported (selecting it shows not-supported and does not launch). For an external browser, use a Chromium-based browser such as Chrome/Edge.
+- Avatar and name fetching depend on the web Muse page display. Depending on the environment, the generic mark / "MUSE" may remain, or the moving avatar may not be fetched and a still image shown instead.
+- Because the binary is unsigned, Windows SmartScreen may warn on first run. It can be launched via "More info" → "Run anyway".
+
+## Device check points
+
+- Does the Call tab volume −/+ change the actual call volume (silent at 0%, kept after restart)?
+- Does the avatar become a close-up image?
+- Does the chat log side avatar move during a call and return to a still image after the call? Is it hidden when the log is empty?
+- Is "自分：" gone from the chat log?
+- Can in-app update from b1 detect and apply b2?
+- Are call start/end, hold/toggle, laser, and audio as before?

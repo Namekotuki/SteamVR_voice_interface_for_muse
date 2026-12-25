@@ -83,3 +83,37 @@ SteamVR Voice Interface for Muse ベータ版 b3 です。
   `live avatar capturing`）を確認してください。
 - このプロジェクトは、MetaのパーソナルAI
   エージェント Museが全て作っています。
+
+---
+
+# b3 (English)
+
+SteamVR Voice Interface for Muse beta b3.
+Re-fetching for the avatar reverting to default, a chat log maximum display count setting, a large square in-call avatar, direct volume bar operation, and preview release when the dashboard closes.
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b3.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b3.zip.sha256`
+  (SHA-256 checksum)
+
+## Changes
+
+- **Default avatar detection and re-fetching**: If a fetched avatar is suspected to be the default image (clues such as default/placeholder, flat generic-looking pixels, or pixels identical to the initial-screen fetch), it is not fixed or cached, and re-fetching is retried periodically. Even if the candidate URL does not change, a later swap to the real avatar on the page can be picked up. Even if the cache contains the default, an unsuspected fetch overwrites it. The reason is shown in the settings diagnostic display (`AVATAR: SUSPECT-DEFAULT (...)`) and the log. A very flat real avatar may be treated as suspect, but it is still displayed and merely keeps being re-verified.
+- **Chat log maximum display count**: In the "Chat Log" tab, choose 3 / 5 / 8 messages (default 3). At 5/8 the popup band is taller, and the preview shows that many test bubbles. Saved/restored as a setting; old config files can be read as-is. The existing behavior of not hiding during full display is kept.
+- **Large square in-call avatar**: During a call, the avatar beside the chat log is fetched from the large display on the call screen rather than the regular avatar, and shown large and square, showing almost the full body (chat log overlay only; wrist panel, settings UI, and dashboard tab icon remain still images). If it cannot be fetched, it falls back to a still image, and it is not shown when the log is empty.
+- **Drag the volume bar directly**: The volume bar in the "Call" tab itself can be clicked/dragged to adjust 0–100% (5% steps, with a knob). Works in both the SteamVR dashboard and desktop settings screen; the −/+ buttons also still work. The behavior of not auto-releasing output mute at 0% is kept.
+- **Normal display when the dashboard closes**: Even while the chat log settings tab is shown, closing the SteamVR dashboard returns to normal chat log display. If the desktop settings screen was operated last, the preview is kept while it is shown.
+
+## Updating
+
+- **From b1/b2, in-app update can update to b3.** The config file and sign-in (profile) are carried over as-is.
+- **When updating from a49 or earlier, manually download a b1-or-later zip and replace the old version once.** Apps at a49 or earlier cannot interpret b○○ version notation, so in-app update cannot detect it.
+- Old config files can be read as-is (3 messages if `chat_log_max_visible` is absent).
+
+## Notes
+
+- Firefox is not supported (selecting it as the connection method shows not-supported and does not launch).
+- Avatar and name fetching depend on the web Muse page display and may remain generic depending on the environment. In that case, check the settings diagnostic display and the avatar-related logs in `muse-voice.log` (`SUSPECT-DEFAULT` / `avatar verify` / `live avatar capturing`).
+- This project is built entirely by Muse, Meta's personal AI agent.

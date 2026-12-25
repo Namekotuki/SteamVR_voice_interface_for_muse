@@ -33,3 +33,41 @@ a20以来の公開リリースです。a21〜a45の変更をまとめて公開�
 - `steamvr-voice-interface-for-muse-win64-a45.zip.sha256`（SHA-256照合用）
 
 このプロジェクトは、MetaのパーソナルAIエージェント Museが全て作っています。
+
+---
+
+# a45 (English)
+
+This is the first public release since a20, combining the changes from a21 through a45.
+
+## Main changes (a20 → a45)
+
+- **Japanese UI** (English/Japanese switching, a21)
+- **Tabbed settings screen**: organized into five tabs — "Call / Display / Input / Browser / Other" (a42)
+- **Embedded browser integrated into a tab**: shown inside the "Browser" tab of the desktop settings screen instead of a separate window; sign-in is completed within the tab (a42). Microphone permission is granted automatically for the Muse origin (a36), and a startup "timed out" is detected and reloaded automatically (a44)
+- **Custom laser pointer**: independent of the SteamVR laser, so controller buttons keep working while aiming. Angle adjustable (default 40° downward, a40/a41)
+- **Chat log popup**: speech bubbles above the wrist panel. Display duration, text size (small/medium/large), and popup size (small/medium/large) can be changed independently. Long logs fold to 3 lines and can be expanded in full with the arrow (a25/a26/a43–a45)
+- **Settings stored in AppData**: saved under `%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\`, with old settings migrated automatically on first launch (a35)
+- **Log file output**: `muse-voice.log` is written to the executable folder (a34)
+- Toggle talk mode (hold/toggle, a23), default wrist UI size 0.20 m (a43), smoother fonts (a45)
+- Fixed the app not appearing in SteamVR binding settings; it can now be opened directly from the settings screen via "Open bindings" (a40)
+- Hardened call start/end and mute against misclicks, with more robust state synchronization (a34–a39/a44)
+
+## Not yet implemented (planned)
+
+- Showing the connected Muse's avatar image
+- Loading the connected Muse's proper name
+
+Both are planned for later and are not implemented yet. The top-left icon is a generic mark and the display name remains the generic "MUSE".
+
+## Updating
+
+- **From a20, in-app update is available via the update check in the settings screen.**
+- From a19 or earlier, in-app update is not available; manually extract this zip and replace the old version once. Settings, sign-in, bindings, and auto-start are not carried over.
+
+## Attachments
+
+- `steamvr-voice-interface-for-muse-win64-a45.zip` (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-a45.zip.sha256` (SHA-256 checksum)
+
+This project is built entirely by Muse, Meta's personal AI agent.

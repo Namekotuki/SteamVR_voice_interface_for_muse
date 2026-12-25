@@ -57,3 +57,35 @@ SteamVR Voice Interface for Muse ベータ版 b7 です。
   場合は自己責任となります。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b7 (English)
+
+SteamVR Voice Interface for Muse beta b7.
+Fixes for old history appearing in the chat log under the name "Chat" and for auto-start launching an old version, settings screen cleanup, and removal of the Firefox option.
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b7.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b7.zip.sha256`
+  (SHA-256 checksum)
+
+## Changes
+
+- **Fixed old history appearing in the chat log**: In reads right after call start, speaker detection for old history was not yet stable, and when detection later stabilized, the same old messages could be displayed as if new under the name "Chat". The first few changes after taking the baseline are now absorbed quietly, and only new messages are shown once detection stabilizes.
+- **Fixed auto-start launching an old version**: The reference registered in SteamVR could remain pointing at an old folder without updating, so auto-start launched an old version. At startup, the registered reference is checked; if it differs from the current install location, the old registration is removed and re-registered. The auto-start on/off state is carried over.
+- **Settings screen cleanup**: "Hide panel when not looking" moved to just below the panel display settings, and the "AVATAR:" diagnostic display in connection status was hidden (log file output is kept). The note was changed to "※ The embedded browser screen can be checked in the 'Browser' tab".
+- **Firefox option removed**: Windows external browsers are now Auto / Chrome / Edge only. The default is the embedded browser; external browsers are optional. Firefox remaining in old settings is read as Auto.
+- **README procedure wording**: Changed to "Connect the VR HMD and start SteamVR". The English README matches.
+
+## How to update
+
+- From b1–b6, in-app update can update.
+- From a49 or earlier, manually replace with a b1-or-later zip once. Settings and sign-in are carried over.
+
+## Notes
+
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk.
+- This project is built entirely by Muse, Meta's personal AI agent.

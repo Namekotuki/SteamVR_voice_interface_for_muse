@@ -61,3 +61,38 @@ SteamVR Voice Interface for Muse ベータ版 b17 です。
   単体版は初期段階で、動作が安定していません。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b17 (English)
+
+SteamVR Voice Interface for Muse beta b17.
+
+> The Steam Frame standalone version is at an early stage and is not stable.
+> See the README for installation and uninstallation instructions.
+
+## Changes
+
+- **External browser UI language follows the app setting**:
+  If the app language setting is Japanese, the external browser (Steam Frame standalone Chromium, Windows Chrome/Edge) also starts in Japanese. When the language is switched, it applies when the browser restarts. Sign-in state is kept.
+- **Settings screen display cleanup and Japanese localization**:
+  The microphone state debug display ("MIC OPEN (TALK)", etc.) shown in the settings screen is no longer shown. Microphone state can be checked on the wrist panel and in "Current state" on the Call tab. Guidance displays for disconnection, page unresponsiveness, and similar cases are now shown in Japanese in the Japanese UI. The English UI shows English as before.
+- **Intermittent lag-follow blur countermeasures**:
+  Lag follow became much smoother in b16, but moments of slight blur remained. The once-per-second device check was moved after follow transform updates, diagnostic recording intervals were widened, and bubble animation drawing frequency during lag follow was slightly reduced, making follow timing less likely to be disturbed. Frame drop counts and similar data are also aggregated into the log.
+
+## How to update
+
+- Windows: from b1–b16, in-app update can update. From a49 or earlier, manually replace with a b1-or-later zip once.
+- Steam Frame standalone: from b10–b16, in-app update can update. From b9 or earlier, re-run the install command once (see README). Settings and sign-in are kept.
+
+## Notes
+
+- **When updating the standalone version from b14**: Due to the old b14-side problem, the app may not start after updating. In that case, run the following command once in Konsole, then start it again.
+
+  ```bash
+  pkill -f 'browser-profile-chromium'
+  ```
+
+  Sign-in state is not lost. This operation is unnecessary for updates from b15 onward.
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk. The Steam Frame standalone version in particular is at an early stage and is not stable.
+- This project is built entirely by Muse, Meta's personal AI agent.

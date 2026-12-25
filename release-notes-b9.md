@@ -95,3 +95,56 @@ Chromium（Flatpak版 `org.chromium.Chromium`）のみで
   単体版は初期段階で、動作が安定していません。
 - このプロジェクトは、MetaのパーソナルAIエージェント
   Museが全て作っています。
+
+---
+
+# b9 (English)
+
+SteamVR Voice Interface for Muse beta b9.
+Fixes for flickering of the panel, dashboard settings screen, and chat log, and for the dashboard settings screen display stopping updating.
+The existence and installation method of the Steam Frame standalone version (SteamOS / ARM64) are also published.
+
+> **The Steam Frame standalone version is at an early stage and is not stable.** Screen flickering, frozen display, and forced termination of the app or Steam Frame itself may occur. Try it at your own risk. If a problem occurs, a report with `muse-voice.log` from the app folder attached would help.
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b9.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b9.zip.sha256`
+  (SHA-256 checksum)
+- `steamvr-voice-interface-for-muse-linux-arm64-b9.tar.gz`
+  (Steam Frame standalone. Early stage, unstable)
+- `steamvr-voice-interface-for-muse-linux-arm64-b9.tar.gz.sha256`
+  (SHA-256 checksum)
+
+## Installing the Steam Frame standalone version (early stage, unstable)
+
+Open Konsole in Steam Frame desktop mode, paste the following command, and run it.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/install-linux-arm64.sh | bash
+```
+
+It installs to `~/steamvr-voice-interface-for-muse` and is also registered in the desktop-mode app list. Updating is done by re-running the same command (settings and sign-in are kept).
+
+To launch, start SteamVR, then use the dashboard program launch list, the desktop-mode app list, or run `~/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse` in Konsole. On first launch, sign in to Muse in the Chromium window and grant microphone permission.
+
+The standalone version has no embedded browser and connects only via the system Chromium (Flatpak `org.chromium.Chromium`). See "Steam Frame standalone (early stage, unstable)" in the README for details.
+
+## Changes
+
+- **Flicker fix (Steam Frame standalone)**: Fixed the whole panel, dashboard settings screen, and chat log momentarily disappearing and flickering whenever the laser pointer touched a button or similar. Instead of recreating the texture every time the screen changed, the same texture is now rewritten in place (not verified on device).
+- **Dashboard settings screen display freezing fix**: Settings themselves could be changed, but the screen display sometimes stopped updating. Presentation results are checked and re-presented on failure, and forced re-display happens when opening the dashboard or switching tabs (not verified on device).
+- **Single-instance prevention**: Launching multiple copies made overlays and browser connections conflict and become unstable, so only one can run at a time.
+- **Steam Frame standalone publication**: The standalone description and installation method are documented in the README and these release notes. Please note it is at an early stage and not stable.
+
+## How to update
+
+- Windows: from b1–b8, in-app update can update.
+- From a49 or earlier, manually replace with a b1-or-later zip once. Settings and sign-in are carried over.
+- Steam Frame standalone: update by re-running the install command. Settings and sign-in are kept.
+
+## Notes
+
+- This is a beta. Operation is not guaranteed, and any problems are at your own risk. The Steam Frame standalone version in particular is at an early stage and is not stable.
+- This project is built entirely by Muse, Meta's personal AI agent.

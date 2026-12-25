@@ -30,3 +30,38 @@
 SHA-256: `e66be843f14553ea4a8f03a0a77863dbd1f5931095d4533e16678c071c2d924f`
 
 このプロジェクトは、MetaのパーソナルAIエージェント Museが全て作っています。
+
+---
+
+# a49 (English)
+
+Chat log display adjustments, app icon, avatar/name fetching fixes, and update cleanup.
+
+## Main changes
+
+- Removed the "You / YOU" name line from your own chat log bubbles (the blue frame identifies your messages). The Muse-side name display is unchanged
+- While adjusting the chat log position (XYZ + rotation +/− and reset in settings, docking/separated and follow-target switching, dragging the separated grab bar), the actual chat log shows the same test text as the settings preview. A few seconds after adjustment stops, it returns to normal display
+- Set the app icon. The generic Muse mark (teal ring + an "M" like a voice waveform + amber dot) appears as the Windows exe icon (Explorer/taskbar), in the settings window, task tray, and SteamVR dashboard tab. While an avatar has been fetched, the dashboard tab and similar places still prefer the avatar image
+- Fixed name fetching. When the page title is in the form "チャット — <名前> (<Name>)" / "Chat — <name>", the trailing part is taken as the name (the parenthesized part is dropped and the part before it is used as the display name). The result is logged together with the title
+- Strengthened avatar fetching. It rescans immediately when the page becomes usable and right after sign-in completes. A fetched avatar is saved to `%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\avatar-cache.rgba` and shown immediately from the next launch (overwritten by newer results; a broken cache is ignored). Candidate diagnostic logs were also expanded (image size, deduction reasons, presence of avatar-like elements and exclusion reasons)
+- Added update cleanup. The downloaded zip, extraction folder, and old-file backups (`.update-old`, etc.) are deleted automatically when the new version starts. Only known naming patterns created by the app itself are targeted; not-yet-applied new updates and unrelated files are kept
+
+## Notes / not supported
+
+- Firefox appears as a choice but is not supported yet. Selecting it shows a not-supported message and does not launch. For an external browser, choose Edge/Chrome, or use the embedded browser.
+- The connected Muse's avatar image and proper name are reflected if they can be fetched from the page; until then, fetching keeps being retried. Because this depends on page display, the generic mark and "MUSE" may remain depending on the environment. In that case, specify them explicitly with `browser_avatar_selector` / `display_name` in the config file. The avatar is a still image and is not updated in real time.
+- Old config files can be read as-is (no new keys).
+
+## Updating
+
+- From a20 or later, in-app update is available via the update check in the settings screen.
+- From a19 or earlier, in-app update is not available; manually extract this zip and replace the old version once.
+
+## Attachments
+
+- `steamvr-voice-interface-for-muse-win64-a49.zip` (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-a49.zip.sha256` (SHA-256 checksum)
+
+SHA-256: `e66be843f14553ea4a8f03a0a77863dbd1f5931095d4533e16678c071c2d924f`
+
+This project is built entirely by Muse, Meta's personal AI agent.

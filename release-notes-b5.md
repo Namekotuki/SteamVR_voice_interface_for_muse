@@ -85,3 +85,39 @@ SteamVR Voice Interface for Muse ベータ版 b5 です。
   になる場合があります。
 - このプロジェクトは、MetaのパーソナルAI
   エージェント Museが全て作っています。
+
+---
+
+# b5 (English)
+
+SteamVR Voice Interface for Muse beta b5.
+Panel show/hide fading, panel text change, fixes for missed chat log fetching and old log re-display, always-on full-display button, laser operation of the separated chat log from the opposite hand, and chat log lag-follow settings.
+
+## Download
+
+- `steamvr-voice-interface-for-muse-win64-b5.zip`
+  (Windows x64 executable)
+- `steamvr-voice-interface-for-muse-win64-b5.zip.sha256`
+  (SHA-256 checksum)
+
+## Changes
+
+- **Smooth panel show/hide**: With "Hide panel when not looking" (wrist following only), the panel now fades in/out over about 0.28 seconds. The docked chat log fades together. The previous behavior of not hiding while grab-moving, laser-aiming, holding the talk button, while the dashboard is shown, or during docked preview is unchanged.
+- **Panel text**: The text under the panel title is unified to "Voice Interface for Muse" in both Japanese and English UIs.
+- **Fixed missed chat log fetching and re-display**: Fixed old chat logs being re-displayed together at call start or on update, so only new messages are shown. Repeated identical short messages and long messages can now be fetched too. Preview conditions, full-display/fold, display seconds, and maximum counts 3/5/8 are as before.
+- **Full-display button always on**: Removed its on/off setting in the chat log tab. To disable it, unassign `expand_chat_log` in SteamVR controller bindings.
+- **Laser to the chat log from the opposite hand**: Even when the panel and separated chat log follow opposite hands (left panel + right log, or right panel + left log), the panel-side hand can aim a laser at the chat log and operate the full-display arrow and grab bar. A left-hand trigger click was added to the default bindings. Direct panel operation while following the HMD remains disabled as before; if the separated chat log follows a hand, the opposite hand can operate it.
+- **Chat log lag follow** (separated only): Added "Lag follow" (default on) and "Lag follow speed" (0–100%, default 50%, 10% steps) to the chat log tab. It follows head (HMD) and hand movement smoothly with a slight delay. Higher speed means less delay; lower speed means a softer, more delayed follow. When docked it is one with the panel, so there is no lag. While grab-moving it follows the hand directly, and returns to lag follow from the released position.
+
+## Updating
+
+- **From b1–b4, in-app update can update to b5.** The config file and sign-in (profile) are carried over as-is.
+- **When updating from a49 or earlier, manually download a b1-or-later zip and replace the old version once.** Apps at a49 or earlier cannot interpret b○○ version notation, so in-app update cannot detect it.
+- Old config files can be read as-is (on if `chat_log_lag_follow` is absent, 50 if `chat_log_lag_speed` is absent. The old key `chat_log_expand_button` is ignored and removed on the next settings save).
+
+## Notes
+
+- This app is a beta; operation is not guaranteed. Any problems are at your own risk. The developer/distributor is not liable for damages arising from use of this app.
+- Firefox is not supported (selecting it as the connection method shows not-supported and does not launch).
+- Avatar and name fetching depend on the web Muse page display and may remain generic depending on the environment.
+- This project is built entirely by Muse, Meta's personal AI agent.
