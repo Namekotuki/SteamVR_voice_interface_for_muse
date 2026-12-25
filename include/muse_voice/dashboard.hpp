@@ -157,7 +157,13 @@ enum class DashboardButton {
     // b3: chat-log max visible entries (Chat Log tab).
     ChatMaxVisible3,
     ChatMaxVisible5,
-    ChatMaxVisible8
+    ChatMaxVisible8,
+    // b4: hide-when-not-looking + sensitivity
+    // (Display+Input tab, hand following only).
+    TogglePanelHideNotLooking,
+    PanelLookSensitivityDown,
+    PanelLookSensitivityUp,
+    RefetchAvatar  // b4: Display+Input tab
 };
 
 // Live view of whether controller-button input reaches the app.
@@ -242,6 +248,9 @@ struct DashboardView {
     // a47: follow target "left" | "right" | "hmd", and the
     // panel offset relative to it (position rows display).
     std::string followTarget = "left";
+    bool panelHideWhenNotLooking = false;  // b4
+    int panelLookSensitivity = 50;         // b4: 0..100
+    bool avatarRefetching = false;  // b4: button label
     Transform panelOffset = Transform::identity();
     float panelWidthMeters = 0.20f;  // a43 default (was 0.32)
     bool wristPanelVisible = true;
@@ -288,16 +297,15 @@ struct DashboardView {
     std::string configPath;
 };
 
-// b1/b3: whether the real chat log shows the settings
-// preview test bubbles because the Chat Log tab is up.
-// The SteamVR dashboard showing always counts. The
-// desktop settings window counts only when it was the
-// surface last operated: it is often just visible on the
-// monitor during VR use, and closing the dashboard must
-// return the log to normal then (b3). Pure for tests.
-bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible,
-                         bool desktopWindowVisible,
-                         bool lastSurfaceDesktop);
+// b1/b3/b4: whether the real chat log shows the
+// settings preview test bubbles because the Chat Log
+// tab is up. Only the SteamVR dashboard (VR) counts:
+// the desktop settings window showing the Chat Log tab
+// must not replace the in-VR log with test bubbles
+// (b4; b3's last-operated-surface exception is gone).
+// Closing the dashboard therefore always returns the
+// log to normal. Pure for tests.
+bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible);
 
 class DashboardPanel {
 public:
@@ -331,6 +339,9 @@ public:
         // avatar toggle, position) exist only when the log
         // is separated; docked hides them.
         bool chatSeparated = false;
+        // b4: hide-when-not-looking rows exist only while
+        // the panel follows a hand (not the HMD).
+        bool panelWristFollowing = true;
 #ifdef _WIN32
         bool windowsBrowserKinds = true;
 #else

@@ -6,6 +6,7 @@
 #include "muse_voice/avatar.hpp"
 #include "muse_voice/i18n.hpp"
 #include "muse_voice/panel.hpp"  // Panel::Rect (grab bar, a48)
+#include "muse_voice/placement.hpp"  // Transform (b4 bottom anchor)
 
 namespace muse_voice {
 
@@ -107,6 +108,21 @@ int chatPopupTextureHeight(ChatLogPopupSize size);
 // overlay simply grows taller. 3 keeps the historical
 // height exactly.
 int chatPopupTextureHeight(ChatLogPopupSize size, int maxVisible);
+// b4: physical strip height in metres for a max-visible
+// choice, and the separated-log offset that keeps the
+// strip's BOTTOM edge fixed when that height changes:
+// the centre moves along the strip's local up by half
+// the height delta, so raising 3 -> 5 -> 8 grows the log
+// upward from the same bottom instead of pushing the
+// bottom down (the docked strip already anchors this
+// way in the shell). `offset` is relative to the follow
+// target; its rotation defines local up there.
+float chatStripHeightMeters(float panelWidthMeters,
+                            ChatLogPopupSize size,
+                            int maxVisible);
+Transform chatBottomAnchoredOffset(const Transform& offset,
+                                   float oldHeightMeters,
+                                   float newHeightMeters);
 
 struct ChatPopupEntry {
     std::string role;  // "user" | "muse" | ""
@@ -233,6 +249,12 @@ struct ChatPopupView {
     // is showing -- an empty log shows no avatar either
     // (HMD following included; the positioning preview has
     // entries, so it still shows there).
+    // b4: settings/positioning preview. Preview bubbles
+    // never consume display time: no fade-out, the
+    // remaining-time bar stays full, and they stay up
+    // until the preview itself ends (tab left / dashboard
+    // closed / adjustment finished), however long that is.
+    bool preview = false;
     bool showGrabBar = false;
     bool grabbing = false;
     bool showAvatar = false;

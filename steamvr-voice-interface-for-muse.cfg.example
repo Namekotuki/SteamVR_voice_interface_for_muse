@@ -349,6 +349,18 @@ laser_yaw_degrees = 0
 panel_follow = left
 hand = left
 
+# b4: while following a hand, hide the panel unless the
+# HMD is on its front side and looking at it
+# (「パネルを見ていない時は非表示」). Default false =
+# always shown (pre-b4). Sensitivity 0..100 widens the
+# look angles (「パネル表示感度」, default 50: front
+# <= 60 deg, gaze <= 45 deg; 0 = 35/25, 100 = 85/65).
+# The settings rows only appear while hand-following;
+# HMD following ignores both. Also switchable in the
+# settings UI (Display+Input tab); saved back here.
+panel_hide_when_not_looking = false
+panel_look_sensitivity = 50
+
 # Panel size and placement relative to the follow target
 # (tune on device). Position is also adjustable in the
 # settings UI (Display+Input tab: X/Y/Z in 1 cm steps,

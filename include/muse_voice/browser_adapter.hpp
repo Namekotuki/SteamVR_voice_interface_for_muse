@@ -425,13 +425,21 @@ bool browserPageLooksUsable(const BrowserPageState& page);
 std::string buildBrowserAvatarFetchJs(const std::string& url);
 // b2: builds the in-page JS that captures ONE frame of the
 // call screen's moving avatar (video / canvas / animated
-// img element, cover-cropped to 96x96 raw RGBA, same JSON
-// shape as the avatar fetch). Synchronous and cheap; the
-// workers run it about 4x/s while a call is up and only
-// for the chat-log overlay column. Failure (no such
-// element, tainted canvas) returns {ok:false} and the
-// shell falls back to the still avatar.
+// img element, portrait 144x192 raw RGBA, same JSON shape
+// as the avatar fetch). Synchronous and cheap; the workers
+// run it about 10x/s while a call is up (b4; the b2/b3
+// 250 ms gate plus the embedded result-poll tick landed
+// near 2 fps on device, which read as a still picture)
+// and only for the chat-log overlay column. Failure (no
+// such element, tainted canvas) returns {ok:false} and
+// the shell falls back to the still avatar.
 std::string buildBrowserLiveAvatarJs(const BrowserConfig& cfg);
+// b4: live-frame capture interval (ms) and due check.
+// ~10 fps: motion reads clearly, and one 144x192 canvas
+// read per interval stays well under call/mute control,
+// which always wins the script slot first.
+int liveAvatarIntervalMs();
+bool liveAvatarDue(int msSinceLastCapture);
 // a24 avatar fetch policy (pure, unit-tested): whether a fetch
 // may start now for the wanted URL, given what was already
 // fetched/tried. Retries are capped and spaced so a broken or
@@ -524,6 +532,7 @@ public:
         return status().detail;
     }
     bool relaunchBrowser() override;
+    bool requestAvatarRefetch() override;
     std::string museName() const override {
         return status().museName;
     }
@@ -578,6 +587,7 @@ private:
     std::thread worker_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> relaunchRequested_{false};
+    std::atomic<bool> avatarRefetchRequested_{false};  // b4
     std::atomic<int> volumePercent_{100};  // b2, see cfg_
     std::mutex mutex_;
     std::condition_variable cv_;

@@ -231,6 +231,7 @@ public:
     // reloads during a call -- that would drop the voice
     // connection; the request is logged and ignored then.
     bool reloadBrowser();
+    bool requestAvatarRefetch() override;  // b4
     // a42: host the embedded page inside the desktop settings
     // window's Browser tab instead of its own window.
     //   parentHwnd != 0: reparent the WebView2 controller to
@@ -301,6 +302,7 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> showRequested_{false};
     std::atomic<bool> reloadRequested_{false};  // a42
+    std::atomic<bool> avatarRefetchRequested_{false};  // b4
     // a42 host request (see setHostWindow), guarded by mutex_;
     // hostSeq_ bumps on every distinct request so the worker
     // applies each change exactly once.

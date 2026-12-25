@@ -263,6 +263,56 @@ std::string avatarFetchSource(const std::string& json) {
     return root["source"].asString();
 }
 
+bool avatarSameAsEarly(bool nameKnown, uint64_t fingerprint,
+                       uint64_t earlyFingerprint) {
+    return nameKnown && earlyFingerprint != 0 &&
+           fingerprint == earlyFingerprint;
+}
+
+AvatarImagePtr avatarIconFromLiveFrame(const AvatarImage& frame) {
+    if (!frame.valid()) return nullptr;
+    const int side = std::min(frame.width, frame.height);
+    const int sx0 = (frame.width - side) / 2;
+    const int sy0 = 0;  // head at the top of the figure
+    const int out = 128;
+    auto img = std::make_shared<AvatarImage>();
+    img->width = img->height = out;
+    img->rgba.resize((size_t)out * out * 4);
+    for (int y = 0; y < out; ++y) {
+        float fy = sy0 + (y + 0.5f) * side / out - 0.5f;
+        int y0 = (int)std::floor(fy);
+        float ty = fy - y0;
+        for (int x = 0; x < out; ++x) {
+            float fx = sx0 + (x + 0.5f) * side / out - 0.5f;
+            int x0 = (int)std::floor(fx);
+            float tx = fx - x0;
+            auto px = [&](int px_, int py_, int ch) -> float {
+                px_ = std::clamp(px_, 0, frame.width - 1);
+                py_ = std::clamp(py_, 0, frame.height - 1);
+                return frame.rgba[((size_t)py_ * frame.width +
+                                   px_) * 4 + ch];
+            };
+            for (int ch = 0; ch < 4; ++ch) {
+                float v = px(x0, y0, ch) * (1 - tx) * (1 - ty) +
+                          px(x0 + 1, y0, ch) * tx * (1 - ty) +
+                          px(x0, y0 + 1, ch) * (1 - tx) * ty +
+                          px(x0 + 1, y0 + 1, ch) * tx * ty;
+                img->rgba[((size_t)y * out + x) * 4 + ch] =
+                    (uint8_t)std::lround(
+                        std::clamp(v, 0.0f, 255.0f));
+            }
+        }
+    }
+    return img;
+}
+
+bool avatarLiveIconUsable(const AvatarImage& icon,
+                          uint64_t suspectFingerprint) {
+    return icon.valid() && !avatarLooksGeneric(icon) &&
+           (suspectFingerprint == 0 ||
+            avatarFingerprint(icon) != suspectFingerprint);
+}
+
 AvatarImagePtr makePreviewAvatarImage() {
     // Abstract gradient + soft circles (preview only, see the
     // header comment): enough to verify circular clipping,

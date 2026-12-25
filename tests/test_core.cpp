@@ -4462,21 +4462,372 @@ static void testB3() {
         v.hover = DashboardButton::VolumeBar;
         CHECK(dash.render(v));  // knob/track highlight
     }
-    // 5) Preview rule: dashboard close returns to normal
-    // even with the desktop window visible, unless the
-    // desktop was the surface last operated.
-    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, true,
-                              false, false));
-    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, true,
-                              true, false));
-    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false,
-                               true, false));
-    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, false,
-                              true, true));
-    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false,
-                               false, true));
-    CHECK(!chatTabPreviewShown(SettingsTab::Call, true,
-                               true, true));
+    // 5) Preview rule (b4): only the SteamVR dashboard
+    // counts; the desktop Chat Log tab never does, so
+    // closing the dashboard always returns to normal.
+    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, true));
+    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false));
+    CHECK(!chatTabPreviewShown(SettingsTab::Call, true));
+}
+
+
+static void testB4() {
+    // 1) Live avatar ~10 fps gate.
+    CHECK(liveAvatarIntervalMs() == 100);
+    CHECK(!liveAvatarDue(0));
+    CHECK(!liveAvatarDue(99));
+    CHECK(liveAvatarDue(100));
+    CHECK(liveAvatarDue(250));
+    // Live JS prefers animated elements over a static img
+    // and scans video/canvas before img (on device a static
+    // img won while a playing video sat in the page).
+    {
+        BrowserConfig bc;
+        std::string live = buildBrowserLiveAvatarJs(bc);
+        CHECK(live.find("score+=170") != std::string::npos);
+        CHECK(live.find("score+=150") != std::string::npos);
+        CHECK(live.find("querySelectorAll('video,canvas')") !=
+              std::string::npos);
+        CHECK(live.find("querySelectorAll('video,canvas')") <
+              live.find("querySelectorAll('img')"));
+        CHECK(live.find("WOUT=144,HOUT=192") !=
+              std::string::npos);
+    }
+    // 2) Same-as-early suspicion never clears by repetition:
+    // only changed pixels (or a fresh early stage) do.
+    CHECK(avatarSameAsEarly(true, 12345, 12345));
+    CHECK(!avatarSameAsEarly(true, 999, 12345));
+    CHECK(!avatarSameAsEarly(false, 12345, 12345));
+    CHECK(!avatarSameAsEarly(true, 12345, 0));
+    // Suspect fetches still verify soon (recovery path).
+    CHECK(avatarVerifyDue(true, true, true,
+                          avatarVerifyDelaySeconds(true)));
+    // 3) Icon recovery crop from a live frame: square,
+    // top-centre (head), invalid frames rejected.
+    {
+        AvatarImage frame;
+        frame.width = 144;
+        frame.height = 192;
+        frame.rgba.resize((size_t)144 * 192 * 4);
+        for (int y = 0; y < 192; ++y)
+            for (int x = 0; x < 144; ++x) {
+                size_t o = ((size_t)y * 144 + x) * 4;
+                frame.rgba[o] = (uint8_t)x;        // R: column
+                frame.rgba[o + 1] = (uint8_t)y;    // G: row
+                frame.rgba[o + 2] = 7;
+                frame.rgba[o + 3] = 255;
+            }
+        auto icon = avatarIconFromLiveFrame(frame);
+        CHECK(icon && icon->valid());
+        CHECK(icon->width == 128 && icon->height == 128);
+        // Top row comes from the frame top (G small), the
+        // centre column from the frame centre (R ~72).
+        size_t topCentre = (size_t)64 * 4;
+        CHECK(icon->rgba[topCentre + 1] < 8);
+        CHECK(icon->rgba[topCentre] > 60 &&
+              icon->rgba[topCentre] < 84);
+        // Bottom of the icon is the frame's upper square,
+        // not the feet (G stays under the 144 crop).
+        size_t bottomCentre =
+            ((size_t)127 * 128 + 64) * 4;
+        CHECK(icon->rgba[bottomCentre + 1] > 120 &&
+              icon->rgba[bottomCentre + 1] < 150);
+        AvatarImage bad;
+        CHECK(!avatarIconFromLiveFrame(bad));
+        // Derived icon round-trips through the cache, so a
+        // recovered icon survives restart / reload.
+        namespace fs = std::filesystem;
+        std::string dir = "muse_voice_test_b4_avatar";
+        fs::remove_all(dir);
+        std::string path = avatarCachePath(dir);
+        CHECK(saveAvatarCache(path, *icon));
+        auto loaded = loadAvatarCache(path);
+        CHECK(loaded && loaded->rgba == icon->rgba);
+        // Recovery overwrites a default picture already
+        // in the cache (the b3 log situation), and a
+        // derived icon identical to the suspect still
+        // fetch / flat generic is not trusted.
+        AvatarImage flat;
+        flat.width = flat.height = 128;
+        flat.rgba.assign((size_t)128 * 128 * 4, 200);
+        for (size_t i = 3; i < flat.rgba.size(); i += 4)
+            flat.rgba[i] = 255;
+        CHECK(avatarLooksGeneric(flat));
+        CHECK(!avatarLiveIconUsable(flat, 0));
+        CHECK(avatarLiveIconUsable(
+            *icon, avatarFingerprint(flat)));
+        CHECK(!avatarLiveIconUsable(
+            *icon, avatarFingerprint(*icon)));
+        fs::remove_all(dir);
+        CHECK(saveAvatarCache(path, flat));  // default cached
+        CHECK(saveAvatarCache(path, *icon));  // recovery wins
+        auto overwritten = loadAvatarCache(path);
+        CHECK(overwritten &&
+              overwritten->rgba == icon->rgba);
+        CHECK(avatarFingerprint(*overwritten) !=
+              avatarFingerprint(flat));
+        fs::remove_all(dir);
+    }
+    // 4) A new live frame changes chat-strip pixels (the
+    // shell forces a redraw on the pointer change; here
+    // the render itself must report the change), and an
+    // identical frame does not.
+    {
+        ChatPopupView v;
+        v.now = 100.0;
+        v.seconds = 60;
+        v.showAvatar = true;
+        v.avatarLive = true;
+        v.entries = {{"muse", "hello", 95.0, 95.0}};
+        auto frameA = makePreviewAvatarImage();
+        v.avatar = frameA;
+        ChatPopupPanel panel;
+        CHECK(panel.render(v));
+        CHECK(!panel.render(v));  // identical: no upload
+        auto frameB = makePreviewAvatarImage();
+        // Shift every pixel: a visibly different frame.
+        auto shifted = std::make_shared<AvatarImage>(*frameB);
+        for (size_t i = 0; i + 2 < shifted->rgba.size();
+             i += 4) {
+            shifted->rgba[i] =
+                (uint8_t)(255 - shifted->rgba[i]);
+            shifted->rgba[i + 1] =
+                (uint8_t)(255 - shifted->rgba[i + 1]);
+        }
+        v.avatar = shifted;
+        CHECK(panel.render(v));  // animated frame lands
+    }
+    // 5) Hide-when-not-looking: two angle conditions and
+    // sensitivity widening both.
+    {
+        float front = 0, gaze = 0;
+        panelLookThresholds(0, front, gaze);
+        CHECK(front == 35.0f && gaze == 25.0f);
+        panelLookThresholds(50, front, gaze);
+        CHECK(front == 60.0f && gaze == 45.0f);
+        panelLookThresholds(100, front, gaze);
+        CHECK(front == 85.0f && gaze == 65.0f);
+        CHECK(clampPanelLookSensitivity(-5) == 0);
+        CHECK(clampPanelLookSensitivity(250) == 100);
+
+        Transform panel;  // origin, normal +Z
+        Transform hmd;
+        hmd.position = {0, 0, 0.5f};  // front, gaze -Z
+        CHECK(panelLookAngles(panel, hmd, front, gaze));
+        CHECK(front < 0.1f && gaze < 0.1f);
+        CHECK(panelLookedAt(panel, hmd, 0, false));
+        // Behind the panel, looking at its back: hidden.
+        Transform behind;
+        behind.position = {0, 0, -0.5f};
+        behind.rotation = {0, 1, 0, 0};  // gaze +Z
+        CHECK(!panelLookedAt(panel, behind, 100, false));
+        // In front but gaze turned away: hidden.
+        Transform away = hmd;
+        away.rotation = {0, 1, 0, 0};
+        CHECK(!panelLookedAt(panel, away, 100, false));
+        // Front angle 50 deg, gaze straight at the panel:
+        // strict sensitivity hides, middle shows.
+        float rad = 50.0f * 3.14159265f / 180.0f;
+        Transform angled;
+        angled.position = {std::sin(rad) * 0.5f, 0,
+                           std::cos(rad) * 0.5f};
+        float half = rad * 0.5f;
+        angled.rotation = {0, std::sin(half), 0,
+                           std::cos(half)};
+        CHECK(panelLookAngles(panel, angled, front, gaze));
+        CHECK(front > 49.0f && front < 51.0f);
+        CHECK(gaze < 1.0f);
+        CHECK(!panelLookedAt(panel, angled, 0, false));
+        CHECK(panelLookedAt(panel, angled, 50, false));
+        // Gaze 50 deg off at sensitivity 50 (max 45):
+        // hidden, but hysteresis keeps a shown panel up.
+        Transform gazeOff = hmd;
+        gazeOff.rotation = {0, std::sin(half), 0,
+                            std::cos(half)};
+        CHECK(!panelLookedAt(panel, gazeOff, 50, false));
+        CHECK(panelLookedAt(panel, gazeOff, 50, true));
+        CHECK(panelLookedAt(panel, gazeOff, 100, false));
+        // Gate: immediate show, short hold, then hide;
+        // force (grabbing/aiming/dashboard) never hides.
+        PanelLookGate gate;
+        CHECK(gate.update(panel, hmd, 50, 0.0, false));
+        CHECK(gate.update(panel, away, 50, 0.10, false));
+        CHECK(!gate.update(panel, away, 50, 0.20, false));
+        CHECK(gate.update(panel, away, 50, 0.25, true));
+        CHECK(gate.shown());
+    }
+    // 6) Settings rows: hand following only; config
+    // defaults / round-trip / malformed value.
+    {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::DisplayInput;
+        ctx.panelWristFollowing = true;
+        for (DashboardButton b :
+             {DashboardButton::TogglePanelHideNotLooking,
+              DashboardButton::PanelLookSensitivityDown,
+              DashboardButton::PanelLookSensitivityUp}) {
+            Panel::Rect r = DashboardPanel::rectFor(b);
+            CHECK(r.w > 0 && r.h > 0);
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx) == b);
+            CHECK(DashboardPanel::tabFor(b) ==
+                  SettingsTab::DisplayInput);
+            ctx.panelWristFollowing = false;  // HMD: gone
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx) != b);
+            ctx.panelWristFollowing = true;
+        }
+        DashboardView v;
+        v.tab = SettingsTab::DisplayInput;
+        v.language = Language::Japanese;
+        v.followTarget = "left";
+        v.panelHideWhenNotLooking = true;
+        v.panelLookSensitivity = 50;
+        DashboardPanel dash;
+        CHECK(dash.render(v));
+        v.followTarget = "hmd";  // rows disappear
+        CHECK(dash.render(v));
+        // b4: avatar re-fetch button (always on this tab,
+        // wrist or HMD follow alike).
+        {
+            Panel::Rect r = DashboardPanel::rectFor(
+                DashboardButton::RefetchAvatar);
+            CHECK(r.w > 0 && r.h > 0);
+            DashboardPanel::HitContext ctx2;
+            ctx2.tab = SettingsTab::DisplayInput;
+            ctx2.panelWristFollowing = false;
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx2) ==
+                  DashboardButton::RefetchAvatar);
+            CHECK(DashboardPanel::tabFor(
+                      DashboardButton::RefetchAvatar) ==
+                  SettingsTab::DisplayInput);
+            ctx2.tab = SettingsTab::Call;
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx2) !=
+                  DashboardButton::RefetchAvatar);
+            v.avatarRefetching = true;  // label switches
+            CHECK(dash.render(v));
+            LoggingAdapter logging;
+            CHECK(!logging.requestAvatarRefetch());
+        }
+
+        const char* path = "muse_voice_test_b4.cfg";
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("language = ja\n", f);  // old config
+            std::fclose(f);
+        }
+        Config cfg;
+        std::string err;
+        CHECK(loadConfig(path, cfg, err));
+        CHECK(!cfg.panelHideWhenNotLooking);
+        CHECK(cfg.panelLookSensitivity == 50);
+        cfg.panelHideWhenNotLooking = true;
+        cfg.panelLookSensitivity = 80;
+        CHECK(saveSettingsToConfig(path, cfg));
+        Config cfg2;
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.panelHideWhenNotLooking);
+        CHECK(cfg2.panelLookSensitivity == 80);
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("panel_look_sensitivity = many\n", f);
+            std::fclose(f);
+        }
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.panelLookSensitivity == 50);
+        std::remove(path);
+    }
+    // 7) Preview bubbles never consume display time, and
+    // folding still works in preview.
+    {
+        ChatPopupView v;
+        v.now = 1000.0;
+        v.seconds = 3;  // long past expiry
+        v.preview = true;
+        v.entries = chatLogPreviewEntries(
+            Language::Japanese, 0.0, 8);
+        v.entries.back().expanded = true;
+        auto layout = chatPopupLayout(v);
+        CHECK(!layout.empty() && layout.back().expanded);
+        ChatPopupPanel panel;
+        CHECK(panel.render(v));
+        CHECK(!panel.animating());
+        int maxAlpha = 0;
+        for (int i = 0; i < panel.width() * panel.height();
+             ++i)
+            maxAlpha = std::max(
+                maxAlpha,
+                (int)panel.data()[(size_t)i * 4 + 3]);
+        CHECK(maxAlpha > 200);  // still fully shown
+        // Same entries without preview have faded away.
+        v.preview = false;
+        v.keepExpanded = false;  // else expanded stays pinned
+        ChatPopupPanel live;
+        live.render(v);
+        int liveAlpha = 0;
+        for (int i = 0; i < live.width() * live.height();
+             ++i)
+            liveAlpha = std::max(
+                liveAlpha,
+                (int)live.data()[(size_t)i * 4 + 3]);
+        CHECK(liveAlpha < 10);
+    }
+    // 8) Bottom-anchored growth: strip height rises with
+    // the count, the newest bubble's bottom stays the
+    // same distance from the strip bottom, and the
+    // separated centre shift keeps the physical bottom.
+    {
+        float h3 = chatStripHeightMeters(
+            0.20f, ChatLogPopupSize::Medium, 3);
+        float h5 = chatStripHeightMeters(
+            0.20f, ChatLogPopupSize::Medium, 5);
+        float h8 = chatStripHeightMeters(
+            0.20f, ChatLogPopupSize::Medium, 8);
+        CHECK(h3 > 0 && h5 > h3 && h8 > h5);
+        for (int count : {3, 5, 8}) {
+            ChatPopupView v;
+            v.now = 100.0;
+            v.seconds = 60;
+            v.preview = true;
+            v.maxVisible = count;
+            v.entries = chatLogPreviewEntries(
+                Language::Japanese, 100.0, count);
+            auto layout = chatPopupLayout(v);
+            CHECK(!layout.empty());
+            int texH = chatPopupTextureHeight(
+                v.popupSize, count);
+            CHECK(layout.back().y + layout.back().h ==
+                  texH - 8);
+        }
+        Transform off;
+        off.position = {0.1f, 1.0f, -0.2f};
+        Transform grown =
+            chatBottomAnchoredOffset(off, h3, h8);
+        float bottomBefore = off.position.y - h3 * 0.5f;
+        float bottomAfter = grown.position.y - h8 * 0.5f;
+        CHECK(std::fabs(bottomBefore - bottomAfter) < 1e-5f);
+        CHECK(grown.position.y > off.position.y);
+        // Shrinking back restores the stored centre.
+        Transform back =
+            chatBottomAnchoredOffset(grown, h8, h3);
+        CHECK(back.approxEquals(off));
+        // Rotated strip: shift follows local up.
+        Transform tilted = off;
+        float q = 0.70710678f;
+        tilted.rotation = {q, 0, 0, q};  // up -> +Z
+        Transform tiltedGrown =
+            chatBottomAnchoredOffset(tilted, h3, h8);
+        CHECK(tiltedGrown.position.z > tilted.position.z);
+        CHECK(std::fabs(tiltedGrown.position.y -
+                        tilted.position.y) < 1e-5f);
+    }
+
 }
 
 
@@ -4509,6 +4860,7 @@ int main() {
     testB1();
     testB2();
     testB3();
+    testB4();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

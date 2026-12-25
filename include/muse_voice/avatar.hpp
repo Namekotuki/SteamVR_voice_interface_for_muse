@@ -75,8 +75,12 @@ AvatarImagePtr loadAvatarCache(const std::string& path);
 //      (very few colours, one dominant flat fill);
 //   3. named-stage pixels are identical to the pre-name
 //      first-screen fetch (the page may not have swapped
-//      in the real avatar yet) -- accepted after repeated
-//      identical verifies.
+//      in the real avatar yet). b4: repeated identical
+//      verifies no longer clear this -- on device the
+//      third identical verify accepted (and cached) the
+//      default picture. It stays suspect until the pixels
+//      actually change; the live call frame can meanwhile
+//      supply a trusted icon (avatarIconFromLiveFrame).
 // A real but very flat avatar can trip (2): it is still
 // shown, just re-verified and not cached. That is the
 // safe direction; the opposite error fixed the wrong
@@ -89,6 +93,26 @@ bool avatarSourceSuspectDefault(const std::string& source,
 // "source" field of a fetch/live JSON result ("" if none),
 // for transition logging.
 std::string avatarFetchSource(const std::string& json);
+// b4: pure same-as-early verdict (unit-tested). True while
+// a named-stage fetch is pixel-identical to the early
+// first-screen fetch, however many times it repeats.
+bool avatarSameAsEarly(bool nameKnown, uint64_t fingerprint,
+                       uint64_t earlyFingerprint);
+// b4: derive a square still icon (128x128, top-centre crop:
+// head/upper body) from a live call-screen frame. Used to
+// recover the panel/settings/tab icon when the still fetch
+// is suspect-default / provisional / missing: the large
+// call figure is the real avatar even when the small
+// candidate element still shows the default picture.
+// Returns nullptr for an invalid frame.
+AvatarImagePtr avatarIconFromLiveFrame(const AvatarImage& frame);
+// b4: a derived live icon is only trusted when it is
+// neither a flat generic placeholder nor pixel-identical
+// to the suspect still fetch; otherwise the shell keeps
+// trying later live frames instead of fixing the same
+// default picture through the recovery path.
+bool avatarLiveIconUsable(const AvatarImage& icon,
+                          uint64_t suspectFingerprint);
 
 // Abstract placeholder used ONLY by --preview-avatar so the
 // circular avatar rendering can be checked headlessly. It is a

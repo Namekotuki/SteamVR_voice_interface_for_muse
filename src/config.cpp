@@ -293,6 +293,19 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
                 if (val != "hmd") cfg.hand = val;
             }
         }
+        // b4: hide-when-not-looking (hand following only).
+        // Malformed sensitivity keeps the default; old
+        // config files without the keys load unchanged.
+        else if (key == "panel_hide_when_not_looking")
+            cfg.panelHideWhenNotLooking =
+                (val == "true" || val == "1");
+        else if (key == "panel_look_sensitivity") {
+            try {
+                cfg.panelLookSensitivity =
+                    clampPanelLookSensitivity(std::stoi(val));
+            } catch (...) {
+            }
+        }
         else if (key == "panel_width_meters") cfg.panelWidthMeters = std::stof(val);
         else if (key == "offset_x") cfg.offsetX = std::stof(val);
         else if (key == "offset_y") cfg.offsetY = std::stof(val);
@@ -526,6 +539,14 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                           {"hand", cfg.followTarget == "hmd"
                                        ? cfg.hand
                                        : cfg.followTarget},
+                          {"panel_hide_when_not_looking",
+                           cfg.panelHideWhenNotLooking
+                               ? "true"
+                               : "false"},
+                          {"panel_look_sensitivity",
+                           std::to_string(
+                               clampPanelLookSensitivity(
+                                   cfg.panelLookSensitivity))},
                           {"panel_width_meters", fmtFloat(cfg.panelWidthMeters)},
                           {"start_visible", cfg.startVisible ? "true" : "false"},
                           {"laser_pitch_degrees",

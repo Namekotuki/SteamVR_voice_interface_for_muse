@@ -170,6 +170,67 @@ bool rayIntersectsPanel(const Transform& pointer, const Transform& panel,
 }
 
 
+int clampPanelLookSensitivity(int sensitivity) {
+    return std::clamp(sensitivity, 0, 100);
+}
+
+void panelLookThresholds(int sensitivity, float& frontDeg,
+                         float& gazeDeg) {
+    float t = clampPanelLookSensitivity(sensitivity) / 100.0f;
+    // 0: strict (35/25), 50: middle (60/45),
+    // 100: loose (85/65).
+    frontDeg = 35.0f + 50.0f * t;
+    gazeDeg = 25.0f + 40.0f * t;
+}
+
+namespace {
+float angleDegrees(const Vec3& a, const Vec3& b) {
+    Vec3 na = a.normalized(), nb = b.normalized();
+    float d = std::clamp(na.x * nb.x + na.y * nb.y + na.z * nb.z,
+                         -1.0f, 1.0f);
+    return std::acos(d) * 180.0f / 3.14159265f;
+}
+}  // namespace
+
+bool panelLookAngles(const Transform& panel, const Transform& hmd,
+                     float& frontDeg, float& gazeDeg) {
+    Vec3 toHmd = hmd.position - panel.position;
+    if (toHmd.length() < 1e-4f) return false;
+    Vec3 normal = panel.rotation.rotate({0, 0, 1});
+    Vec3 gaze = hmd.rotation.rotate({0, 0, -1});
+    frontDeg = angleDegrees(normal, toHmd);
+    gazeDeg = angleDegrees(gaze, toHmd * -1.0f);
+    return true;
+}
+
+bool panelLookedAt(const Transform& panel, const Transform& hmd,
+                   int sensitivity, bool currentlyShown) {
+    float front = 0, gaze = 0;
+    if (!panelLookAngles(panel, hmd, front, gaze)) return true;
+    float frontMax = 0, gazeMax = 0;
+    panelLookThresholds(sensitivity, frontMax, gazeMax);
+    if (currentlyShown) {
+        frontMax += PanelLookGate::kHysteresisDegrees;
+        gazeMax += PanelLookGate::kHysteresisDegrees;
+    }
+    return front <= frontMax && gaze <= gazeMax;
+}
+
+bool PanelLookGate::update(const Transform& panel,
+                           const Transform& hmd, int sensitivity,
+                           double now, bool forceShown) {
+    if (forceShown ||
+        panelLookedAt(panel, hmd, sensitivity, shown_)) {
+        shown_ = true;
+        lastLookedAt_ = now;
+        return true;
+    }
+    if (shown_ && now - lastLookedAt_ < kHoldSeconds)
+        return true;
+    shown_ = false;
+    return false;
+}
+
 void PanelPlacement::beginGrab(const Transform& pointer,
                                const Transform& panel) {
     grabbing_ = true;

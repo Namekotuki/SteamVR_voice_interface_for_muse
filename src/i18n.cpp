@@ -99,6 +99,10 @@ const UiStrings& uiStrings(Language lang) {
         "RESET CHAT LOG POSITION",
         "CALL VOLUME (0-100%)",
         "MAX ENTRIES SHOWN",
+        "HIDE WHEN NOT LOOKING: ON",
+        "HIDE WHEN NOT LOOKING: OFF",
+        "PANEL VIEW SENSITIVITY",
+        "RE-FETCH AVATAR", "RE-FETCHING AVATAR...",
     };
     static const UiStrings ja = {
         "SteamVR音声インターフェース", "Muse用SteamVR音声",
@@ -189,6 +193,10 @@ const UiStrings& uiStrings(Language lang) {
         "チャットログ位置をリセット",
         "通話音量（0〜100%）",
         "最大表示件数",
+        "パネルを見ていない時は非表示：ON",
+        "パネルを見ていない時は非表示：OFF",
+        "パネル表示感度",
+        "アバターを再取得する", "アバターを再取得中…",
     };
     return lang == Language::Japanese ? ja : en;
 }

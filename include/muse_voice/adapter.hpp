@@ -75,6 +75,12 @@ public:
     // Only the browser adapter implements it; returns true when a
     // relaunch was queued.
     virtual bool relaunchBrowser() { return false; }
+    // b4: manual avatar re-scan / re-fetch from the
+    // settings UI (Display+Input tab). Web adapters queue
+    // an immediate rescan at the current stage (named
+    // stays named, so a suspect-default fetch is not
+    // fixed/cached); returns true when queued.
+    virtual bool requestAvatarRefetch() { return false; }
     // a25: chat messages currently visible on the Muse web
     // page (oldest first, tail only), for the chat-log popup
     // above the wrist panel. Empty when the page exposes no

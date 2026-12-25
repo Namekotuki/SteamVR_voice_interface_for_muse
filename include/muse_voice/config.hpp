@@ -89,6 +89,15 @@ struct Config {
     // so older builds keep working).
     std::string followTarget = "left";
     std::string hand = "left";  // last hand: left|right
+    // b4: while following a hand, hide the panel unless
+    // the HMD is on its front side and looking at it
+    // (panel_hide_when_not_looking, default false = the
+    // pre-b4 always-shown behaviour). Sensitivity 0..100
+    // widens the look angles (panel_look_sensitivity,
+    // default 50). The settings rows only appear while
+    // hand-following; HMD following ignores both.
+    bool panelHideWhenNotLooking = false;
+    int panelLookSensitivity = kPanelLookSensitivityDefault;
     // a43: default wrist-panel width 0.32 -> 0.20 m (the size
     // the owner actually uses). A saved panel_width_meters
     // still wins; placement reset also returns to 0.20.

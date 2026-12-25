@@ -1711,9 +1711,16 @@ try{
     '[class*="profilepic" i],[data-testid*="avatar" i]');
   for(var i=0;i<tagged.length&&i<40;i++)
     add(tagged[i],50,'live-tagged');
-  var media=document.querySelectorAll('video,canvas,img');
+  // b4: animated sources first. On device the captured
+  // element was a static <img> (source had no -video /
+  // -canvas suffix) while a playing <video> sat in the
+  // page: the still picture won on tagged/base score.
+  var media=document.querySelectorAll('video,canvas');
   for(var j=0;j<media.length&&j<80;j++)
     add(media[j],20,'live-media');
+  var imgs=document.querySelectorAll('img');
+  for(var j2=0;j2<imgs.length&&j2<80;j2++)
+    add(imgs[j2],20,'live-media');
   var best=null,bestScore=0,bestSrc='',bestRect=null;
   var vw=window.innerWidth||0,vh=window.innerHeight||0;
   for(var k=0;k<cands.length;k++){
@@ -1726,7 +1733,13 @@ try{
     if(!ns[0]||!ns[1]) continue;
     var score=el.__mvBase||0,src=el.__mvSrc||'live';
     var t=el.tagName||'';
-    if(t==='VIDEO'||t==='CANVAS'){ score+=30; src+='-'+t.toLowerCase(); }
+    // b4: a video/canvas frame actually moves; an <img>
+    // usually does not. The bonus outweighs tagged/base
+    // and size differences between the call figure's
+    // renderings, but the size/place penalties below
+    // still reject a small right-side/header element.
+    if(t==='VIDEO'){ score+=170; src+='-video'; }
+    else if(t==='CANVAS'){ score+=150; src+='-canvas'; }
     // Size dominates (b3): call figure >> side avatar.
     score+=Math.min(90,Math.sqrt(r.width*r.height)/4);
     if(r.height>=240) score+=45;
@@ -1802,6 +1815,12 @@ try{
 })()
 )JS";
     return js;
+}
+
+int liveAvatarIntervalMs() { return 100; }  // b4: ~10 fps
+
+bool liveAvatarDue(int msSinceLastCapture) {
+    return msSinceLastCapture >= liveAvatarIntervalMs();
 }
 
 bool avatarFetchDue(const std::string& wantedUrl,
@@ -2889,6 +2908,15 @@ bool BrowserAdapter::relaunchBrowser() {
     return true;
 }
 
+bool BrowserAdapter::requestAvatarRefetch() {
+    avatarRefetchRequested_ = true;
+    cv_.notify_all();
+    logPrintf("[muse-voice][adapter:browser] avatar "
+                "re-fetch requested from settings UI\n");
+    std::fflush(stdout);
+    return true;
+}
+
 void BrowserAdapter::pollFeedback(std::vector<UiEvent>& out) {
     std::lock_guard<std::mutex> lock(mutex_);
     out.insert(out.end(), feedback_.begin(), feedback_.end());
@@ -3118,8 +3146,26 @@ void BrowserAdapter::workerMain() {
                 std::fflush(stdout);
             }
         }
+        // b4: the name disappearing (reload / back to the
+        // first screen) resets the avatar stage: the next
+        // fetch is early/provisional again, and the name
+        // returning re-arms the named re-fetch even when
+        // it is the same name as before the reload (the
+        // old change-only trigger never fired then, so a
+        // default grabbed after reload stayed fixed).
+        if (avatarNameKnown && page.museName.empty() &&
+            !page.loginLikely) {
+            avatarNameKnown = false;
+            avatarEarlyFingerprint = 0;
+            avatarSameVerifyCount = 0;
+            logPrintf("[muse-voice][adapter:browser] avatar "
+                      "stage reset to early (name gone: "
+                      "reload / first screen)\n");
+            std::fflush(stdout);
+        }
         if (!page.museName.empty() &&
-            page.museName != st.museName) {
+            (page.museName != st.museName ||
+             !avatarNameKnown)) {
             logPrintf("[muse-voice][adapter:browser] connected "
                         "Muse name: %s (via %s)\n",
                         page.museName.c_str(),
@@ -3360,10 +3406,11 @@ void BrowserAdapter::workerMain() {
             bool generic = avatarLooksGeneric(img, &colors);
             bool hinted = avatarSourceSuspectDefault(
                 avatarWantedSource, "");
-            bool sameEarly =
-                avatarNameKnown && avatarEarlyFingerprint != 0 &&
-                fp == avatarEarlyFingerprint &&
-                avatarSameVerifyCount < 3;
+            // b4: identical repeats never clear the
+            // suspicion (that accepted + cached the
+            // default on device); only changed pixels do.
+            bool sameEarly = avatarSameAsEarly(
+                avatarNameKnown, fp, avatarEarlyFingerprint);
             st.avatar = std::make_shared<const AvatarImage>(
                 std::move(img));
             st.avatarProvisional = !avatarNameKnown;
@@ -3415,9 +3462,9 @@ void BrowserAdapter::workerMain() {
     };
 
     // b2: live call-screen avatar frame for the chat-log
-    // column. ~4 fps (the worker loop cadence), 96x96 raw
-    // RGBA; failure clears the frame so the shell falls
-    // back to the still avatar. Logged on transitions only.
+    // column. b4: ~10 fps, 144x192 raw RGBA; failure
+    // clears the frame so the shell falls back to the
+    // still avatar. Logged on transitions only.
     auto lastLiveAvatar = std::chrono::steady_clock::now() -
                           std::chrono::seconds(10);
     bool liveAvatarOk = false;
@@ -3466,7 +3513,15 @@ void BrowserAdapter::workerMain() {
         bool haveEvent = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            if (cv_.wait_for(lock, std::chrono::milliseconds(250),
+            // b4: 50 ms loop while a call is up so the
+            // 100 ms live-frame gate can actually hit
+            // ~10 fps; idle cadence unchanged. Events
+            // still wake the wait immediately.
+            if (cv_.wait_for(
+                    lock,
+                    std::chrono::milliseconds(
+                        st.inCall && cfg_.detectAvatar ? 50
+                                                       : 250),
                              [&] { return stop_ || !queue_.empty(); })) {
                 if (!queue_.empty()) {
                     ev = queue_.front();
@@ -3871,6 +3926,26 @@ void BrowserAdapter::workerMain() {
             std::fflush(stdout);
         }
 
+        // b4: manual avatar re-fetch (settings UI): rescan
+        // + re-fetch at once, at the current stage (named
+        // stays named; same-as-early suspicion is kept, so
+        // a default picture is never fixed by this).
+        if (avatarRefetchRequested_.exchange(false)) {
+            avatarFetchedUrl.clear();
+            avatarTriedUrl.clear();
+            avatarAttempts = 0;
+            avatarRescanPending = true;
+            lastPoll = now - std::chrono::seconds(10);
+            lastAvatarFetchOk = now;
+            st.avatarDiag = "AVATAR: RE-FETCHING...";
+            setStatus(st);
+            logPrintf("[muse-voice][adapter:browser] avatar "
+                        "manual re-fetch: rescan queued "
+                        "(stage=%s)\n",
+                        avatarStageLabel(avatarNameKnown));
+            std::fflush(stdout);
+        }
+
         // Periodic state poll keeps panel/dashboard honest even when
         // the user clicks things in the browser window directly.
         // While the login form is up the interval stretches out
@@ -4021,12 +4096,14 @@ void BrowserAdapter::workerMain() {
         }
 
         // b2: live avatar frame, lowest priority in the
-        // loop (after call/mute enforcement), ~4 fps while
-        // a call is up. Never during login wait.
+        // loop (after call/mute enforcement), ~10 fps
+        // while a call is up (b4). Never during login wait.
         if (cdp.ws.isOpen() && st.inCall && !st.loginLikely &&
             cfg_.detectAvatar &&
-            now - lastLiveAvatar >=
-                std::chrono::milliseconds(250))
+            liveAvatarDue((int)std::chrono::duration_cast<
+                              std::chrono::milliseconds>(
+                              now - lastLiveAvatar)
+                              .count()))
             runLiveAvatar();
     }
     cdp.ws.close();

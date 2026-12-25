@@ -104,11 +104,13 @@ struct App {
     // last adjustment input and for the whole grab drag.
     // b1: the preview also stays up for as long as the Chat
     // Log settings tab is showing, and live entries do not
-    // replace it meanwhile. b3: closing the SteamVR
-    // dashboard returns to the live log even when the tab
-    // is still Chat Log and the desktop window is visible
-    // (unless the desktop window was the surface last
-    // operated). Leaving the tab also returns. The
+    // replace it meanwhile. b4: that only counts in the
+    // SteamVR dashboard (VR); the desktop settings window
+    // showing the Chat Log tab never replaces the in-VR
+    // log, and position adjustments made from the desktop
+    // do not raise the preview either (grab-bar drags and
+    // dashboard adjustments still do). Closing the
+    // dashboard or leaving the tab returns to live. The
     // long preview entry can be folded/unfolded with its
     // arrow or the expand button (chatPreviewExpanded).
     // Epoch stamps the preview entries so they stay faded in
@@ -124,19 +126,9 @@ struct App {
         }
         chatPreviewUntil = now + kChatPositionPreviewSeconds;
     }
-    // b3: which settings surface the user last operated.
-    // The desktop window is often merely visible on the
-    // monitor while the user is in VR; closing the SteamVR
-    // dashboard must return the log to normal even then,
-    // so a visible-but-unused desktop window does not keep
-    // the preview up. Operating the desktop window (any
-    // button) makes it the active surface again.
-    bool settingsLastSurfaceDesktop = false;
     bool chatTabPreviewActive() const {
         return chatTabPreviewShown(settingsTab,
-                                   diag.dashboardVisible,
-                                   desktopWindowVisible,
-                                   settingsLastSurfaceDesktop);
+                                   diag.dashboardVisible);
     }
     bool chatPreviewActive(double now) const {
         return chatPlacement.grabbing() ||
@@ -150,7 +142,18 @@ struct App {
     DashboardHoverTracker dashHover;
     InputDiagnostics diag;
     bool panelTalkHeld = false;
-    bool wristVisible = true;
+    bool wristVisible = true;  // master show/hide setting
+    // b4: whether the panel overlay is actually shown
+    // right now (master setting + hide-when-not-looking
+    // gate). Docked chat / laser aiming follow this.
+    bool panelOverlayShown = true;
+    PanelLookGate panelLookGate;
+    // b4: manual avatar re-fetch button state (label +
+    // live-frame recovery re-arm on press).
+    bool avatarRefetchPending = false;
+    bool avatarRefetchSawFetching = false;
+    double avatarRefetchSince = -1;
+    bool liveIconRecoveryRearm = false;
     bool quitRequested = false;  // a47: tray Exit
     bool autoLaunch = false;
     std::string browserStatusOverride;  // preview rendering only
@@ -394,6 +397,10 @@ struct App {
             v.browserRunning =
                 cfg.browser.kind == "firefox" ? "FIREFOX" : "EDGE";
         v.followTarget = cfg.followTarget;  // a47
+        v.panelHideWhenNotLooking =
+            cfg.panelHideWhenNotLooking;  // b4
+        v.panelLookSensitivity = cfg.panelLookSensitivity;
+        v.avatarRefetching = avatarRefetchPending;  // b4
         v.panelOffset = placement.offset();  // a47
         v.panelWidthMeters = cfg.panelWidthMeters;
         v.wristPanelVisible = wristVisible;
@@ -448,7 +455,8 @@ struct App {
             !v.entries.empty())
             v.entries.back().expanded = true;  // long test entry
         v.now = now;
-        v.seconds = preview ? 60 : cfg.chatLogSeconds;
+        v.preview = preview;  // b4: never consumes display time
+        v.seconds = cfg.chatLogSeconds;
         v.language = cfg.language;
         v.museName = museNameDisplay();
         v.keepExpanded = cfg.chatLogKeepExpanded;
@@ -542,7 +550,8 @@ int runPreview(const std::string& path, const std::string& stateName,
             v.showAvatar = true;
             v.avatar = makePreviewAvatarImage();
             v.avatarLive = stateName == "chatlog-live";
-            v.seconds = 60;  // preview entries stay faded in
+            v.preview = true;  // b4: preview never ages out
+            v.seconds = 60;
             v.entries = chatLogPreviewEntries(language, 100.0,
                                               chatMaxVisible);
             app.chatPanel.render(v);
@@ -663,6 +672,9 @@ int runPreview(const std::string& path, const std::string& stateName,
                     "ERROR: FIREFOX NOT SUPPORTED YET";
             }
             if (previewHmd) app.cfg.followTarget = "hmd";
+            // b4: show the hide-when-not-looking rows on.
+            app.cfg.panelHideWhenNotLooking = true;
+            app.cfg.panelLookSensitivity = 50;
             app.placement = PanelPlacement(
                 defaultFollowOffset(app.cfg, app.cfg.followTarget));
             app.chatPlacement = PanelPlacement(
@@ -1753,6 +1765,21 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     (double)app.cfg.panelWidthMeters);
     };
 
+    // b4: the stored separated offset is the strip centre
+    // at the 3-entry height; the applied centre shifts up
+    // by half the extra height at 5/8 entries, so the
+    // bottom edge stays put and the log grows upward.
+    // Position rows edit the stored (3-entry) centre;
+    // grab drops convert back to it (endChatGrab).
+    auto separatedChatOffsetApplied = [&]() {
+        float base = chatStripHeightMeters(
+            app.cfg.panelWidthMeters, app.cfg.chatLogPopupSize, 3);
+        float cur = chatStripHeightMeters(
+            app.cfg.panelWidthMeters, app.cfg.chatLogPopupSize,
+            app.cfg.chatLogMaxVisible);
+        return chatBottomAnchoredOffset(
+            app.chatPlacement.offset(), base, cur);
+    };
     // a48: separated chat strip absolute transform.
     auto currentChatTransform = [&]() {
         if (app.cfg.chatLogDocked)
@@ -1763,7 +1790,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (devicePose(chatDevice, pose)) {
             lastChatPose = pose;
             haveChatPose = true;
-            return pose * app.chatPlacement.offset();
+            return pose * separatedChatOffsetApplied();
         }
         Transform fallback;
         fallback.position = {0.0f, 1.55f, -0.8f};
@@ -1803,6 +1830,17 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             return;
         }
         Transform off = app.chatPlacement.endGrab(wrist);
+        // b4: store the 3-entry-baseline centre (see
+        // separatedChatOffsetApplied), not the dropped
+        // centre at the current entry count.
+        off = chatBottomAnchoredOffset(
+            off,
+            chatStripHeightMeters(app.cfg.panelWidthMeters,
+                                  app.cfg.chatLogPopupSize,
+                                  app.cfg.chatLogMaxVisible),
+            chatStripHeightMeters(app.cfg.panelWidthMeters,
+                                  app.cfg.chatLogPopupSize, 3));
+        app.chatPlacement.setOffset(off);
         // a49: keep the test bubbles up a few seconds after
         // the drop so the settled position can be judged.
         app.showChatPositionPreview(nowSecOf());
@@ -1817,9 +1855,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     off.position.x, off.position.y,
                     off.position.z);
     };
-    auto resetChatPlacement = [&]() {
+    auto resetChatPlacement = [&](bool showPreview = true) {
         app.chatPlacement.resetToDefault();
-        app.showChatPositionPreview(nowSecOf());  // a49
+        // b4: desktop adjustments do not raise the preview.
+        if (showPreview)
+            app.showChatPositionPreview(nowSecOf());  // a49
         chatGrabSource = GrabSource::None;
         placementDirty = true;
         app.dashDirty = true;
@@ -1913,9 +1953,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #endif
     auto handleDashboardButton = [&](DashboardButton btn,
                                      bool fromDesktop = false) {
-        // b3: remember the operated surface (preview rule).
-        if (btn != DashboardButton::None)
-            app.settingsLastSurfaceDesktop = fromDesktop;
+        // b4: fromDesktop only gates the chat-log preview
+        // (desktop operations never raise it in VR).
         switch (btn) {
             case DashboardButton::ToggleConversation:
                 app.dispatch(UiEvent::ToggleConversation);
@@ -2019,6 +2058,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         app.placement.setOffset(
                             defaultFollowOffset(app.cfg, target));
                     pointerGate.reset();
+                    app.panelLookGate.reset(true);
                     app.hover.clear();
                     app.chatHoverEntry = -1;
                     placementDirty = true;
@@ -2054,16 +2094,67 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 resetPlacement();
                 break;
             case DashboardButton::ToggleWristPanel:
+                // b4: master setting only; the main loop
+                // applies it together with the
+                // hide-when-not-looking gate.
                 app.wristVisible = !app.wristVisible;
-                if (app.wristVisible)
-                    vr::VROverlay()->ShowOverlay(overlay);
-                else
-                    vr::VROverlay()->HideOverlay(overlay);
+                app.panelLookGate.reset(true);
                 logPrintf("[muse-voice] wrist panel %s\n",
                             app.wristVisible ? "shown"
                                              : "hidden");
                 saveSettings();
                 break;
+            // b4: hide-when-not-looking (hand following
+            // only in the UI; harmless if reached otherwise).
+            case DashboardButton::TogglePanelHideNotLooking:
+                app.cfg.panelHideWhenNotLooking =
+                    !app.cfg.panelHideWhenNotLooking;
+                app.panelLookGate.reset(true);
+                logPrintf("[muse-voice] hide panel when not "
+                          "looking: %s (sensitivity %d%%)\n",
+                          app.cfg.panelHideWhenNotLooking
+                              ? "ON"
+                              : "OFF",
+                          app.cfg.panelLookSensitivity);
+                saveSettings();
+                break;
+            case DashboardButton::PanelLookSensitivityDown:
+            case DashboardButton::PanelLookSensitivityUp: {
+                int dir =
+                    btn ==
+                            DashboardButton::
+                                PanelLookSensitivityUp
+                        ? kPanelLookSensitivityStep
+                        : -kPanelLookSensitivityStep;
+                app.cfg.panelLookSensitivity =
+                    clampPanelLookSensitivity(
+                        app.cfg.panelLookSensitivity + dir);
+                logPrintf("[muse-voice] panel view "
+                          "sensitivity: %d%%\n",
+                          app.cfg.panelLookSensitivity);
+                saveSettings();
+                break;
+            }
+            case DashboardButton::RefetchAvatar: {
+                // b4: immediate avatar rescan/re-fetch at
+                // the current stage; also re-arm the
+                // live-frame icon recovery for this call.
+                bool queued =
+                    app.adapter &&
+                    app.adapter->requestAvatarRefetch();
+                app.liveIconRecoveryRearm = true;
+                if (queued && app.cfg.browser.detectAvatar) {
+                    app.avatarRefetchPending = true;
+                    app.avatarRefetchSawFetching = false;
+                    app.avatarRefetchSince = nowSecOf();
+                }
+                app.dashDirty = true;
+                logPrintf("[muse-voice] avatar re-fetch "
+                          "requested from settings (%s)\n",
+                          queued ? "queued"
+                                 : "no web adapter");
+                break;
+            }
             case DashboardButton::ToggleAutoLaunch:
                 if (vr::VRApplications()) {
                     auto e = vr::VRApplications()
@@ -2457,7 +2548,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     app.cfg.chatLogDocked = docked;
                     placementDirty = true;
                     chatForceRedraw = true;
-                    app.showChatPositionPreview(nowSecOf());  // a49
+                    if (!fromDesktop)
+                        app.showChatPositionPreview(nowSecOf());
                     logPrintf("[muse-voice] chat log: %s\n",
                                 docked ? "docked to panel"
                                        : "separated");
@@ -2498,7 +2590,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         std::chrono::seconds(2);
                     placementDirty = true;
                     chatForceRedraw = true;
-                    app.showChatPositionPreview(nowSecOf());  // a49
+                    if (!fromDesktop)
+                        app.showChatPositionPreview(nowSecOf());
                     logPrintf("[muse-voice] chat log follows: "
                                 "%s\n",
                                 target.c_str());
@@ -2569,9 +2662,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 adjustPanelOffset(off, axis, dir);
                 app.chatPlacement.setOffset(off);
                 placementDirty = true;
-                // a49: show the preview test bubbles on the
-                // real strip while adjusting its position.
-                app.showChatPositionPreview(nowSecOf());
+                // a49/b4: preview test bubbles on the real
+                // strip while adjusting from VR (dashboard);
+                // desktop adjustments stay out of the log.
+                if (!fromDesktop)
+                    app.showChatPositionPreview(nowSecOf());
                 chatForceRedraw = true;
                 Vec3 euler = panelOffsetEulerDegrees(off.rotation);
                 logPrintf("[muse-voice] chat log offset (%s): "
@@ -2585,7 +2680,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 break;
             }
             case DashboardButton::ResetChatPlacement:
-                resetChatPlacement();
+                resetChatPlacement(!fromDesktop);
                 break;
             case DashboardButton::None:
                 break;
@@ -2611,7 +2706,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             logPrintf("[muse-voice] quit requested from tray\n");
         },
         [&](int percent, bool commit) {
-            app.settingsLastSurfaceDesktop = true;
             applyCallVolume(percent, commit, true);
         });
     if (desktopWindow->create()) {
@@ -2779,7 +2873,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                 chatOverlay, device, &cm);
                     } else if (chatDevice !=
                                vr::k_unTrackedDeviceIndexInvalid) {
-                        auto cm = toVr(app.chatPlacement.offset());
+                        auto cm =
+                            toVr(separatedChatOffsetApplied());
                         vr::VROverlay()
                             ->SetOverlayTransformTrackedDeviceRelative(
                                 chatOverlay, chatDevice, &cm);
@@ -2803,7 +2898,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                             vr::TrackingUniverseStanding, &cm);
                     } else if (chatDevice !=
                                vr::k_unTrackedDeviceIndexInvalid) {
-                        auto cm = toVr(app.chatPlacement.offset());
+                        auto cm =
+                            toVr(separatedChatOffsetApplied());
                         vr::VROverlay()
                             ->SetOverlayTransformTrackedDeviceRelative(
                                 chatOverlay, chatDevice, &cm);
@@ -2811,6 +2907,58 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 logPrintf("[muse-voice] no controller; panel at fixed "
                             "fallback position\n");
+            }
+        }
+
+        // b4: panel visibility = master setting, plus the
+        // hide-when-not-looking gate while hand-following.
+        // Never hide mid-operation: grabbing, laser aiming
+        // (previous frame), holding talk on the panel, the
+        // dashboard being open, or a docked chat preview
+        // all force it shown. Missing poses fail open.
+        {
+            bool wantPanel = app.wristVisible;
+            float frontDeg = -1, gazeDeg = -1;
+            if (wantPanel && app.cfg.panelHideWhenNotLooking &&
+                app.cfg.followTarget != "hmd") {
+                Transform hmdPose;
+                bool haveHmd = devicePose(
+                    vr::k_unTrackedDeviceIndex_Hmd, hmdPose);
+                bool force =
+                    app.diag.dashboardVisible ||
+                    app.placement.grabbing() ||
+                    app.panelTalkHeld || ownAimingPanel ||
+                    (app.cfg.chatLogDocked &&
+                     app.chatPreviewActive(nowSecOf())) ||
+                    device == vr::k_unTrackedDeviceIndexInvalid ||
+                    !haveHmd;
+                Transform panelT = currentPanelTransform();
+                if (haveHmd)
+                    panelLookAngles(panelT, hmdPose, frontDeg,
+                                    gazeDeg);
+                wantPanel = app.panelLookGate.update(
+                    panelT, hmdPose,
+                    app.cfg.panelLookSensitivity, nowSecOf(),
+                    force);
+            } else {
+                app.panelLookGate.reset(wantPanel);
+            }
+            if (wantPanel != app.panelOverlayShown) {
+                app.panelOverlayShown = wantPanel;
+                if (wantPanel)
+                    vr::VROverlay()->ShowOverlay(overlay);
+                else
+                    vr::VROverlay()->HideOverlay(overlay);
+                logPrintf("[muse-voice] panel %s "
+                          "(hide-when-not-looking %s, "
+                          "sensitivity %d%%, front %.0f deg, "
+                          "gaze %.0f deg)\n",
+                          wantPanel ? "shown" : "hidden",
+                          app.cfg.panelHideWhenNotLooking
+                              ? "ON"
+                              : "OFF",
+                          app.cfg.panelLookSensitivity,
+                          (double)frontDeg, (double)gazeDeg);
             }
         }
 
@@ -2846,7 +2994,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             ownAimingChat = false;
             ownNearPanel = false;
             bool aiming = false;
-            if (havePointer && app.wristVisible &&
+            if (havePointer && app.panelOverlayShown &&
                 !app.diag.dashboardVisible && !hmdFollow) {
                 aiming = rayIntersectsPanel(laserPose, panelT, pw, ph,
                                             1.35f);
@@ -2867,7 +3015,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             int chatHitX = 0, chatHitY = 0;
             Transform chatContentT;
             if (havePointer && chatShown &&
-                (app.wristVisible || !app.cfg.chatLogDocked) &&
+                (app.panelOverlayShown ||
+                 !app.cfg.chatLogDocked) &&
                 !app.placement.grabbing() &&
                 !app.chatPlacement.grabbing() &&
                 !app.diag.dashboardVisible && !chatHmd &&
@@ -2969,7 +3118,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // while near the panel, not while grabbing or in
             // the dashboard (SteamVR's own laser rules there).
             bool showBeam = havePointer &&
-                            (app.wristVisible ||
+                            (app.panelOverlayShown ||
                              (!app.cfg.chatLogDocked && chatShown)) &&
                             ownNearPanel &&
                             !app.placement.grabbing() &&
@@ -3412,6 +3561,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 ctx.browserKindVisible =
                     app.cfg.adapter == "browser";
                 ctx.chatSeparated = !app.cfg.chatLogDocked;
+                ctx.panelWristFollowing =
+                    app.cfg.followTarget != "hmd";  // b4
                 if (devent.eventType == vr::VREvent_MouseMove) {
                     if (volumeDragging) {
                         // b3: bar drag (live, uncommitted).
@@ -3437,7 +3588,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         DashboardPanel::hitTest(x, y, ctx);
                     if (hit == DashboardButton::VolumeBar) {
                         volumeDragging = true;
-                        app.settingsLastSurfaceDesktop = false;
                         applyCallVolume(
                             DashboardPanel::volumePercentForX(x),
                             false, true);
@@ -3491,6 +3641,120 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // re-upload the dashboard tab thumbnail with it.
             static AvatarImagePtr lastThumbAvatar;
             static AvatarImagePtr lastSavedAvatar;
+            // b4: a new live frame forces a chat-log redraw
+            // at once (the strip otherwise re-renders on
+            // content/animation/100 ms gates, which quantised
+            // the ~10 fps capture back to a still picture
+            // whenever the bubbles were pinned/static).
+            static AvatarImagePtr lastLiveFrame;
+            static bool liveIconRecovered = false;
+            static bool liveIconRejectedLogged = false;
+            AvatarImagePtr liveFrame =
+                app.adapter ? app.adapter->liveAvatar()
+                            : nullptr;
+            if (liveFrame != lastLiveFrame) {
+                lastLiveFrame = liveFrame;
+                if (liveFrame) chatForceRedraw = true;
+                else {
+                    liveIconRecovered = false;  // next call
+                    liveIconRejectedLogged = false;
+                }
+            }
+            // b4: manual re-fetch button bookkeeping: the
+            // label stays "re-fetching" until the adapter
+            // diag leaves RE-FETCHING (result landed) or a
+            // 15 s timeout; the press also re-arms the
+            // live-frame recovery below.
+            if (app.liveIconRecoveryRearm) {
+                app.liveIconRecoveryRearm = false;
+                liveIconRecovered = false;
+                liveIconRejectedLogged = false;
+            }
+            if (app.avatarRefetchPending && app.adapter) {
+                std::string diag = app.adapter->avatarDiag();
+                if (diag.find("RE-FETCHING") !=
+                    std::string::npos)
+                    app.avatarRefetchSawFetching = true;
+                bool done =
+                    (app.avatarRefetchSawFetching &&
+                     diag.find("RE-FETCHING") ==
+                         std::string::npos) ||
+                    nowSecOf() - app.avatarRefetchSince > 15.0;
+                if (done) {
+                    app.avatarRefetchPending = false;
+                    app.dashDirty = true;
+                    logPrintf("[muse-voice] avatar re-fetch "
+                              "done: %s\n",
+                              diag.c_str());
+                    std::fflush(stdout);
+                }
+            }
+            // b4: icon recovery from the live call frame.
+            // When the still fetch is suspect-default /
+            // provisional / missing, the wrist/settings/tab
+            // icon can sit on the default picture (on
+            // device it did, across a browser reload, with
+            // the default already in the cache). The large
+            // call figure is the real avatar, so derive the
+            // square icon from one live frame, show it via
+            // the cache slot (museAvatar() already prefers
+            // a differing cache over a suspect fetch) and
+            // persist it, so it survives the call and the
+            // next start. Once per call; a trusted still
+            // fetch is never overridden, and a later trusted
+            // fetch replaces the derived icon as usual.
+            if (liveFrame && !liveIconRecovered &&
+                app.cfg.browser.detectAvatar &&
+                app.adapter &&
+                (!app.adapter->museAvatar() ||
+                 app.adapter->museAvatarProvisional() ||
+                 app.adapter->museAvatarSuspectDefault())) {
+                AvatarImagePtr icon =
+                    avatarIconFromLiveFrame(*liveFrame);
+                uint64_t suspectFp =
+                    app.adapter->museAvatar()
+                        ? avatarFingerprint(
+                              *app.adapter->museAvatar())
+                        : 0;
+                if (icon &&
+                    !avatarLiveIconUsable(*icon, suspectFp)) {
+                    // Same default / flat placeholder: do
+                    // not fix it through recovery; retry
+                    // on later live frames (~10 fps).
+                    if (!liveIconRejectedLogged) {
+                        liveIconRejectedLogged = true;
+                        logPrintf("[muse-voice] avatar icon "
+                                  "recovery: live frame "
+                                  "rejected (generic or same "
+                                  "as suspect still fetch); "
+                                  "retrying\n");
+                        std::fflush(stdout);
+                    }
+                } else if (icon) {
+                    liveIconRecovered = true;
+                    if (!app.cachedAvatar ||
+                        avatarFingerprint(*app.cachedAvatar) !=
+                            avatarFingerprint(*icon)) {
+                        app.cachedAvatar = icon;
+                        bool saved =
+                            !app.avatarCacheFile.empty() &&
+                            saveAvatarCache(
+                                app.avatarCacheFile, *icon);
+                        logPrintf(
+                            "[muse-voice] avatar icon "
+                            "recovered from live call frame "
+                            "(still fetch %s); cache %s\n",
+                            !app.adapter->museAvatar()
+                                ? "missing"
+                                : app.adapter
+                                          ->museAvatarProvisional()
+                                      ? "provisional"
+                                      : "suspect-default",
+                            saved ? "updated" : "not saved");
+                        std::fflush(stdout);
+                    }
+                }
+            }
             AvatarImagePtr avatar = app.museAvatar();
             // a49: persist a freshly fetched avatar (not the
             // cache itself, not a preview override) so the
@@ -3560,10 +3824,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             double nowSec =
                 std::chrono::duration<double>(now - appStart).count();
             bool chatChanged = app.updateChatPopups(nowSec);
-            // a49/b1: preview start/end swaps the strip
-            // content; force a redraw on the edge, and keep
-            // a long preview (grab drag, or the Chat Log tab
-            // left open) from ageing out.
+            // a49/b1/b4: preview start/end swaps the strip
+            // content; force a redraw on the edge. Preview
+            // bubbles never age out (ChatPopupView::preview),
+            // however long the tab/drag stays up.
             static bool chatPreviewWasActive = false;
             bool chatPreviewActive =
                 app.chatPreviewActive(nowSec);
@@ -3573,11 +3837,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     app.chatPreviewEpoch = nowSec;
                     app.chatPreviewExpanded = false;
                 }
-                chatChanged = true;
-            }
-            if (chatPreviewActive &&
-                nowSec - app.chatPreviewEpoch > 30.0) {
-                app.chatPreviewEpoch = nowSec;
                 chatChanged = true;
             }
             if (app.chatHoverEntry >=
@@ -3597,7 +3856,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             bool wantChat =
                 chatOverlay != vr::k_ulOverlayHandleInvalid &&
                 (app.cfg.chatLogDocked
-                     ? (app.wristVisible &&
+                     ? (app.panelOverlayShown &&
                         (app.chatPopups.visible() ||
                          chatPreviewActive ||
                          app.chatPanel.animating() ||

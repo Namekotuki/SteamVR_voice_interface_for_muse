@@ -1137,6 +1137,22 @@ struct EmbeddedAdapter::Impl {
                         std::chrono::steady_clock::now();
                 }
                 abandonScriptSlot("navigation");
+                // b4: a fresh document starts on the first
+                // screen again, where the avatar element
+                // may show the default picture: reset the
+                // fetch stage so the next grab is early /
+                // provisional and the named re-fetch re-arms
+                // when the name returns (even unchanged).
+                if (avatarNameKnown)
+                    log("avatar stage reset to early "
+                        "(navigation)");
+                avatarNameKnown = false;
+                avatarEarlyFingerprint = 0;
+                avatarSameVerifyCount = 0;
+                avatarFetchedUrl.clear();
+                avatarTriedUrl.clear();
+                avatarAttempts = 0;
+                avatarRescanPending = true;
                 return S_OK;
             });
         webview->add_NavigationStarting(navStart, &token);
@@ -1397,8 +1413,21 @@ struct EmbeddedAdapter::Impl {
                               .c_str());
             }
         }
+        // b4: name gone (reload / first screen) resets
+        // the avatar stage; the name returning re-arms
+        // the named re-fetch even when unchanged (see
+        // browser adapter).
+        if (avatarNameKnown && page.museName.empty() &&
+            !page.loginLikely) {
+            avatarNameKnown = false;
+            avatarEarlyFingerprint = 0;
+            avatarSameVerifyCount = 0;
+            log("avatar stage reset to early (name gone: "
+                "reload / first screen)");
+        }
         if (!page.museName.empty() &&
-            page.museName != st.museName) {
+            (page.museName != st.museName ||
+             !avatarNameKnown)) {
             log("connected Muse name: %s (via %s)",
                 page.museName.c_str(),
                 page.museNameSource.c_str());
@@ -1641,11 +1670,12 @@ struct EmbeddedAdapter::Impl {
                         bool hinted =
                             avatarSourceSuspectDefault(
                                 avatarWantedSource, "");
-                        bool sameEarly =
-                            avatarNameKnown &&
-                            avatarEarlyFingerprint != 0 &&
-                            fp == avatarEarlyFingerprint &&
-                            avatarSameVerifyCount < 3;
+                        // b4: identical repeats never
+                        // clear the suspicion (see browser
+                        // adapter); only changed pixels do.
+                        bool sameEarly = avatarSameAsEarly(
+                            avatarNameKnown, fp,
+                            avatarEarlyFingerprint);
                         st.avatar =
                             std::make_shared<const AvatarImage>(
                                 std::move(img));
@@ -2072,6 +2102,22 @@ struct EmbeddedAdapter::Impl {
             runScript("window.__museVoiceResult||''", false);
             return;
         }
+        // b4: manual avatar re-fetch (settings UI), same
+        // policy as the browser adapter: immediate rescan
+        // at the current stage, suspicion kept.
+        if (a->avatarRefetchRequested_.exchange(false)) {
+            avatarFetchedUrl.clear();
+            avatarTriedUrl.clear();
+            avatarAttempts = 0;
+            avatarRescanPending = true;
+            lastPoll = now - std::chrono::seconds(10);
+            lastAvatarFetchOk = now;
+            st.avatarDiag = "AVATAR: RE-FETCHING...";
+            a->setStatus(st);
+            log("avatar manual re-fetch: rescan queued "
+                "(stage=%s)",
+                avatarStageLabel(avatarNameKnown));
+        }
         if (!scriptInFlight &&
             now - lastPoll >
                 std::chrono::seconds(browserPollIntervalSeconds(
@@ -2168,13 +2214,17 @@ struct EmbeddedAdapter::Impl {
                     now - lastAvatarTry)
                     .count()))
             runAvatarFetch();
-        // b2: live avatar frame ~4 fps while in a call
-        // (tick cadence), after everything above so call /
-        // mute control always wins the script slot.
+        // b2: live avatar frame while in a call, after
+        // everything above so call / mute control always
+        // wins the script slot. b4: ~10 fps (100 ms gate
+        // on the 50 ms tick; each frame takes a kick-off
+        // tick plus a result-poll tick).
         if (!st.loginLikely && st.inCall && !scriptInFlight &&
             !awaitingResult && a->browser_.detectAvatar &&
-            now - lastLiveAvatar >=
-                std::chrono::milliseconds(250))
+            liveAvatarDue((int)std::chrono::duration_cast<
+                              std::chrono::milliseconds>(
+                              now - lastLiveAvatar)
+                              .count()))
             runLiveAvatar();
     }
 
@@ -2257,7 +2307,13 @@ void EmbeddedAdapter::workerMain() {
     SetWindowLongPtrW(impl.hwnd, GWLP_USERDATA,
                       (LONG_PTR)&impl);
     if (embedded_.showWindow) impl.showWindow();
-    SetTimer(impl.hwnd, 1, 250, nullptr);
+    // b4: 50 ms tick (was 250). tick() work is time-gated
+    // (poll 1 s, diag 15 s, bounds 5 s, enforcement
+    // 700 ms); the faster tick only lets the live-avatar
+    // kick-off/result-poll pair land at ~10 fps and makes
+    // call/mute enforcement react sooner. The script slot
+    // still serialises everything, control first.
+    SetTimer(impl.hwnd, 1, 50, nullptr);
     impl.createEnvironment();
 
     MSG msg;

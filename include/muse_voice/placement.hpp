@@ -192,6 +192,50 @@ private:
     Transform lastPointer_ = Transform::identity();
 };
 
+// b4: hide the wrist panel while it is not being looked
+// at (hand following only; the shell never applies this
+// while HMD-following). Two conditions, both required:
+// the HMD sits on the panel's front side (angle between
+// the panel normal, local +Z, and panel->HMD) and the HMD
+// gaze (-Z) points toward the panel (angle between gaze
+// and HMD->panel). Sensitivity 0..100 widens both angles:
+// higher = the panel shows more readily. Default 50 gives
+// front <= 60 deg and gaze <= 45 deg, a middle setting
+// meant to be tuned on device.
+constexpr int kPanelLookSensitivityDefault = 50;
+constexpr int kPanelLookSensitivityStep = 10;
+int clampPanelLookSensitivity(int sensitivity);
+void panelLookThresholds(int sensitivity, float& frontDeg,
+                         float& gazeDeg);
+// Angles for one panel/HMD pose pair; false when the two
+// positions coincide (no direction to judge).
+bool panelLookAngles(const Transform& panel, const Transform& hmd,
+                     float& frontDeg, float& gazeDeg);
+bool panelLookedAt(const Transform& panel, const Transform& hmd,
+                   int sensitivity, bool currentlyShown);
+// Flicker guard: thresholds widen by a hysteresis band
+// while shown, and a brief look-away (head tremor, a
+// glance past the edge) keeps the panel up for a short
+// hold instead of blinking it. Showing is immediate.
+class PanelLookGate {
+public:
+    static constexpr double kHoldSeconds = 0.15;
+    static constexpr float kHysteresisDegrees = 8.0f;
+    bool shown() const { return shown_; }
+    void reset(bool shown = false) {
+        shown_ = shown;
+        lastLookedAt_ = -1e9;
+    }
+    // forceShown covers grabbing / laser aiming / the
+    // dashboard being open: never hide mid-operation.
+    bool update(const Transform& panel, const Transform& hmd,
+                int sensitivity, double now, bool forceShown);
+
+private:
+    bool shown_ = false;
+    double lastLookedAt_ = -1e9;
+};
+
 // a47: panel position adjustment from the settings window.
 // The offset is relative to the follow target (left/right
 // controller or HMD). Axes 0..2 move X/Y/Z by

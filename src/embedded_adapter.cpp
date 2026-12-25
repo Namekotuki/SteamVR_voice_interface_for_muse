@@ -305,6 +305,14 @@ bool EmbeddedAdapter::reloadBrowser() {
     return true;
 }
 
+bool EmbeddedAdapter::requestAvatarRefetch() {
+    avatarRefetchRequested_ = true;
+    logPrintf("[muse-voice][adapter:embedded] avatar "
+                "re-fetch requested from settings UI\n");
+    std::fflush(stdout);
+    return true;
+}
+
 void EmbeddedAdapter::setHostWindow(uintptr_t parentHwnd, int x, int y,
                                     int w, int h, bool visible) {
     std::lock_guard<std::mutex> lock(mutex_);

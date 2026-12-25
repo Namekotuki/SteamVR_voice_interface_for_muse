@@ -78,6 +78,26 @@ int chatPopupTextureHeight(ChatLogPopupSize size, int maxVisible) {
     return (int)std::lround(base * chatLogPopupScale(size));
 }
 
+float chatStripHeightMeters(float panelWidthMeters,
+                            ChatLogPopupSize size,
+                            int maxVisible) {
+    float width = chatLogPopupWidthMeters(panelWidthMeters, size);
+    return width *
+           (float)chatPopupTextureHeight(size, maxVisible) /
+           (float)chatPopupTextureWidth(size);
+}
+
+Transform chatBottomAnchoredOffset(const Transform& offset,
+                                   float oldHeightMeters,
+                                   float newHeightMeters) {
+    Transform out = offset;
+    Vec3 up = offset.rotation.rotate({0, 1, 0}).normalized();
+    out.position =
+        offset.position + up * ((newHeightMeters - oldHeightMeters) *
+                                0.5f);
+    return out;
+}
+
 ChatFontMetrics chatFontMetrics(ChatLogFontSize size) {
     // Small is the pre-a43 geometry exactly. Line height
     // keeps ~1.35x the glyph cell (8*scale) at every step.
@@ -924,7 +944,9 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
         }
         // Remaining-time bar along the bubble bottom (full and
         // amber while pinned, so it reads as "not expiring").
-        bool pinned = v.keepExpanded && e.expanded && !ghost;
+        bool pinned =
+            (v.preview || (v.keepExpanded && e.expanded)) &&
+            !ghost;
         double remain = v.seconds - (v.now - e.updatedAt);
         float frac = pinned ? 1.0f
                      : v.seconds > 0
@@ -959,7 +981,8 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
         // Fade in quickly, fade out over the last half second.
         // A pinned (expanded + keep-expanded) entry never
         // fades out: it stays until collapsed.
-        bool pinned = v.keepExpanded && e.expanded;
+        bool pinned =
+            v.preview || (v.keepExpanded && e.expanded);
         double age = v.now - e.shownAt;
         double remain = v.seconds - (v.now - e.updatedAt);
         float targetAlpha = 1.0f;

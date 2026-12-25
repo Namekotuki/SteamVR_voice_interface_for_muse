@@ -54,11 +54,20 @@ Rect laserYawDownRect() { return {152, 576, 52, 40}; }
 Rect laserYawUpRect() { return {352, 576, 52, 40}; }
 Rect laserAngleResetRect() { return {32, 624, 460, 40}; }
 Rect openBindingUiRect() { return {32, 680, 460, 48}; }
+// b4: hide-when-not-looking rows under the binding
+// button (hand following only; they replace the two
+// muted note lines there, which HMD following keeps).
+Rect panelHideNotLookingRect() { return {32, 736, 460, 40}; }
+Rect panelLookSensDownRect() { return {300, 784, 52, 40}; }
+Rect panelLookSensUpRect() { return {440, 784, 52, 40}; }
 // Display+Input tab, right column: panel position rows
 // (X/Y/Z/pitch/yaw/roll), reset under them.
 Rect offsetDownRect(int row) { return {642, 184 + row * 42, 44, 36}; }
 Rect offsetUpRect(int row) { return {904, 184 + row * 42, 44, 36}; }
 Rect resetRect() { return {524, 438, 468, 38}; }
+// b4: avatar re-fetch under the position reset (right
+// column); bindings/diagnostics boxes shrink to fit.
+Rect refetchAvatarRect() { return {524, 488, 468, 40}; }
 
 // Chat Log tab (a47), left column; preview on the right.
 Rect chatLogToggleRect() { return {32, 184, 224, 52}; }
@@ -144,6 +153,7 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
     // a47: preview uses obvious test sentences. a49: shared
     // with the in-VR position-adjustment preview
     // (chatLogPreviewEntries), so both show identical bubbles.
+    pv.preview = true;  // b4: never ages out
     pv.entries = chatLogPreviewEntries(v.language, 100.0,
                                        v.chatLogMaxVisible);
     // Reused across renders; its frame gate makes repeat
@@ -178,7 +188,10 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
                   0.80f * chatLogPopupScale(v.chatLogPopupSize);
     int dw = std::max(1, (int)(srcW * scale));
     int dh = std::max(1, (int)(srcH * scale));
-    int dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
+    // b4: bottom-aligned in the preview box, matching
+    // the overlay: more entries grow upward from the
+    // same bottom edge instead of expanding both ways.
+    int dx = x + (w - dw) / 2, dy = y + h - dh;
     for (int j = 0; j < dh; ++j) {
         float fy = minY + (j + 0.5f) / scale - 0.5f;
         int y0 = std::clamp((int)std::floor(fy), minY, maxY);
@@ -208,12 +221,8 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
 
 }  // namespace
 
-bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible,
-                         bool desktopWindowVisible,
-                         bool lastSurfaceDesktop) {
-    if (tab != SettingsTab::ChatLog) return false;
-    if (dashboardVisible) return true;
-    return desktopWindowVisible && lastSurfaceDesktop;
+bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible) {
+    return tab == SettingsTab::ChatLog && dashboardVisible;
 }
 
 float clampPanelWidth(float meters) {
@@ -255,6 +264,10 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::OpenBrowserTab:
             return SettingsTab::Call;
         case DashboardButton::TabDisplayInput:
+        case DashboardButton::RefetchAvatar:
+        case DashboardButton::TogglePanelHideNotLooking:
+        case DashboardButton::PanelLookSensitivityDown:
+        case DashboardButton::PanelLookSensitivityUp:
         case DashboardButton::FollowLeft:
         case DashboardButton::FollowRight:
         case DashboardButton::FollowHmd:
@@ -476,6 +489,14 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
             return chatMax5Rect();
         case DashboardButton::ChatMaxVisible8:
             return chatMax8Rect();
+        case DashboardButton::TogglePanelHideNotLooking:
+            return panelHideNotLookingRect();
+        case DashboardButton::PanelLookSensitivityDown:
+            return panelLookSensDownRect();
+        case DashboardButton::PanelLookSensitivityUp:
+            return panelLookSensUpRect();
+        case DashboardButton::RefetchAvatar:
+            return refetchAvatarRect();
         case DashboardButton::None: break;
     }
     return {0, 0, 0, 0};
@@ -557,6 +578,10 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
         DashboardButton::ChatMaxVisible3,
         DashboardButton::ChatMaxVisible5,
         DashboardButton::ChatMaxVisible8,
+        DashboardButton::TogglePanelHideNotLooking,
+        DashboardButton::PanelLookSensitivityDown,
+        DashboardButton::PanelLookSensitivityUp,
+        DashboardButton::RefetchAvatar,
     };
     for (DashboardButton b : all) {
         bool isTabButton = b >= DashboardButton::TabCall &&
@@ -587,6 +612,13 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
              b == DashboardButton::ResetChatPlacement ||
              (b >= DashboardButton::ChatOffsetXDown &&
               b <= DashboardButton::ChatOffsetRollUp)))
+            continue;
+        // b4: hide-when-not-looking rows are hidden (and
+        // unhittable) while HMD-following.
+        if (!ctx.panelWristFollowing &&
+            (b == DashboardButton::TogglePanelHideNotLooking ||
+             b == DashboardButton::PanelLookSensitivityDown ||
+             b == DashboardButton::PanelLookSensitivityUp))
             continue;
         if (rectFor(b).contains(x, y)) return b;
     }
@@ -919,6 +951,26 @@ bool DashboardPanel::render(const DashboardView& v) {
                kButton, 2);
         button(DashboardButton::OpenBindingUi, ui.openBindingUi,
                false, kButton, 2);
+        if (v.followTarget != "hmd") {
+            // b4: hand-following only.
+            button(DashboardButton::TogglePanelHideNotLooking,
+                   v.panelHideWhenNotLooking
+                       ? ui.panelHideNotLookingOn
+                       : ui.panelHideNotLookingOff,
+                   v.panelHideWhenNotLooking, kButton, 2);
+            line(32, 795, ui.panelLookSensitivity,
+                 v.panelHideWhenNotLooking ? kText
+                                           : kMutedText);
+            button(DashboardButton::PanelLookSensitivityDown,
+                   "-", false);
+            button(DashboardButton::PanelLookSensitivityUp,
+                   "+", false);
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%d%%",
+                          clampPanelLookSensitivity(
+                              v.panelLookSensitivity));
+            valueBox({360, 784, 72, 40}, buf);
+        } else {
         line(32, 744,
              ja ? "独自レーザーポインターは常時オンです"
                 : "OWN LASER POINTER: ALWAYS ON",
@@ -927,6 +979,7 @@ bool DashboardPanel::render(const DashboardView& v) {
              ja ? "グローバル入力はオフ固定です"
                 : "GLOBAL INPUT: FIXED OFF",
              kMutedText);
+        }
 
         // Panel position adjustment: six rows relative to
         // the follow target (move 1 cm / rotate 2 degrees
@@ -971,8 +1024,12 @@ bool DashboardPanel::render(const DashboardView& v) {
         }
         button(DashboardButton::ResetPlacement, ui.resetPos,
                v.offsetCustomized, kButton, 2);
+        button(DashboardButton::RefetchAvatar,
+               v.avatarRefetching ? ui.avatarRefetching
+                                  : ui.avatarRefetch,
+               v.avatarRefetching, kButton, 2);
 
-        int y = infoBox(524, 488, 468, 144, ui.infoBindings);
+        int y = infoBox(524, 536, 468, 120, ui.infoBindings);
         auto bindLine = [&](int yy, const std::string& text) {
             if (!ja) {
                 line(548, yy, truncChars(text, 35));
@@ -993,13 +1050,13 @@ bool DashboardPanel::render(const DashboardView& v) {
                                  : ui.bindTalk) +
                      (v.museName.empty() ? std::string("MUSE")
                                          : v.museName.substr(0, 12)));
-        bindLine(y + 21, ui.bindStartEnd);
-        bindLine(y + 42, ui.bindExpand);
-        bindLine(y + 63, ui.bindPointer);
-        line(548, y + 84, truncChars(ui.bindChange, boxChars),
+        bindLine(y + 17, ui.bindStartEnd);
+        bindLine(y + 34, ui.bindExpand);
+        bindLine(y + 51, ui.bindPointer);
+        line(548, y + 68, truncChars(ui.bindChange, boxChars),
              kMutedText);
 
-        y = infoBox(524, 644, 468, 192, ui.infoDiagnostics);
+        y = infoBox(524, 664, 468, 172, ui.infoDiagnostics);
         auto diagLine = [&](int yy, const char* name, bool active,
                             bool pressed) {
             c.circle(556, yy + 7, 6,

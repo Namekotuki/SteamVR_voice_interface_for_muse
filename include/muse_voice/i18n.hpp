@@ -183,6 +183,12 @@ struct UiStrings {
     const char* chatResetPos;
     const char* volumeLabel;  // b2 Call tab volume
     const char* chatMaxVisible;  // b3 Chat Log tab
+    // b4: hide-when-not-looking (Display+Input, hand only).
+    const char* panelHideNotLookingOn;
+    const char* panelHideNotLookingOff;
+    const char* panelLookSensitivity;
+    const char* avatarRefetch;      // b4 Display+Input
+    const char* avatarRefetching;   // b4, while queued
 };
 
 const UiStrings& uiStrings(Language lang);
