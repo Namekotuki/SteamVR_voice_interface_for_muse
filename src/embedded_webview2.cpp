@@ -1346,6 +1346,8 @@ struct EmbeddedAdapter::Impl {
                 page.museNameSource.c_str());
         if (!page.museName.empty()) {
             st.museName = page.museName;
+            st.thinking = page.thinking;
+            st.thinkingDiag = page.thinkingDiag;
             st.museNameSource = page.museNameSource;
         }
         // a24: avatar candidate (see browser_adapter.cpp).

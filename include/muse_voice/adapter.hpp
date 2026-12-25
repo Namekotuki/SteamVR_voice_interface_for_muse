@@ -39,6 +39,10 @@ public:
     // Null when not connected / not fetched yet / fetch failed:
     // the UI then shows the generic Muse mark instead.
     virtual AvatarImagePtr museAvatar() const { return nullptr; }
+    // a48: page shows a typing/generating indicator. False
+    // unless positively seen, so the panel reads standby
+    // rather than thinking whenever nothing is prepared.
+    virtual bool museThinking() const { return false; }
     // a24: short avatar diagnostics for the log/settings
     // ("AVATAR: OK (IMG)", "AVATAR: NOT FOUND", ...). Never
     // contains the image URL (it may be signed).

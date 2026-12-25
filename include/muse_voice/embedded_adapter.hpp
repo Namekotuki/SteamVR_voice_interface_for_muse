@@ -247,6 +247,9 @@ public:
     AvatarImagePtr museAvatar() const override {
         return status().avatar;
     }
+    bool museThinking() const override {
+        return status().thinking;
+    }
     std::string avatarDiag() const override {
         return status().avatarDiag;
     }

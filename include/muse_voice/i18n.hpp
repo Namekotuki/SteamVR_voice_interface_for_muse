@@ -167,6 +167,22 @@ struct UiStrings {
     const char* offsetPitch;
     const char* offsetYaw;
     const char* offsetRoll;
+    // a48: quit, panel mic/call state, chat placement.
+    const char* quitApp;
+    const char* micInput;
+    const char* micMutedState;
+    const char* standbyState;
+    const char* inCallState;
+    const char* chatPlacement;
+    const char* chatDocked;
+    const char* chatSeparated;
+    const char* chatFollow;
+    const char* chatAvatarOn;
+    const char* chatAvatarOff;
+    const char* chatExpandButtonOn;
+    const char* chatExpandButtonOff;
+    const char* sectionChatPosition;
+    const char* chatResetPos;
 };
 
 const UiStrings& uiStrings(Language lang);
@@ -175,9 +191,13 @@ const UiStrings& uiStrings(Language lang);
 const char* statusText(Language lang, Status s);
 // Wrist-panel subtitle for a conversation state. `museName` is
 // the ASCII display name ("MUSE" when unknown).
+// a48: `thinking` is only true when the page shows a
+// typing/generating indicator; otherwise the centre line
+// is standby even while a call is open.
 std::string subtitleText(Language lang, Status s, bool conversationActive,
                          const std::string& museName,
-                         TalkMode talkMode = TalkMode::Hold);
+                         TalkMode talkMode = TalkMode::Hold,
+                         bool thinking = false);
 // Localize a known dynamic status line (browser adapter summary,
 // subtitle override, updater button label). Unknown lines (error
 // details, captions, diagnostics) pass through unchanged: they

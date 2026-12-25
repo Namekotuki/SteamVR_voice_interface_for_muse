@@ -80,6 +80,22 @@ chat_log_font_size = small
 # switchable in the settings UI (Chat Log tab, reflected in
 # the preview); saved back here.
 chat_log_popup_size = medium
+# a48: chat-log placement. chat_log_docked = true (default)
+# keeps the strip docked above the panel. false separates it:
+# it follows chat_log_follow (left | right | hmd) with its own
+# saved offset (chat_offset_* / chat_hmd_offset_*, written by
+# the settings UI / grab bar), stays up while the log is on,
+# and can show your Muse's avatar at its left
+# (chat_log_show_avatar, separated only). Also switchable in
+# the settings UI (Chat Log tab); saved back here.
+chat_log_docked = true
+chat_log_follow = left
+chat_log_show_avatar = false
+# a48: controller button that expands every collapsed chat
+# entry to full text (SteamVR Input action expand_chat_log;
+# default: Frame left dpad-right, Touch/Knuckles right stick
+# click; rebindable). false disables it.
+chat_log_expand_button = true
 # Transcript reading from the Muse web page (shared by both
 # connections, only while in a call, never during login
 # wait). If the heuristic scan misses, point this at the
@@ -111,7 +127,17 @@ browser_detect_name = true
 # contains the avatar image (CSS selector):
 # browser_avatar_selector =
 # browser_detect_avatar = false turns avatar fetching off.
+# a48: a failed fetch is retried at growing intervals
+# (20s/60s/120s) instead of giving up, and a fetched avatar /
+# detected name is reflected on the panel, settings UI,
+# dashboard tab icon and separated chat log.
 browser_detect_avatar = true
+# a48: "thinking" centre line. Shown only when the page shows
+# a typing/generating indicator (aria-busy, typing classes,
+# stop-generating button, small 考え中/入力中 labels, ...);
+# otherwise the panel reads standby even in a call. Point
+# this at the indicator element to make it exact:
+# browser_thinking_selector =
 
 # Browser connection settings (adapter = browser; the page-
 # control settings are shared with the embedded connection).

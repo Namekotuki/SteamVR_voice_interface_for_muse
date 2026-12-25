@@ -48,6 +48,11 @@ struct PanelView {
     AvatarImagePtr avatar;
     Language language = Language::English;  // a21: UI language
     TalkMode talkMode = TalkMode::Hold;  // a23: talk button label
+    // a48: HMD-following panel is display-only: no grab bar
+    // / reset, left box shows standby/in-call, talk box
+    // shows muted/mic-input. Wrist panel talk box shows
+    // unmute/mic-input. Both show hold/toggle badge.
+    bool followHmd = false;
 };
 
 class Panel {
@@ -66,7 +71,8 @@ public:
     bool render(const PanelView& view);
     const uint8_t* data() const { return pixels_.data(); }
     // Hit-test in panel pixel coordinates (origin top-left).
-    static PanelButton hitTest(int x, int y);
+    static PanelButton hitTest(int x, int y,
+                               bool followHmd = false);
     // Button rectangles (x, y, w, h) — shared by render + hitTest + tests.
     struct Rect { int x, y, w, h; bool contains(int px, int py) const; };
     static Rect talkRect();
@@ -94,7 +100,7 @@ public:
     int x() const { return x_; }
     int y() const { return y_; }
     // Feed a MouseMove position; true => hovered button changed.
-    bool update(int x, int y);
+    bool update(int x, int y, bool followHmd = false);
     // Feed a MouseLeave; true => hovered button changed.
     bool clear();
 

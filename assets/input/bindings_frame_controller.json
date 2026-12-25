@@ -34,6 +34,15 @@
           },
           "mode": "button",
           "path": "/user/hand/left/input/dpad_down"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice/in/expand_chat_log"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/dpad_right"
         }
       ]
     },

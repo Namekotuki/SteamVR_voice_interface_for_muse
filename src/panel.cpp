@@ -18,7 +18,10 @@ Panel::Rect Panel::conversationRect() { return {32, 268, 124, 72}; }
 Panel::Rect Panel::grabRect() { return {32, 358, 440, 34}; }
 Panel::Rect Panel::resetRect() { return {484, 358, 124, 34}; }
 
-PanelButton Panel::hitTest(int x, int y) {
+PanelButton Panel::hitTest(int x, int y, bool followHmd) {
+    // a48: HMD-following panel has no direct operation and
+    // no grab/reset strip at all.
+    if (followHmd) return PanelButton::None;
     if (talkRect().contains(x, y)) return PanelButton::Talk;
     if (conversationRect().contains(x, y)) return PanelButton::ToggleConversation;
     if (resetRect().contains(x, y)) return PanelButton::ResetPlacement;
@@ -37,10 +40,10 @@ Panel::Rect Panel::rectFor(PanelButton b) {
     return {0, 0, 0, 0};
 }
 
-bool HoverTracker::update(int x, int y) {
+bool HoverTracker::update(int x, int y, bool followHmd) {
     x_ = x;
     y_ = y;
-    PanelButton next = Panel::hitTest(x, y);
+    PanelButton next = Panel::hitTest(x, y, followHmd);
     if (next != button_ && button_ != PanelButton::None) {
         // Hysteresis: keep the current button while the laser is
         // still within a few px of its edge, so hand tremor on a
@@ -84,10 +87,27 @@ bool Panel::render(const PanelView& v) {
     // known, else the product name. Subtitle carries
     // the project name either way.
     std::string title = v.museName.empty() ? "MUSE" : v.museName;
-    int titleScale = title.size() <= 8 ? 7
-                     : title.size() <= 12 ? 5
-                     : title.size() <= 18 ? 4 : 3;
-    if (title.size() > 24) title = title.substr(0, 24);
+    // a48: count codepoints, not UTF-8 bytes, so a Japanese
+    // Muse name renders at a readable size (and truncates
+    // on a character boundary).
+    size_t titleChars = 0;
+    for (unsigned char ch : title)
+        if ((ch & 0xC0) != 0x80) ++titleChars;
+    int titleScale = titleChars <= 8 ? 7
+                     : titleChars <= 12 ? 5
+                     : titleChars <= 18 ? 4 : 3;
+    if (titleChars > 24) {
+        size_t cut = 0, seen = 0;
+        while (cut < title.size() && seen < 24) {
+            if (((unsigned char)title[cut] & 0xC0) != 0x80)
+                ++seen;
+            ++cut;
+            while (cut < title.size() &&
+                   ((unsigned char)title[cut] & 0xC0) == 0x80)
+                ++cut;
+        }
+        title = title.substr(0, cut);
+    }
     c.text(168, 44 + (7 - titleScale) * 4, title, titleScale, kText);
     const UiStrings& ui = uiStrings(v.language);
     c.text(170, 104,
@@ -119,8 +139,20 @@ bool Panel::render(const PanelView& v) {
 
     // Side button (a43: the mute button that used to sit on
     // the right is gone; talk widened into its space).
-    button(PanelButton::ToggleConversation, kButton,
-           v.conversationActive ? ui.end : ui.start, 3, kText);
+    // a48: while HMD-following it is a state display
+    // (standby / in call), not a start/end button.
+    if (v.followHmd) {
+        Rect r = conversationRect();
+        c.roundedRect(r.x, r.y, r.w, r.h, 20,
+                      v.conversationActive ? kTalk : kButton);
+        c.textCentered(r.x + r.w / 2, r.y + r.h / 2 - 10,
+                       v.conversationActive ? ui.inCallState
+                                            : ui.standbyState,
+                       3, kText);
+    } else {
+        button(PanelButton::ToggleConversation, kButton,
+               v.conversationActive ? ui.end : ui.start, 3, kText);
+    }
 
     // Big talk button
     Rect t = talkRect();
@@ -135,17 +167,32 @@ bool Panel::render(const PanelView& v) {
     c.roundedRect(mx - 11, my - 26, 22, 38, 11, kText);
     c.fillRect(mx - 3, my + 14, 6, 14, kText);
     c.fillRect(mx - 16, my + 26, 32, 6, kText);
+    // a48: talk box names the mic state. Wrist: unmute /
+    // mic input. HMD (display-only): muted / mic input.
+    // Hold vs toggle is the small badge at the top-right,
+    // so the mode is visible in both layouts.
+    bool micOpen = v.talkHeld && !v.muted;
     c.textCentered(t.x + t.w / 2 + 30, t.y + t.h / 2 - 14,
-                   v.talkHeld ? ui.listeningButton
-                              : v.talkMode == TalkMode::Toggle
-                                    ? ui.toggleTalk
-                                    : ui.holdTalk,
+                   micOpen ? ui.micInput
+                           : v.followHmd ? ui.micMutedState
+                                         : ui.unmute,
                    4,
                    kText);
+    {
+        const char* mode = v.talkMode == TalkMode::Toggle
+                               ? ui.talkToggle
+                               : ui.talkHold;
+        int mw = c.textWidth(mode, 2) + 28;
+        int mx2 = t.x + t.w - mw - 14;
+        c.roundedRect(mx2, t.y + 12, mw, 30, 15,
+                      Color{16, 22, 35, 220});
+        c.textCentered(mx2 + mw / 2, t.y + 19, mode, 2, kAccent);
+    }
 
     // Grip bar: drag handle for moving the panel. Highlights on hover
     // and while grabbing so it reads as grabbable.
-    {
+    // a48: hidden entirely while HMD-following.
+    if (!v.followHmd) {
         Rect g = grabRect();
         bool hover = (v.hover == PanelButton::GrabBar);
         Color bar = v.grabbing ? kAccent

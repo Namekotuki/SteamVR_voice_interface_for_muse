@@ -50,6 +50,15 @@ struct Config {
     // Also switchable from the settings UI (Display tab,
     // with a live preview); saved back automatically.
     ChatLogPopupSize chatLogPopupSize = ChatLogPopupSize::Medium;
+    // a48: chat-log placement. Docked = above the panel
+    // (pre-a48). Separated = its own overlay following
+    // chatLogFollowTarget ("left"|"right"|"hmd"), with its
+    // own saved offset, optional avatar at its left, and a
+    // controller-button full-text action.
+    bool chatLogDocked = true;
+    std::string chatLogFollowTarget = "left";
+    bool chatLogShowAvatar = false;
+    bool chatLogExpandButton = true;
     std::string adapter = defaultAdapterName();  // browser|embedded
     BrowserConfig browser;            // a8: CDP browser adapter
     EmbeddedConfig embedded;          // a14: WebView2 embedded
@@ -109,6 +118,12 @@ struct Config {
     // to the HMD would put the panel inside the user's face.
     bool hasSavedHmdOffset = false;
     Transform savedHmdOffset = Transform::identity();
+    // a48: separated chat-log offsets (hand / HMD kept
+    // apart, like the panel's).
+    bool hasSavedChatOffset = false;
+    Transform savedChatOffset = Transform::identity();
+    bool hasSavedChatHmdOffset = false;
+    Transform savedChatHmdOffset = Transform::identity();
 };
 
 // Loads a simple key=value config file. Missing file => defaults.
@@ -124,12 +139,21 @@ Transform defaultHmdOffset();
 // Default offset for a follow target ("hmd" or a hand).
 Transform defaultFollowOffset(const Config& cfg,
                               const std::string& followTarget);
+// a48: default separated chat-log offset for a follow
+// target: above the wrist (hand) or in front of the eyes
+// (HMD), roughly where the docked strip used to sit.
+Transform defaultChatFollowOffset(const Config& cfg,
+                                  const std::string& followTarget);
 
 // Persist the wrist offset into the config file, preserving all other
 // lines. Creates the file if it does not exist.
 // Returns false if the file cannot be written.
 bool saveOffsetToConfig(const std::string& path, const Transform& offset,
                         bool hmd = false);
+// a48: same for the separated chat log
+// (chat_offset_* / chat_hmd_offset_* keys).
+bool saveChatOffsetToConfig(const std::string& path,
+                            const Transform& offset, bool hmd);
 
 // Persist dashboard-editable settings (adapter, hand, panel width,
 // wrist panel visibility) the same way, preserving other lines.

@@ -466,6 +466,13 @@ namespace {
 constexpr int kMargin = 16;
 constexpr int kArrowRowH = 36;  // expand/collapse arrow row
 constexpr int kBottomPad = 10;  // below text (no arrow)
+// a48: separated log extras. Avatar column at the left of
+// the bubbles; grab bar reserved under them.
+constexpr int kAvatarColW = 112;
+constexpr int kGrabBarReserveH = 44;  // 34 bar + 10 gap
+int bubbleLeft(const ChatPopupView& v) {
+    return kMargin + (v.showAvatar ? kAvatarColW : 0);
+}
 
 }  // namespace
 
@@ -479,7 +486,7 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
     const ChatFontMetrics fm = chatFontMetrics(v.fontSize);
     const int texW = chatPopupTextureWidth(v.popupSize);
     const int texH = chatPopupTextureHeight(v.popupSize);
-    const int bubbleW = texW - 2 * kMargin;
+    const int bubbleW = texW - bubbleLeft(v) - kMargin;
     const int textW = bubbleW - 40;
     // a43: at Medium/Large an expanded bubble holds fewer
     // lines before it would grow past the top of the strip
@@ -492,7 +499,7 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
         std::max(kChatCollapsedLines + 1,
                  (texH - 12 - fm.headerHeight - kArrowRowH) /
                      fm.lineHeight));
-    int bottom = texH - 8;
+    int bottom = texH - 8 - (v.showGrabBar ? kGrabBarReserveH : 0);
     for (int idx = (int)v.entries.size() - 1; idx >= 0; --idx) {
         const ChatPopupEntry& e = v.entries[idx];
         std::vector<std::string> full =
@@ -511,7 +518,7 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
         } else {
             b.lines = full;
         }
-        b.x = kMargin;
+        b.x = bubbleLeft(v);
         b.w = bubbleW;
         b.h = fm.headerHeight + (int)b.lines.size() * fm.lineHeight +
               (b.expandable ? kArrowRowH : kBottomPad);
@@ -536,6 +543,36 @@ int ChatPopupPanel::hitTestArrow(const ChatPopupView& view, int x,
     for (const ChatBubbleLayout& b : chatPopupLayout(view))
         if (b.arrowContains(x, y)) return b.entryIndex;
     return -1;
+}
+
+Panel::Rect ChatPopupPanel::grabBarRect(const ChatPopupView& view) {
+    if (!view.showGrabBar) return {0, 0, 0, 0};
+    int texW = chatPopupTextureWidth(view.popupSize);
+    int texH = chatPopupTextureHeight(view.popupSize);
+    int left = bubbleLeft(view);
+    return {left, texH - 42, texW - left - kMargin, 34};
+}
+
+bool ChatPopupPanel::hitTestGrabBar(const ChatPopupView& view,
+                                    int x, int y) {
+    return grabBarRect(view).contains(x, y);
+}
+
+int ChatLogPopups::expandAllCollapsed(const ChatPopupView& view) {
+    // Layout decides which visible entries are actually
+    // collapsed (wrap past 3 lines); expand exactly those.
+    ChatPopupView v = view;
+    v.entries = entries_;
+    int expanded = 0;
+    for (const ChatBubbleLayout& b : chatPopupLayout(v)) {
+        if (b.expandable && !b.expanded &&
+            b.entryIndex >= 0 &&
+            b.entryIndex < (int)entries_.size()) {
+            entries_[b.entryIndex].expanded = true;
+            ++expanded;
+        }
+    }
+    return expanded;
 }
 
 bool ChatPopupPanel::render(const ChatPopupView& v) {
@@ -573,7 +610,9 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
     key.reserve(256);
     key += std::to_string((int)v.fontSize) + "/" +
            std::to_string((int)v.popupSize) + "/" +
-           std::to_string((int)v.language) + ";";
+           std::to_string((int)v.language) + "/" +
+           (v.showGrabBar ? "G" : "-") +
+           (v.showAvatar ? "A" : "-") + ";";
     for (const ChatPopupEntry& e : v.entries) {
         key += e.role;
         key += e.expanded ? 'E' : 'C';
@@ -799,6 +838,34 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
     }
     lastBubbles_ = std::move(newLast);
     animating_ = moving && !snap;
+
+    // a48: separated-log avatar at the left of the bubbles
+    // (aligned with the newest bubble, or low in the strip
+    // when nothing is showing yet so the setting is visible
+    // while positioning). Generic mark until fetched.
+    if (v.showAvatar) {
+        int cy = height_ - 96 - (v.showGrabBar ? kGrabBarReserveH : 0);
+        if (!layouts.empty()) {
+            const ChatBubbleLayout& newest = layouts.back();
+            cy = newest.y + newest.h / 2;
+        }
+        cy = std::clamp(cy, 64, height_ - 64);
+        drawMuseIcon(c, kMargin + kAvatarColW / 2, cy, 48, v.avatar);
+    }
+    // a48: separated-log grab bar (hand following only).
+    if (v.showGrabBar) {
+        Panel::Rect g = grabBarRect(v);
+        c.roundedRect(g.x, g.y, g.w, g.h, 16,
+                      v.grabbing ? kAccent : Color{23, 32, 48, 238});
+        Color dot = v.grabbing ? kBg : kMutedText;
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 3; ++col)
+                c.circle(g.x + 24 + col * 14, g.y + 12 + row * 11,
+                         3, dot);
+        c.textCentered(g.x + g.w / 2 + 24, g.y + g.h / 2 - 7,
+                       v.grabbing ? ui.grabMoving : ui.grabHint, 2,
+                       v.grabbing ? kBg : kMutedText);
+    }
 
     if (hasFrame_ &&
         std::memcmp(scratch_.data(), pixels_.data(), pixels_.size()) == 0)

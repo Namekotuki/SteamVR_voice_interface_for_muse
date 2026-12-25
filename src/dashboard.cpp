@@ -65,6 +65,23 @@ Rect chatFontLargeRect() { return {344, 344, 148, 44}; }
 Rect chatPopupSmallRect() { return {32, 424, 148, 44}; }
 Rect chatPopupMediumRect() { return {188, 424, 148, 44}; }
 Rect chatPopupLargeRect() { return {344, 424, 148, 44}; }
+// a48: placement mode, follow target, avatar/expand toggles.
+Rect chatDockedRect() { return {32, 488, 224, 44}; }
+Rect chatSeparatedRect() { return {268, 488, 224, 44}; }
+Rect chatFollowLeftRect() { return {32, 568, 148, 44}; }
+Rect chatFollowRightRect() { return {188, 568, 148, 44}; }
+Rect chatFollowHmdRect() { return {344, 568, 148, 44}; }
+Rect chatAvatarRect() { return {32, 628, 224, 44}; }
+Rect chatExpandButtonRect() { return {268, 628, 224, 44}; }
+// a48: separated chat position rows, right column under
+// the (shortened) preview.
+Rect chatOffsetDownRect(int row) {
+    return {642, 504 + row * 38, 44, 34};
+}
+Rect chatOffsetUpRect(int row) {
+    return {904, 504 + row * 38, 44, 34};
+}
+Rect chatResetRect() { return {524, 742, 468, 38}; }
 
 // Browser tab.
 Rect relaunchBrowserRect() { return {484, 156, 190, 44}; }
@@ -77,6 +94,7 @@ Rect autoLaunchRect() { return {32, 184, 460, 52}; }
 Rect desktopWindowRect() { return {32, 272, 460, 52}; }
 Rect updateActionRect() { return {32, 420, 460, 52}; }
 Rect openConfigFolderRect() { return {32, 508, 460, 52}; }
+Rect quitAppRect() { return {32, 596, 460, 52}; }  // a48
 
 // Truncate to at most n codepoints (never splits UTF-8).
 std::string truncChars(const std::string& s, size_t n) {
@@ -107,6 +125,11 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
     pv.keepExpanded = v.chatLogKeepExpanded;
     pv.fontSize = v.chatLogFontSize;
     pv.popupSize = v.chatLogPopupSize;  // a44
+    // a48: preview reflects separated placement extras.
+    pv.showGrabBar =
+        !v.chatLogDocked && v.chatLogFollowTarget != "hmd";
+    pv.showAvatar = !v.chatLogDocked && v.chatLogShowAvatar;
+    pv.avatar = v.avatar;
     // a47: preview uses obvious test sentences.
     if (v.language == Language::Japanese) {
         pv.entries = {
@@ -255,6 +278,26 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::ChatPopupSmall:
         case DashboardButton::ChatPopupMedium:
         case DashboardButton::ChatPopupLarge:
+        case DashboardButton::ChatDocked:
+        case DashboardButton::ChatSeparated:
+        case DashboardButton::ChatFollowLeft:
+        case DashboardButton::ChatFollowRight:
+        case DashboardButton::ChatFollowHmd:
+        case DashboardButton::ToggleChatAvatar:
+        case DashboardButton::ToggleChatExpandButton:
+        case DashboardButton::ChatOffsetXDown:
+        case DashboardButton::ChatOffsetXUp:
+        case DashboardButton::ChatOffsetYDown:
+        case DashboardButton::ChatOffsetYUp:
+        case DashboardButton::ChatOffsetZDown:
+        case DashboardButton::ChatOffsetZUp:
+        case DashboardButton::ChatOffsetPitchDown:
+        case DashboardButton::ChatOffsetPitchUp:
+        case DashboardButton::ChatOffsetYawDown:
+        case DashboardButton::ChatOffsetYawUp:
+        case DashboardButton::ChatOffsetRollDown:
+        case DashboardButton::ChatOffsetRollUp:
+        case DashboardButton::ResetChatPlacement:
             return SettingsTab::ChatLog;
         case DashboardButton::TabBrowser:
         case DashboardButton::RelaunchBrowser:
@@ -267,6 +310,7 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::ToggleDesktopWindow:
         case DashboardButton::UpdateAction:
         case DashboardButton::OpenConfigFolder:
+        case DashboardButton::QuitApp:
             return SettingsTab::Other;
         case DashboardButton::None:
             return SettingsTab::Call;
@@ -364,6 +408,46 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
         case DashboardButton::UpdateAction: return updateActionRect();
         case DashboardButton::OpenConfigFolder:
             return openConfigFolderRect();
+        case DashboardButton::QuitApp: return quitAppRect();
+        case DashboardButton::ChatDocked: return chatDockedRect();
+        case DashboardButton::ChatSeparated:
+            return chatSeparatedRect();
+        case DashboardButton::ChatFollowLeft:
+            return chatFollowLeftRect();
+        case DashboardButton::ChatFollowRight:
+            return chatFollowRightRect();
+        case DashboardButton::ChatFollowHmd:
+            return chatFollowHmdRect();
+        case DashboardButton::ToggleChatAvatar:
+            return chatAvatarRect();
+        case DashboardButton::ToggleChatExpandButton:
+            return chatExpandButtonRect();
+        case DashboardButton::ChatOffsetXDown:
+            return chatOffsetDownRect(0);
+        case DashboardButton::ChatOffsetXUp:
+            return chatOffsetUpRect(0);
+        case DashboardButton::ChatOffsetYDown:
+            return chatOffsetDownRect(1);
+        case DashboardButton::ChatOffsetYUp:
+            return chatOffsetUpRect(1);
+        case DashboardButton::ChatOffsetZDown:
+            return chatOffsetDownRect(2);
+        case DashboardButton::ChatOffsetZUp:
+            return chatOffsetUpRect(2);
+        case DashboardButton::ChatOffsetPitchDown:
+            return chatOffsetDownRect(3);
+        case DashboardButton::ChatOffsetPitchUp:
+            return chatOffsetUpRect(3);
+        case DashboardButton::ChatOffsetYawDown:
+            return chatOffsetDownRect(4);
+        case DashboardButton::ChatOffsetYawUp:
+            return chatOffsetUpRect(4);
+        case DashboardButton::ChatOffsetRollDown:
+            return chatOffsetDownRect(5);
+        case DashboardButton::ChatOffsetRollUp:
+            return chatOffsetUpRect(5);
+        case DashboardButton::ResetChatPlacement:
+            return chatResetRect();
         case DashboardButton::None: break;
     }
     return {0, 0, 0, 0};
@@ -419,6 +503,27 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
         DashboardButton::ToggleDesktopWindow,
         DashboardButton::UpdateAction,
         DashboardButton::OpenConfigFolder,
+        DashboardButton::QuitApp,
+        DashboardButton::ChatDocked,
+        DashboardButton::ChatSeparated,
+        DashboardButton::ChatFollowLeft,
+        DashboardButton::ChatFollowRight,
+        DashboardButton::ChatFollowHmd,
+        DashboardButton::ToggleChatAvatar,
+        DashboardButton::ToggleChatExpandButton,
+        DashboardButton::ChatOffsetXDown,
+        DashboardButton::ChatOffsetXUp,
+        DashboardButton::ChatOffsetYDown,
+        DashboardButton::ChatOffsetYUp,
+        DashboardButton::ChatOffsetZDown,
+        DashboardButton::ChatOffsetZUp,
+        DashboardButton::ChatOffsetPitchDown,
+        DashboardButton::ChatOffsetPitchUp,
+        DashboardButton::ChatOffsetYawDown,
+        DashboardButton::ChatOffsetYawUp,
+        DashboardButton::ChatOffsetRollDown,
+        DashboardButton::ChatOffsetRollUp,
+        DashboardButton::ResetChatPlacement,
     };
     for (DashboardButton b : all) {
         bool isTabButton = b >= DashboardButton::TabCall &&
@@ -439,6 +544,17 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
                 !ctx.windowsBrowserKinds)
                 continue;
         }
+        // a48: separated-only chat rows are hidden (and
+        // unhittable) while docked.
+        if (!ctx.chatSeparated &&
+            (b == DashboardButton::ChatFollowLeft ||
+             b == DashboardButton::ChatFollowRight ||
+             b == DashboardButton::ChatFollowHmd ||
+             b == DashboardButton::ToggleChatAvatar ||
+             b == DashboardButton::ResetChatPlacement ||
+             (b >= DashboardButton::ChatOffsetXDown &&
+              b <= DashboardButton::ChatOffsetRollUp)))
+            continue;
         if (rectFor(b).contains(x, y)) return b;
     }
     return DashboardButton::None;
@@ -921,15 +1037,83 @@ bool DashboardPanel::render(const DashboardView& v) {
                v.chatLogPopupSize == ChatLogPopupSize::Large,
                kButton, 2);
 
-        line(32, 492,
+        // a48: placement mode + separated-only rows.
+        sectionLabel(32, 468, ui.chatPlacement);
+        button(DashboardButton::ChatDocked, ui.chatDocked,
+               v.chatLogDocked, kButton, 2);
+        button(DashboardButton::ChatSeparated, ui.chatSeparated,
+               !v.chatLogDocked, kButton, 2);
+        if (!v.chatLogDocked) {
+            sectionLabel(32, 548, ui.chatFollow);
+            button(DashboardButton::ChatFollowLeft, ui.left,
+                   v.chatLogFollowTarget == "left", kButton, 2);
+            button(DashboardButton::ChatFollowRight, ui.right,
+                   v.chatLogFollowTarget == "right", kButton, 2);
+            button(DashboardButton::ChatFollowHmd, ui.hmd,
+                   v.chatLogFollowTarget == "hmd", kButton, 2);
+            button(DashboardButton::ToggleChatAvatar,
+                   v.chatLogShowAvatar ? ui.chatAvatarOn
+                                       : ui.chatAvatarOff,
+                   v.chatLogShowAvatar, kButton, 2);
+        }
+        button(DashboardButton::ToggleChatExpandButton,
+               v.chatLogExpandButton ? ui.chatExpandButtonOn
+                                     : ui.chatExpandButtonOff,
+               v.chatLogExpandButton, kButton, 2);
+        line(32, 692,
              ja ? "プレビューはテスト文章です"
                 : "PREVIEW USES TEST TEXT",
              kMutedText);
         if (!v.chatDiag.empty())
-            line(32, 520, truncChars(v.chatDiag, 29), kMutedText);
+            line(32, 720, truncChars(v.chatDiag, 29), kMutedText);
+        line(32, 748,
+             ja ? "全文表示はコントローラーのボタンでも可能"
+                : "EXPAND: CONTROLLER BUTTON TOO",
+             kMutedText);
 
-        int y = infoBox(524, 164, 468, 540, ui.chatPreview);
-        drawChatLogPreview(c, v, 548, y, 420, 164 + 540 - y - 16);
+        int y = infoBox(524, 164, 468, 300, ui.chatPreview);
+        drawChatLogPreview(c, v, 548, y, 420, 164 + 300 - y - 16);
+        if (!v.chatLogDocked) {
+            sectionLabel(524, 484, ui.sectionChatPosition);
+            const char* labels[6] = {ui.offsetX, ui.offsetY,
+                                     ui.offsetZ, ui.offsetPitch,
+                                     ui.offsetYaw, ui.offsetRoll};
+            const DashboardButton downs[6] = {
+                DashboardButton::ChatOffsetXDown,
+                DashboardButton::ChatOffsetYDown,
+                DashboardButton::ChatOffsetZDown,
+                DashboardButton::ChatOffsetPitchDown,
+                DashboardButton::ChatOffsetYawDown,
+                DashboardButton::ChatOffsetRollDown};
+            const DashboardButton ups[6] = {
+                DashboardButton::ChatOffsetXUp,
+                DashboardButton::ChatOffsetYUp,
+                DashboardButton::ChatOffsetZUp,
+                DashboardButton::ChatOffsetPitchUp,
+                DashboardButton::ChatOffsetYawUp,
+                DashboardButton::ChatOffsetRollUp};
+            Vec3 euler =
+                panelOffsetEulerDegrees(v.chatOffset.rotation);
+            const float values[6] = {
+                v.chatOffset.position.x * 100.0f,
+                v.chatOffset.position.y * 100.0f,
+                v.chatOffset.position.z * 100.0f,
+                euler.x, euler.y, euler.z};
+            for (int i = 0; i < 6; ++i) {
+                int ry = 504 + i * 38;
+                line(524, ry + 10, labels[i], kMutedText);
+                button(downs[i], "-", false, kButton, 2);
+                button(ups[i], "+", false, kButton, 2);
+                char buf[32];
+                std::snprintf(buf, sizeof(buf),
+                              i < 3 ? "%+.0f cm" : "%+.0f",
+                              (double)values[i]);
+                valueBox({694, ry, 202, 34}, buf);
+            }
+            button(DashboardButton::ResetChatPlacement,
+                   ui.chatResetPos, v.chatOffsetCustomized,
+                   kButton, 2);
+        }
     } else if (v.tab == SettingsTab::Browser) {
         bool webAdapter =
             v.adapter == "browser" || v.adapter == "embedded";
@@ -1014,6 +1198,11 @@ bool DashboardPanel::render(const DashboardView& v) {
         sectionLabel(32, 488, ui.sectionConfigFile);
         button(DashboardButton::OpenConfigFolder, ui.openConfigFolder,
                false, kButton, 2);
+
+        // a48: full exit (hiding the desktop window only
+        // hides it; this ends the task).
+        button(DashboardButton::QuitApp, ui.quitApp, false,
+               kDanger, 2);
 
         int y = infoBox(524, 164, 468, 170, ui.infoVersion);
         auto infoRow = [&](int yy, const char* label,

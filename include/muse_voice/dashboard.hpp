@@ -127,7 +127,29 @@ enum class DashboardButton {
                             // own window <-> back into the tab
     OpenDesktopSettings,  // Browser tab placeholder (VR): show
                           // the desktop settings window
-    OpenConfigFolder      // Other tab: reveal the config file
+    OpenConfigFolder,     // Other tab: reveal the config file
+    QuitApp,              // a48 Other tab: exit the app fully
+    // a48: chat-log placement (Chat Log tab).
+    ChatDocked,
+    ChatSeparated,
+    ChatFollowLeft,
+    ChatFollowRight,
+    ChatFollowHmd,
+    ToggleChatAvatar,       // avatar beside separated log
+    ToggleChatExpandButton, // controller full-text action
+    ChatOffsetXDown,
+    ChatOffsetXUp,
+    ChatOffsetYDown,
+    ChatOffsetYUp,
+    ChatOffsetZDown,
+    ChatOffsetZUp,
+    ChatOffsetPitchDown,
+    ChatOffsetPitchUp,
+    ChatOffsetYawDown,
+    ChatOffsetYawUp,
+    ChatOffsetRollDown,
+    ChatOffsetRollUp,
+    ResetChatPlacement
 };
 
 // Live view of whether controller-button input reaches the app.
@@ -231,6 +253,13 @@ struct DashboardView {
     bool chatLogKeepExpanded = true;  // a26
     ChatLogFontSize chatLogFontSize = ChatLogFontSize::Small;  // a43
     ChatLogPopupSize chatLogPopupSize = ChatLogPopupSize::Medium;  // a44
+    // a48: chat-log placement + separated offset.
+    bool chatLogDocked = true;
+    std::string chatLogFollowTarget = "left";
+    bool chatLogShowAvatar = false;
+    bool chatLogExpandButton = true;
+    Transform chatOffset = Transform::identity();
+    bool chatOffsetCustomized = false;
     float laserPitchDegrees = -40.0f;  // a41
     float laserYawDegrees = 0.0f;      // a41
     std::string chatDiag;  // "CHAT: 3 MSG (DOM)" etc.
@@ -276,6 +305,10 @@ public:
     struct HitContext {
         SettingsTab tab = SettingsTab::Call;
         bool browserKindVisible = true;
+        // a48: separated-only chat rows (follow target,
+        // avatar toggle, position) exist only when the log
+        // is separated; docked hides them.
+        bool chatSeparated = false;
 #ifdef _WIN32
         bool windowsBrowserKinds = true;
 #else

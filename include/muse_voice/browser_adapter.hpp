@@ -122,6 +122,10 @@ struct BrowserConfig {
     // a call UI is up, never during login wait.
     std::string chatSelector;
     bool detectChat = true;  // browser_detect_chat
+    // a48: element that means "Muse is typing / generating"
+    // when set (exact); empty = heuristics. No positive
+    // evidence = standby, never thinking by default.
+    std::string thinkingSelector;
     // Comma-separated lowercase substrings matched against button
     // aria-label / title / text (case-insensitive).
     // a13: wider pattern sets. The in-call mute control is an icon
@@ -204,6 +208,9 @@ struct BrowserStatus {
     // ("selector" | "talk-to" | "title" | ""), for the UI/logs.
     std::string museName;
     std::string museNameSource;
+    // a48: page shows a typing/generating indicator.
+    bool thinking = false;
+    std::string thinkingDiag;  // signal name, no page text
     // a24: fetched avatar image (null until fetched / on
     // failure), where the candidate came from, and a short
     // diagnostics line. The image URL itself is deliberately
@@ -278,6 +285,9 @@ struct BrowserPageState {
     // exist). Code only, never page text. The embedded
     // adapter auto-reloads on this (bounded, never in a call).
     std::string pageError;
+    // a48: typing/generating evidence (see BrowserStatus).
+    bool thinking = false;
+    std::string thinkingDiag;
 };
 
 // a13 PTT mute gate (pure, unit-tested): tracks the mic state the
@@ -394,6 +404,12 @@ bool avatarFetchDue(const std::string& wantedUrl,
                     const std::string& fetchedUrl,
                     const std::string& triedUrl, int attempts,
                     int secondsSinceLastTry);
+// a48: seconds to wait before retry attempt N+1 for a
+// still-missing avatar. Quick at first, then a long
+// interval forever: the candidate often only appears (or
+// becomes fetchable) once more of the page renders, so
+// giving up after a few tries left the generic mark up.
+int avatarRetryDelaySeconds(int attempts);
 // Effective state-probe interval (seconds), clamped to sane ranges.
 // Login wait never polls faster than 5s, whatever the config says:
 // the whole point is to leave the sign-in form alone.
@@ -462,6 +478,9 @@ public:
     }
     AvatarImagePtr museAvatar() const override {
         return status().avatar;
+    }
+    bool museThinking() const override {
+        return status().thinking;
     }
     std::string avatarDiag() const override {
         return status().avatarDiag;

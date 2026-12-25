@@ -35,6 +35,7 @@ struct DesktopSettingsWindow::Impl {
         ctx.tab = v.tab;
         ctx.browserKindVisible = v.adapter == "browser";
         ctx.windowsBrowserKinds = v.windowsBrowserKinds;
+        ctx.chatSeparated = !v.chatLogDocked;  // a48
         return ctx;
     }
 

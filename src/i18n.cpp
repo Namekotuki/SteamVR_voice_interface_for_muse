@@ -90,6 +90,13 @@ const UiStrings& uiStrings(Language lang) {
         "- STUCK? SHARE THE LOG FOR HELP",
         "PANEL POSITION (MOVE CM / ROTATE DEG)",
         "X", "Y", "Z", "PITCH", "YAW", "ROLL",
+        "QUIT APP", "MIC INPUT", "MUTED", "STANDBY", "IN CALL",
+        "CHAT LOG PLACEMENT", "DOCKED", "SEPARATED",
+        "CHAT LOG FOLLOWS",
+        "AVATAR BESIDE LOG: ON", "AVATAR BESIDE LOG: OFF",
+        "EXPAND BUTTON: ON", "EXPAND BUTTON: OFF",
+        "CHAT LOG POSITION (MOVE CM / ROTATE DEG)",
+        "RESET CHAT LOG POSITION",
     };
     static const UiStrings ja = {
         "SteamVR音声インターフェース", "Muse用SteamVR音声",
@@ -170,6 +177,14 @@ const UiStrings& uiStrings(Language lang) {
         "パネル位置の調整（移動cm・回転度）",
         "X（左右）", "Y（上下）", "Z（前後）",
         "ピッチ", "ヨー", "ロール",
+        "アプリを終了する", "音声入力中", "ミュート中",
+        "待機中", "通話中",
+        "チャットログの表示方法", "パネルにドッキング", "分離",
+        "チャットログの追従先",
+        "左隣にアバター表示：ON", "左隣にアバター表示：OFF",
+        "全文表示ボタン：ON", "全文表示ボタン：OFF",
+        "チャットログ位置の調整（移動cm・回転度）",
+        "チャットログ位置をリセット",
     };
     return lang == Language::Japanese ? ja : en;
 }
@@ -189,26 +204,27 @@ const char* statusText(Language lang, Status s) {
 }
 
 std::string subtitleText(Language lang, Status s, bool conversationActive,
-                         const std::string& museName, TalkMode talkMode) {
+                         const std::string& museName, TalkMode talkMode,
+                         bool thinking) {
     // a39: the wrist-panel centre line shows state only, in a
     // small fixed vocabulary the user asked for:
     //   待機中 / <name>が思考中 / <name>が発言中 /
     //   あなたが発言中 / ミュート中
-    // (It used to be replaced by the live caption -- the
-    // longest aria-live text on the page -- which surfaced
-    // unrelated sentences.) Talk mode no longer changes the
-    // wording; the talk button itself says hold/tap.
+    // a48: "thinking" needs positive page evidence (typing /
+    // generating indicator). An open call by itself is
+    // standby: before a48 every in-call idle moment read as
+    // thinking, even with nothing being prepared.
     (void)talkMode;
+    (void)conversationActive;
     std::string name = museName.empty() ? "MUSE" : museName;
     if (lang == Language::Japanese) {
         switch (s) {
             case Status::Muted: return "ミュート中";
             case Status::Speaking: return name + "が発言中";
             case Status::Listening: return "あなたが発言中";
-            case Status::InCall: return name + "が思考中";
+            case Status::InCall:
             case Status::Idle:
-                return conversationActive ? name + "が思考中"
-                                          : "待機中";
+                return thinking ? name + "が思考中" : "待機中";
         }
         return "待機中";
     }
@@ -216,10 +232,9 @@ std::string subtitleText(Language lang, Status s, bool conversationActive,
         case Status::Muted: return "MUTED";
         case Status::Speaking: return name + " IS SPEAKING";
         case Status::Listening: return "YOU ARE SPEAKING";
-        case Status::InCall: return name + " IS THINKING";
+        case Status::InCall:
         case Status::Idle:
-            return conversationActive ? name + " IS THINKING"
-                                      : "STANDBY";
+            return thinking ? name + " IS THINKING" : "STANDBY";
     }
     return "STANDBY";
 }

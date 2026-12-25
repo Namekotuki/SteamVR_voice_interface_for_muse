@@ -3,7 +3,9 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "muse_voice/avatar.hpp"
 #include "muse_voice/i18n.hpp"
+#include "muse_voice/panel.hpp"  // Panel::Rect (grab bar, a48)
 
 namespace muse_voice {
 
@@ -130,6 +132,13 @@ public:
             entries_[index].updatedAt = now;
         return true;
     }
+    // a48: expand every currently visible collapsed entry
+    // (controller-button full text, for HMD following where
+    // the arrow cannot be clicked). Only entries that
+    // actually wrap past the collapsed lines are touched,
+    // so short entries are not pinned forever. Defined
+    // after ChatPopupView below; returns how many expanded.
+    int expandAllCollapsed(const struct ChatPopupView& view);
 
     // Feed the latest message snapshot. Returns true when the
     // visible popups changed (new/updated entry). While
@@ -180,6 +189,14 @@ struct ChatPopupView {
     int hoverEntry = -1;       // a26: entry whose arrow is aimed at
     ChatLogFontSize fontSize = ChatLogFontSize::Small;  // a43
     ChatLogPopupSize popupSize = ChatLogPopupSize::Medium;  // a44
+    // a48: separated chat log. showGrabBar draws the drag
+    // bar under the bubbles (separated + hand following);
+    // showAvatar draws the Muse avatar at the left of the
+    // bubbles (separated only, either follow target).
+    bool showGrabBar = false;
+    bool grabbing = false;
+    bool showAvatar = false;
+    AvatarImagePtr avatar;
 };
 
 // a26: bubble layout shared by rendering, arrow hit-testing
@@ -228,6 +245,11 @@ public:
     // Entry index whose expand/collapse arrow contains the
     // point (popup pixel coords, origin top-left), or -1.
     static int hitTestArrow(const ChatPopupView& view, int x, int y);
+    // a48: separated-log grab bar rect (zero when hidden)
+    // and its hit test, in popup pixel coordinates.
+    static Panel::Rect grabBarRect(const ChatPopupView& view);
+    static bool hitTestGrabBar(const ChatPopupView& view, int x,
+                               int y);
 
     ChatPopupPanel()
         : pixels_(kWidth * kHeight * 4, 0),

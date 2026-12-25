@@ -103,6 +103,7 @@ std::string buildBrowserActionJs(const std::string& action,
           ",avatar:" + jsonEscape(cfg.avatarSelector) +
           ",detectAvatar:" + (cfg.detectAvatar ? "true" : "false") +
           ",chat:" + jsonEscape(cfg.chatSelector) +
+          ",thinking:" + jsonEscape(cfg.thinkingSelector) +
           ",detectChat:" + (cfg.detectChat ? "true" : "false") +
           ",login:" + jsonEscape(cfg.loginSelector) + "};";
     js += "var PAT={start:" + jsStringArray(cfg.startPatterns) +
@@ -602,6 +603,14 @@ function museName(){
       name=name.replace(/\s+(now|voice|chat|call)$/i,'');
       name=cleanName(name);
       if(name&&name.split(' ').length<=3) return [name,'talk-to'];
+    }
+    // a48: Japanese call labels ("<name>と通話" etc.) --
+    // the English-only patterns never matched a Japanese
+    // page, so the name stayed MUSE there.
+    var jm=l.match(/^(.{1,24}?)(?:と通話|と話す|に話しかける|と会話)$/);
+    if(jm){
+      var jname=cleanName(jm[1]);
+      if(jname) return [jname,'talk-to'];
     }
   }
   var title=(document.title||'').replace(/\s+/g,' ').trim();
@@ -1126,6 +1135,76 @@ function pageError(start,end,mute,unmute){
   }catch(e){}
   return '';
 }
+function thinkingInfo(){
+  // a48: positive evidence that Muse is typing /
+  // generating, for the panel's "thinking" line. Before
+  // a48 an open call alone counted as thinking, so the
+  // panel said so even while nothing was being prepared;
+  // now no evidence means standby. Signals, strongest
+  // first; returns [bool, signal-name] (never page text):
+  //   selector   browser_thinking_selector matches visible
+  //   stop       a "stop generating" style control
+  //   aria-busy  a visible aria-busy=true region
+  //   status     role=status/progressbar with typing text
+  //   class      typing/thinking/generating class/testid
+  //   text       a small element saying 考え中/入力中/...
+  // Chat message bodies are excluded (a message merely
+  // mentioning 入力中 must not count): candidates must be
+  // small, and text matches must be nearly the whole text.
+  try{
+    function vis(el){
+      if(!el||!el.getClientRects||!el.getClientRects().length)
+        return false;
+      var r=el.getBoundingClientRect();
+      return r.width>0&&r.height>0&&r.width<=900&&r.height<=300;
+    }
+    if(SEL.thinking){
+      var sel=document.querySelector(SEL.thinking);
+      if(vis(sel)) return [true,'selector'];
+      return [false,'selector-empty'];
+    }
+    var bs=buttons();
+    for(var i=0;i<bs.length;i++){
+      var l=label(bs[i]);
+      if(/^(stop generating|stop response|stop|生成を停止|回答を停止|停止)$/.test(l)&&
+         /(generat|response|生成|回答)/.test(l))
+        return [true,'stop'];
+    }
+    var busy=document.querySelectorAll('[aria-busy="true"]');
+    for(var b=0;b<busy.length&&b<20;b++)
+      if(vis(busy[b])) return [true,'aria-busy'];
+    var words=/(typing|thinking|generating|考え中|考えています|入力中|生成中|作成中|応答中)/;
+    var cand=document.querySelectorAll(
+      '[role="status"],[role="progressbar"],'+
+      '[class*="typing" i],[class*="thinking" i],'+
+      '[class*="generating" i],[data-testid*="typing" i],'+
+      '[data-testid*="thinking" i],[data-testid*="generating" i]');
+    for(var c=0;c<cand.length&&c<60;c++){
+      var el=cand[c];
+      if(!vis(el)) continue;
+      var hint=((el.className||'')+' '+
+        (el.getAttribute&&el.getAttribute('data-testid')||'')+' '+
+        (el.getAttribute&&el.getAttribute('aria-label')||''))
+        .toLowerCase();
+      var txt=(el.textContent||'').replace(/\s+/g,' ').trim();
+      if(words.test(hint)) return [true,'class'];
+      if(txt.length<=40&&words.test(txt.toLowerCase()))
+        return [true,'status'];
+    }
+    // Small standalone labels ("考え中…" pill etc.).
+    var small=document.querySelectorAll(
+      'span,div,p,[aria-live]');
+    for(var k=0;k<small.length&&k<400;k++){
+      var se=small[k];
+      if(se.children&&se.children.length>2) continue;
+      var st=(se.textContent||'').replace(/\s+/g,' ').trim();
+      if(st.length<3||st.length>24) continue;
+      if(/^(考え中|考えています|入力中|生成中|作成中|応答中|typing|thinking|generating)[.…]*$/i.test(st)&&vis(se))
+        return [true,'text'];
+    }
+  }catch(e){}
+  return [false,''];
+}
 function state(detail){
   var start=find('start'),end=find('end'),
       mute=find('mute'),unmute=find('unmute');
@@ -1151,6 +1230,8 @@ function state(detail){
   try{ mn=museName(); }catch(e){}
   try{ av=avatarCandidate(); }catch(e){}
   try{ ch=inCall?chatMessages():[[],'','']; }catch(e){}
+  var th=[false,''];
+  try{ th=thinkingInfo(); }catch(e){}
   return JSON.stringify({
     ok:true,detail:detail||'',loginLikely:false,
     inCall:inCall,mutedKnown:mutedKnown,muted:muted,
@@ -1170,6 +1251,7 @@ function state(detail){
     audioDiag:audioDiag(inCall),
     outputMutedKnown:!!om,outputMuted:om?om.muted:false,
     outputMuteLabel:om?om.label.slice(0,60):'',
+    thinking:th[0],thinkingDiag:th[1],
     pageError:pageError(start,end,mute,unmute)});
 }
 // Login wait: report and get out of the way. Never scan, never
@@ -1255,6 +1337,8 @@ bool parseBrowserPageState(const std::string& json,
     out.outputMuted = root["outputMuted"].asBool(false);
     out.outputMuteLabel = root["outputMuteLabel"].asString();
     out.pageError = root["pageError"].asString();
+    out.thinking = root["thinking"].asBool(false);
+    out.thinkingDiag = root["thinkingDiag"].asString();
     const Json& chat = root["chat"];
     if (chat.isArray()) {
         for (const Json& m : chat.array) {
@@ -1346,11 +1430,19 @@ bool avatarFetchDue(const std::string& wantedUrl,
     if (wantedUrl.empty()) return false;
     if (wantedUrl == fetchedUrl) return false;  // already have it
     if (wantedUrl != triedUrl) return true;     // new candidate
-    // Same candidate failed before: a few spaced retries (the
-    // image may still have been loading), then stop until the
-    // URL changes so a CORS-blocked avatar cannot spin.
-    if (attempts >= 3) return false;
-    return secondsSinceLastTry >= 20;
+    // Same candidate failed before: spaced retries, forever
+    // (a48). The old cap (3 tries, then stop until the URL
+    // changed) left the generic mark up for the whole
+    // session when the first fetches raced page rendering;
+    // the long-interval retry cannot spin the page.
+    return secondsSinceLastTry >= avatarRetryDelaySeconds(attempts);
+}
+
+int avatarRetryDelaySeconds(int attempts) {
+    if (attempts <= 0) return 0;
+    if (attempts == 1) return 20;
+    if (attempts == 2) return 60;
+    return 120;
 }
 
 int browserPollIntervalSeconds(const BrowserConfig& cfg,
@@ -2591,6 +2683,8 @@ void BrowserAdapter::workerMain() {
         }
         if (!page.museName.empty()) {
             st.museName = page.museName;
+            st.thinking = page.thinking;
+            st.thinkingDiag = page.thinkingDiag;
             st.museNameSource = page.museNameSource;
         }
         // a24: avatar candidate from the probe. A changed URL

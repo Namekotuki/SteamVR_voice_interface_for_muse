@@ -178,8 +178,16 @@ static void testTalkToggleMode() {
     // a39: centre line is state only, fixed vocabulary.
     CHECK(subtitleText(Language::Japanese, Status::Idle, false,
                        "MUSE") == "待機中");
+    // a48: an open call alone is standby; thinking needs
+    // positive page evidence.
     CHECK(subtitleText(Language::Japanese, Status::InCall, true,
-                       "MUSE") == "MUSEが思考中");
+                       "MUSE") == "待機中");
+    CHECK(subtitleText(Language::Japanese, Status::InCall, true,
+                       "MUSE", TalkMode::Hold, true) ==
+          "MUSEが思考中");
+    CHECK(subtitleText(Language::English, Status::InCall, true,
+                       "MUSE", TalkMode::Hold, true) ==
+          "MUSE IS THINKING");
     CHECK(subtitleText(Language::Japanese, Status::Listening, true,
                        "MUSE") == "あなたが発言中");
     CHECK(subtitleText(Language::Japanese, Status::Speaking, true,
@@ -2803,14 +2811,17 @@ static void testAvatar() {
         "{\"ok\":true,\"w\":8,\"h\":8,\"rgba\":\"aGVsbG8=\"}", img,
         &why));  // size mismatch
 
-    // Fetch policy: new URL fetches, same URL retries a few
-    // spaced times then stops, fetched URL never refetches.
+    // Fetch policy: new URL fetches, same URL retries at
+    // growing intervals forever (a48), fetched URL never
+    // refetches.
     CHECK(avatarFetchDue("u1", "", "", 0, 0));
     CHECK(!avatarFetchDue("", "", "", 0, 999));
     CHECK(!avatarFetchDue("u1", "u1", "u1", 1, 999));
     CHECK(!avatarFetchDue("u1", "", "u1", 1, 5));
     CHECK(avatarFetchDue("u1", "", "u1", 1, 20));
-    CHECK(!avatarFetchDue("u1", "", "u1", 3, 999));
+    CHECK(!avatarFetchDue("u1", "", "u1", 3, 60));
+    CHECK(avatarFetchDue("u1", "", "u1", 3, 120));
+    CHECK(avatarFetchDue("u1", "", "u1", 9, 999));
     CHECK(avatarFetchDue("u2", "u1", "u1", 3, 0));  // changed
 
     // Probe JS carries avatar detection + selector; fetch JS
@@ -3625,6 +3636,139 @@ static void testChatLog() {
     CHECK(page.chatMessages[2].role.empty());
 }
 
+void testA48() {
+    // Thinking probe + parse.
+    BrowserConfig bc;
+    bc.thinkingSelector = "#typing";
+    std::string js = buildBrowserActionJs("state", bc);
+    CHECK(js.find("thinkingInfo") != std::string::npos);
+    CHECK(js.find("#typing") != std::string::npos);
+    CHECK(js.find("aria-busy") != std::string::npos);
+    BrowserPageState page;
+    CHECK(parseBrowserPageState(
+        "{\"ok\":true,\"thinking\":true,"
+        "\"thinkingDiag\":\"aria-busy\"}", page));
+    CHECK(page.thinking);
+    CHECK(page.thinkingDiag == "aria-busy");
+    CHECK(parseBrowserPageState("{\"ok\":true}", page));
+    CHECK(!page.thinking);
+
+    // Panel: HMD follow has no hit areas; wrist does.
+    CHECK(Panel::hitTest(Panel::grabRect().x + 10,
+                         Panel::grabRect().y + 10, true) ==
+          PanelButton::None);
+    CHECK(Panel::hitTest(Panel::grabRect().x + 10,
+                         Panel::grabRect().y + 10, false) ==
+          PanelButton::GrabBar);
+    Panel wrist, hmd;
+    PanelView v;
+    v.language = Language::Japanese;
+    v.museName = "テスト";
+    CHECK(wrist.render(v));
+    v.followHmd = true;
+    CHECK(hmd.render(v));
+    CHECK(wrist.data() != hmd.data());
+
+    // Dashboard: quit on Other; separated-only chat rows
+    // hidden while docked, hittable when separated.
+    CHECK(DashboardPanel::tabFor(DashboardButton::QuitApp) ==
+          SettingsTab::Other);
+    CHECK(DashboardPanel::tabFor(DashboardButton::ChatSeparated) ==
+          SettingsTab::ChatLog);
+    {
+        Panel::Rect r = DashboardPanel::rectFor(
+            DashboardButton::ToggleChatAvatar);
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::ChatLog;
+        ctx.chatSeparated = false;
+        CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                      r.y + r.h / 2, ctx) !=
+              DashboardButton::ToggleChatAvatar);
+        ctx.chatSeparated = true;
+        CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                      r.y + r.h / 2, ctx) ==
+              DashboardButton::ToggleChatAvatar);
+        Panel::Rect q =
+            DashboardPanel::rectFor(DashboardButton::QuitApp);
+        ctx.tab = SettingsTab::Other;
+        CHECK(DashboardPanel::hitTest(q.x + q.w / 2,
+                                      q.y + q.h / 2, ctx) ==
+              DashboardButton::QuitApp);
+    }
+
+    // Config: placement keys + chat offsets round-trip;
+    // old files without them keep docked defaults.
+    const char* path = "muse_voice_test_a48.cfg";
+    {
+        FILE* f = std::fopen(path, "w");
+        std::fputs("chat_log_docked = false\n"
+                   "chat_log_follow = hmd\n"
+                   "chat_log_show_avatar = true\n"
+                   "chat_log_expand_button = false\n"
+                   "browser_thinking_selector = #typing\n",
+                   f);
+        std::fclose(f);
+    }
+    Config cfg;
+    std::string err;
+    CHECK(loadConfig(path, cfg, err));
+    CHECK(!cfg.chatLogDocked);
+    CHECK(cfg.chatLogFollowTarget == "hmd");
+    CHECK(cfg.chatLogShowAvatar);
+    CHECK(!cfg.chatLogExpandButton);
+    CHECK(cfg.browser.thinkingSelector == "#typing");
+    CHECK(saveSettingsToConfig(path, cfg));
+    Transform off;
+    off.position = {0.1f, 0.2f, -0.5f};
+    CHECK(saveChatOffsetToConfig(path, off, true));
+    Config loaded;
+    CHECK(loadConfig(path, loaded, err));
+    CHECK(!loaded.chatLogDocked);
+    CHECK(loaded.hasSavedChatHmdOffset);
+    CHECK(std::fabs(loaded.savedChatHmdOffset.position.y - 0.2f) <
+          1e-5f);
+    std::remove(path);
+    CHECK(defaultConfig().chatLogDocked);
+    CHECK(defaultConfig().chatLogExpandButton);
+    CHECK(defaultChatFollowOffset(defaultConfig(), "hmd")
+              .position.z < 0);
+
+    // Expand-all: only collapsed (expandable) entries.
+    ChatLogPopups pops;
+    pops.setEnabled(true);
+    pops.setSeconds(60);
+    std::string longText;
+    for (int i = 0; i < 30; ++i) longText += "長い文章です。";
+    pops.update({}, 99.0);  // baseline
+    pops.update({{"user", "短い"}, {"muse", longText}}, 100.0);
+    CHECK(pops.entries().size() == 2);
+    ChatPopupView cv;
+    cv.now = 101.0;
+    cv.seconds = 60;
+    cv.language = Language::Japanese;
+    cv.entries = pops.entries();
+    CHECK(pops.expandAllCollapsed(cv) == 1);
+    CHECK(!pops.entries()[0].expanded);
+    CHECK(pops.entries()[1].expanded);
+    CHECK(pops.expandAllCollapsed(cv) == 0);
+
+    // Separated layout: avatar column shifts bubbles right,
+    // grab bar reserves the bottom and is hittable.
+    cv.entries = pops.entries();
+    auto plain = chatPopupLayout(cv);
+    cv.showAvatar = true;
+    cv.showGrabBar = true;
+    auto separated = chatPopupLayout(cv);
+    CHECK(!plain.empty() && !separated.empty());
+    CHECK(separated[0].x > plain[0].x);
+    Panel::Rect grab = ChatPopupPanel::grabBarRect(cv);
+    CHECK(grab.w > 0 && grab.h > 0);
+    CHECK(ChatPopupPanel::hitTestGrabBar(
+        cv, grab.x + grab.w / 2, grab.y + grab.h / 2));
+    cv.showGrabBar = false;
+    CHECK(ChatPopupPanel::grabBarRect(cv).w == 0);
+}
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -3649,6 +3793,7 @@ int main() {
     testI18n();
     testAvatar();
     testChatLog();
+    testA48();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -109,6 +109,17 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.chatLogFontSize = parseChatLogFontSize(val);
         else if (key == "chat_log_popup_size")
             cfg.chatLogPopupSize = parseChatLogPopupSize(val);
+        // a48: chat-log placement (docked / separated).
+        else if (key == "chat_log_docked")
+            cfg.chatLogDocked = (val == "true" || val == "1");
+        else if (key == "chat_log_follow") {
+            if (val == "left" || val == "right" || val == "hmd")
+                cfg.chatLogFollowTarget = val;
+        }
+        else if (key == "chat_log_show_avatar")
+            cfg.chatLogShowAvatar = (val == "true" || val == "1");
+        else if (key == "chat_log_expand_button")
+            cfg.chatLogExpandButton = (val == "true" || val == "1");
         else if (key == "adapter") cfg.adapter = val;
         // a47: legacy button input was removed; old
         // input_mode / button_input_mode lines are ignored
@@ -188,6 +199,10 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.browser.chatSelector = val;
         else if (key == "browser_detect_chat")
             cfg.browser.detectChat = (val == "true" || val == "1");
+        // a48: element that means "Muse is typing /
+        // generating" when set (exact); empty = heuristics.
+        else if (key == "browser_thinking_selector")
+            cfg.browser.thinkingSelector = val;
         else if (key == "browser_start_patterns")
             cfg.browser.startPatterns = val;
         else if (key == "browser_end_patterns")
@@ -276,11 +291,29 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         else if (key == "hmd_offset_quat_y") cfg.savedHmdOffset.rotation.y = std::stof(val);
         else if (key == "hmd_offset_quat_z") cfg.savedHmdOffset.rotation.z = std::stof(val);
         else if (key == "hmd_offset_quat_w") cfg.savedHmdOffset.rotation.w = std::stof(val);
+        else if (key == "chat_offset_pos_x") { cfg.savedChatOffset.position.x = std::stof(val); cfg.hasSavedChatOffset = true; }
+        else if (key == "chat_offset_pos_y") cfg.savedChatOffset.position.y = std::stof(val);
+        else if (key == "chat_offset_pos_z") cfg.savedChatOffset.position.z = std::stof(val);
+        else if (key == "chat_offset_quat_x") cfg.savedChatOffset.rotation.x = std::stof(val);
+        else if (key == "chat_offset_quat_y") cfg.savedChatOffset.rotation.y = std::stof(val);
+        else if (key == "chat_offset_quat_z") cfg.savedChatOffset.rotation.z = std::stof(val);
+        else if (key == "chat_offset_quat_w") cfg.savedChatOffset.rotation.w = std::stof(val);
+        else if (key == "chat_hmd_offset_pos_x") { cfg.savedChatHmdOffset.position.x = std::stof(val); cfg.hasSavedChatHmdOffset = true; }
+        else if (key == "chat_hmd_offset_pos_y") cfg.savedChatHmdOffset.position.y = std::stof(val);
+        else if (key == "chat_hmd_offset_pos_z") cfg.savedChatHmdOffset.position.z = std::stof(val);
+        else if (key == "chat_hmd_offset_quat_x") cfg.savedChatHmdOffset.rotation.x = std::stof(val);
+        else if (key == "chat_hmd_offset_quat_y") cfg.savedChatHmdOffset.rotation.y = std::stof(val);
+        else if (key == "chat_hmd_offset_quat_z") cfg.savedChatHmdOffset.rotation.z = std::stof(val);
+        else if (key == "chat_hmd_offset_quat_w") cfg.savedChatHmdOffset.rotation.w = std::stof(val);
         else logPrintf("[muse-voice][config] ignoring unknown key '%s'\n", key.c_str());
     }
     cfg.savedOffset.rotation = cfg.savedOffset.rotation.normalized();
     cfg.savedHmdOffset.rotation =
         cfg.savedHmdOffset.rotation.normalized();
+    cfg.savedChatOffset.rotation =
+        cfg.savedChatOffset.rotation.normalized();
+    cfg.savedChatHmdOffset.rotation =
+        cfg.savedChatHmdOffset.rotation.normalized();
     return true;
 }
 
@@ -307,6 +340,25 @@ Transform defaultFollowOffset(const Config& cfg,
                               const std::string& followTarget) {
     return followTarget == "hmd" ? defaultHmdOffset()
                                  : defaultWristOffset(cfg);
+}
+
+Transform defaultChatFollowOffset(const Config& cfg,
+                                  const std::string& followTarget) {
+    // The strip is anchored by its centre; bubbles stack
+    // upward from its bottom edge. Hand: above the wrist
+    // panel's default spot, same tilt. HMD: in front of
+    // the eyes, slightly above centre, tilted up.
+    Transform t;
+    if (followTarget == "hmd") {
+        float half = -20.0f * 3.14159265f / 360.0f;
+        t.position = {0.0f, 0.02f, -0.55f};
+        t.rotation =
+            Quat{std::sin(half), 0, 0, std::cos(half)}.normalized();
+        return t;
+    }
+    t = defaultWristOffset(cfg);
+    t.position.y += 0.24f;
+    return t;
 }
 
 static std::string fmtFloat(float v) {
@@ -385,6 +437,20 @@ bool saveOffsetToConfig(const std::string& path,
          {p + "quat_w", fmtFloat(offset.rotation.w)}});
 }
 
+bool saveChatOffsetToConfig(const std::string& path,
+                            const Transform& offset, bool hmd) {
+    std::string p = hmd ? "chat_hmd_offset_" : "chat_offset_";
+    return saveKeyValues(
+        path,
+        {{p + "pos_x", fmtFloat(offset.position.x)},
+         {p + "pos_y", fmtFloat(offset.position.y)},
+         {p + "pos_z", fmtFloat(offset.position.z)},
+         {p + "quat_x", fmtFloat(offset.rotation.x)},
+         {p + "quat_y", fmtFloat(offset.rotation.y)},
+         {p + "quat_z", fmtFloat(offset.rotation.z)},
+         {p + "quat_w", fmtFloat(offset.rotation.w)}});
+}
+
 bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
     return saveKeyValues(path,
                          {{"language", languageCode(cfg.language)},
@@ -400,6 +466,15 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                            chatLogFontSizeCode(cfg.chatLogFontSize)},
                           {"chat_log_popup_size",
                            chatLogPopupSizeCode(cfg.chatLogPopupSize)},
+                          {"chat_log_docked",
+                           cfg.chatLogDocked ? "true" : "false"},
+                          {"chat_log_follow",
+                           cfg.chatLogFollowTarget},
+                          {"chat_log_show_avatar",
+                           cfg.chatLogShowAvatar ? "true" : "false"},
+                          {"chat_log_expand_button",
+                           cfg.chatLogExpandButton ? "true"
+                                                   : "false"},
                           {"adapter", cfg.adapter},
                           {"browser_kind", cfg.browser.kind},
                           {"panel_follow", cfg.followTarget},
