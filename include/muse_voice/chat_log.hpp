@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -204,8 +205,13 @@ public:
         return entries_;
     }
     bool visible() const { return enabled_ && !entries_.empty(); }
-    // Forget everything (adapter switch / new connection): the
-    // next snapshot is a fresh silent baseline.
+    // Forget the visible popups and snapshot (adapter
+    // switch / new connection): the next snapshot is a
+    // fresh silent baseline. The session seen-text memory
+    // deliberately survives: history that re-arrives in
+    // stages after a reconnect must not pop as new just
+    // because the baseline/settle window ended before the
+    // page finished rendering it.
     void reset() {
         entries_.clear();
         lastSnapshot_.clear();
@@ -224,6 +230,21 @@ private:
     int baselineSettlePolls_ = 0;
     std::vector<ChatMessage> lastSnapshot_;
     std::vector<ChatPopupEntry> entries_;
+    // Session memory of message texts already seen, as a
+    // multiset: text -> largest number of copies present
+    // in any one snapshot so far. A candidate popup whose
+    // occurrence number within its snapshot does not
+    // exceed that count is old history re-entering the
+    // window (role flip, staged rendering after a
+    // reconnect, virtual-list shift), not a new turn; a
+    // genuinely repeated identical message raises the
+    // simultaneous count and still pops. Role is not part
+    // of the key: the probe's geometry-based role can flip
+    // between user/muse for the same old message.
+    // Bounded, oldest-inserted evicted first.
+    static constexpr size_t kMaxSeenTexts = 256;
+    std::map<std::string, int> seenTextCounts_;
+    std::deque<std::string> seenTextOrder_;
 };
 
 // Word-wrap chat text for the popup bubble. Width is in

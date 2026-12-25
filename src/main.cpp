@@ -1338,21 +1338,19 @@ struct GlPanelTexture {
     // mid-run. The copy goes through a reused scratch buffer;
     // presents already copy the whole frame.
     //
-    // The same pass swaps R and B (b9 device report: colors wrong
-    // on the standalone GL path, correct via SetOverlayRaw). The
-    // framebuffer is RGBA byte order (canvas.hpp Color{r,g,b,a}),
-    // matching SetOverlayRaw and the D3D11 R8G8B8A8 texture, and
-    // this upload declares GL_RGBA -- yet on SteamOS the result
-    // displays with red/blue exchanged, i.e. SteamVR's Linux GL
-    // texture import treats the texture memory as BGRA (the
-    // Vulkan compositor's native overlay format) without
-    // swizzling. Pre-swapping here makes the displayed colors
-    // match the Raw/D3D11 appearance. GL_TEXTURE_SWIZZLE would
-    // do this in hardware but needs GLES3; this context is ES2,
-    // and GL_BGRA (EXT_texture_format_BGRA8888) availability
-    // varies, so the CPU pass -- already needed for the flip --
-    // is the portable option. ColorSpace stays Auto (gamma for
-    // 8-bit), same as the D3D11 path.
+    // Channel order is NOT swapped. b10 briefly pre-swapped R
+    // and B on the theory that SteamVR's Linux GL import treats
+    // the texture as BGRA, but the b10 device report refuted
+    // that directly: red and blue were completely exchanged
+    // (blue/teal parts looked yellow), which is exactly what
+    // an R/B exchange does to this palette, while the flip
+    // alone fixed the orientation. So the framebuffer's RGBA
+    // byte order (canvas.hpp Color{r,g,b,a}) declared as
+    // GL_RGBA was already correct, matching SetOverlayRaw and
+    // the D3D11 R8G8B8A8 texture. ColorSpace stays Auto, same
+    // as the D3D11 path and the SetOverlayRaw overlay default:
+    // per openvr.h Auto means gamma for 8-bit formats, and
+    // there is no evidence the GL path resolves it differently.
     bool upload(const uint8_t* rgba, uint32_t w) {
         GlContext& gl = GlContext::instance();
         constexpr unsigned int kTexture2D = 0x0DE1;
@@ -1364,15 +1362,7 @@ struct GlPanelTexture {
             const uint8_t* src = rgba + (size_t)row * rowBytes;
             uint8_t* dst = flipScratch.data() +
                            (size_t)(height - 1 - row) * rowBytes;
-            for (uint32_t x = 0; x < w; ++x) {
-                uint32_t px;
-                std::memcpy(&px, src + (size_t)x * 4, 4);
-                // RGBA bytes -> BGRA bytes (little-endian word:
-                // keep A and G, exchange the R and B bytes).
-                px = (px & 0xFF00FF00u) | ((px >> 16) & 0xFFu) |
-                     ((px & 0xFFu) << 16);
-                std::memcpy(dst + (size_t)x * 4, &px, 4);
-            }
+            std::memcpy(dst, src, rowBytes);
         }
         gl.bindTexture(kTexture2D, texture);
         gl.texSubImage2D(kTexture2D, 0, 0, 0, (int32_t)w,
@@ -4951,9 +4941,13 @@ std::wstring quoteArg(const std::string& arg) {
 // lock cannot even be created (unwritable data folder), the app
 // runs unlocked rather than not at all; `note` says so for the
 // log. CLI modes (--demo/--preview/--browser-test/
-// --check-update) never take the lock.
-bool acquireSingleInstanceLock(std::string& note) {
-    constexpr int kAttempts = 20;  // 20 x 250 ms = 5 s handoff grace
+// --check-update) never take the lock. --unregister probes it
+// once (attempts = 1): it must refuse while the app is running
+// (the running copy would just re-register on its next start),
+// and holding the lock while unregistering keeps a fresh copy
+// from starting and re-registering mid-uninstall.
+bool acquireSingleInstanceLock(std::string& note, int attempts = 20) {
+    const int kAttempts = attempts;  // default 20 x 250 ms = 5 s
 #ifdef _WIN32
     static HANDLE mutex = nullptr;
     for (int i = 0; i < kAttempts; ++i) {
@@ -5000,6 +4994,155 @@ bool acquireSingleInstanceLock(std::string& note) {
 #endif
 }
 
+// --unregister: remove this app's SteamVR registration
+// (dashboard launch-list entry + auto-launch flag) so an
+// uninstall can clean up what deleting the install folder
+// cannot: the registration lives in SteamVR's own settings,
+// keyed by the manifest path handed to AddApplicationManifest
+// at startup. Run by tools/uninstall-linux-arm64.sh before it
+// deletes the folder, or by hand on Windows.
+//
+// Exit codes: 0 = registration removed (or was not
+// registered), 1 = could not remove it (SteamVR not running,
+// no OpenVR in this build, or SteamVR refused), 2 = the app
+// itself is running (handled in main(), before this runs).
+// The caller holds the single-instance lock, so no copy can
+// start and re-register while this runs.
+//
+// Order matters: auto-launch is disabled BEFORE the manifest
+// is removed, because SetApplicationAutoLaunch is only valid
+// for a known dashboard-overlay app -- after removal the
+// flag (keyed by app_key) could no longer be cleared and
+// would silently reapply on a reinstall.
+int runUnregister(const std::string& exeDir) {
+#ifndef MUSE_VOICE_HAVE_OPENVR
+    (void)exeDir;
+    std::fprintf(stderr,
+                 "[muse-voice] --unregister: this build has no "
+                 "OpenVR support, so the SteamVR registration "
+                 "could not be removed.\n");
+    return 1;
+#else
+    // Same path derivation as registration (findAsset +
+    // canonical). If the manifest file is already gone, fall
+    // back to the derived absolute path: SteamVR compares
+    // registrations by path string, so removal can still
+    // work without the file.
+    std::string vrmanifest = findAsset(exeDir, manifestRelPath());
+    if (!vrmanifest.empty()) {
+        std::error_code cec;
+        fs::path canon = fs::canonical(vrmanifest, cec);
+        if (!cec) vrmanifest = canon.string();
+    } else {
+        std::error_code ec;
+        std::string absDir = fs::absolute(exeDir, ec).string();
+        vrmanifest = manifestPathForExeDir(
+            absDir.empty() ? exeDir : absDir);
+    }
+    std::printf("[muse-voice] --unregister: manifest %s\n",
+                vrmanifest.c_str());
+
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Overlay);
+    if (err != vr::VRInitError_None) {
+        std::fprintf(
+            stderr,
+            "[muse-voice] --unregister: could not connect to "
+            "SteamVR (%s). Is SteamVR running? The dashboard "
+            "registration could not be removed and may remain "
+            "in the launch list; start SteamVR and run "
+            "--unregister again before deleting the app "
+            "folder.\n",
+            vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 1;
+    }
+    if (!vr::VRApplications()) {
+        std::fprintf(stderr,
+                     "[muse-voice] --unregister: SteamVR "
+                     "application interface unavailable; "
+                     "registration could not be removed.\n");
+        vr::VR_Shutdown();
+        return 1;
+    }
+    auto* apps = vr::VRApplications();
+    bool installedBefore = apps->IsApplicationInstalled(steamVrAppKey());
+    bool autoLaunchBefore = apps->GetApplicationAutoLaunch(steamVrAppKey());
+    std::printf("[muse-voice] --unregister: installed=%d "
+                "autoLaunch=%d\n",
+                installedBefore ? 1 : 0, autoLaunchBefore ? 1 : 0);
+
+    bool ok = true;
+    if (autoLaunchBefore) {
+        auto ae = apps->SetApplicationAutoLaunch(steamVrAppKey(), false);
+        std::printf("[muse-voice] --unregister: "
+                    "SetApplicationAutoLaunch(false) -> %d\n",
+                    (int)ae);
+        if (!unregisterErrorIsBenign((int)ae)) ok = false;
+    }
+
+    // Candidate manifest paths: ours, plus any stale
+    // registration SteamVR has stored for this app_key (an
+    // older install folder, reconstructed from the stored
+    // working directory / binary path like the b7 stale
+    // cleanup). On the Steam Frame standalone the readback
+    // showed installed=0 / unknown even while the app was in
+    // the dashboard list, so do not trust IsApplicationInstalled
+    // alone -- always attempt removal by path and report the
+    // return codes.
+    std::vector<std::string> candidates{vrmanifest};
+    auto addCandidate = [&candidates](const std::string& dir) {
+        if (dir.empty()) return;
+        std::string p = manifestPathForExeDir(dir);
+        for (const std::string& c : candidates)
+            if (c == p) return;
+        candidates.push_back(p);
+    };
+    char stored[1024] = "";
+    vr::EVRApplicationError perr = vr::VRApplicationError_None;
+    apps->GetApplicationPropertyString(
+        steamVrAppKey(),
+        vr::VRApplicationProperty_WorkingDirectory_String, stored,
+        sizeof(stored), &perr);
+    addCandidate(stored);
+    stored[0] = '\0';
+    apps->GetApplicationPropertyString(
+        steamVrAppKey(), vr::VRApplicationProperty_BinaryPath_String,
+        stored, sizeof(stored), &perr);
+    {
+        std::string binary = stored;
+        size_t slash = binary.find_last_of("/\\");
+        if (slash != std::string::npos)
+            addCandidate(binary.substr(0, slash));
+    }
+
+    for (const std::string& path : candidates) {
+        auto re = apps->RemoveApplicationManifest(path.c_str());
+        std::printf("[muse-voice] --unregister: "
+                    "RemoveApplicationManifest(%s) -> %d%s\n",
+                    path.c_str(), (int)re,
+                    (int)re == 104 ? " (not registered)" : "");
+        if (!unregisterErrorIsBenign((int)re)) ok = false;
+    }
+    bool installedAfter = apps->IsApplicationInstalled(steamVrAppKey());
+    vr::VR_Shutdown();
+    if (ok) {
+        std::printf(
+            "[muse-voice] --unregister: SteamVR registration "
+            "removed (installed now=%d; the dashboard launch "
+            "list may only drop the entry after SteamVR "
+            "restarts).\n",
+            installedAfter ? 1 : 0);
+        return 0;
+    }
+    std::fprintf(stderr,
+                 "[muse-voice] --unregister: SteamVR refused "
+                 "part of the removal (see codes above); the "
+                 "registration may remain in the dashboard "
+                 "launch list.\n");
+    return 1;
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -5007,17 +5150,17 @@ int main(int argc, char** argv) {
     // GUI-subsystem app; a normal launch never opens (or
     // attaches to) a console and logs go to muse-voice.log
     // only. Explicit CLI modes (--version / --help / --demo
-    // / --preview / --browser-test / --check-update) attach
-    // to the parent terminal when there is one, so their
-    // output stays visible when run from a shell; they never
-    // create a new console window.
+    // / --preview / --browser-test / --check-update /
+    // --unregister) attach to the parent terminal when there
+    // is one, so their output stays visible when run from a
+    // shell; they never create a new console window.
     bool cliMode = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--demo" || a == "--browser-test" ||
-            a == "--check-update" || a == "--version" ||
-            a == "-V" || a == "--help" || a == "-h" ||
-            a == "--preview")
+            a == "--check-update" || a == "--unregister" ||
+            a == "--version" || a == "-V" || a == "--help" ||
+            a == "-h" || a == "--preview")
             cliMode = true;
     }
 #ifdef _WIN32
@@ -5044,11 +5187,13 @@ int main(int argc, char** argv) {
     bool demo = false;
     bool browserTest = false;
     bool checkUpdate = false;
+    bool unregister = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--demo") demo = true;
         else if (a == "--browser-test") browserTest = true;
         else if (a == "--check-update") checkUpdate = true;
+        else if (a == "--unregister") unregister = true;
         else if (a == "--update-restart-wait")
             // a15: relaunched by the updater; give the old
             // process time to exit before registering overlays.
@@ -5091,6 +5236,11 @@ int main(int argc, char** argv) {
                 "                 [--browser-test]  (headless CDP check)\n"
                 "                 [--check-update]  (GitHub release check;\n"
                 "                                    needs update_repo)\n"
+                "                 [--unregister]    (remove the SteamVR\n"
+                "                                    dashboard registration +\n"
+                "                                    auto-launch; for uninstall.\n"
+                "                                    SteamVR must be running,\n"
+                "                                    the app must not be)\n"
                 "                 [--preview out.png [--state "
                 "idle|listening|speaking|in-call|grabbing|hmd|hmd-call|hmd-input|chatlog|"
                 "chatlog-expanded|chatlog-separated|chatlog-live|"
@@ -5116,6 +5266,35 @@ int main(int argc, char** argv) {
                           previewChatFontSize, previewChatPopupSize,
                           previewChatMaxVisible);
     if (demo) return runDemo();
+    if (unregister) {
+        // Uninstall helper (see runUnregister): no config, no
+        // log file, no adapter -- just SteamVR registration
+        // removal. Refuse while the app itself is running:
+        // unregistering under it is pointless (it re-registers
+        // on next start) and the uninstall script must not
+        // delete the folder under a live copy either, so this
+        // gets its own exit code (2) for the script to abort
+        // on. The probe takes the lock when free, which also
+        // blocks a fresh start from re-registering mid-removal.
+        std::string exePath = currentExePath(argv[0]);
+        std::string exeDir = fs::path(exePath).parent_path().string();
+        if (exeDir.empty()) exeDir = ".";
+        std::string lockNote;
+        if (!acquireSingleInstanceLock(lockNote, 1)) {
+            std::fprintf(stderr,
+                         "[muse-voice] --unregister: the app is "
+                         "running; quit it first, then run "
+                         "--unregister again.\n");
+            return 2;
+        }
+        if (!lockNote.empty())
+            std::fprintf(stderr,
+                         "[muse-voice] --unregister: WARNING: "
+                         "single-instance lock unavailable (%s); "
+                         "continuing without it.\n",
+                         lockNote.c_str());
+        return runUnregister(exeDir);
+    }
 
     // Single-instance guard (normal VR run only; see
     // acquireSingleInstanceLock). Taken before the log file is

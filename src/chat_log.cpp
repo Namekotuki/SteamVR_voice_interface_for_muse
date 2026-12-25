@@ -268,15 +268,26 @@ std::vector<ChatMessage> normalizeAll(
 bool roleCompatible(const std::string& a, const std::string& b) {
     return a == b || a.empty() || b.empty();
 }
+// Message identity for snapshot alignment is the text
+// alone, never the role. The probe's geometry-based role
+// inference does not merely resolve unknown -> known: on
+// the standalone build it flips known roles back and
+// forth (user <-> muse) for the same old message as the
+// call UI re-lays out, long after the b7 settle window.
+// Requiring role agreement made such a flip unmatched in
+// the alignment, so old history popped again as new --
+// with the (now correct) speaker, which is exactly how it
+// was reported. Identical texts from both speakers are
+// still told apart by count and position in the LCS.
 bool sameMessage(const ChatMessage& a, const ChatMessage& b) {
-    return roleCompatible(a.role, b.role) && a.text == b.text;
+    return a.text == b.text;
 }
 
 // True when `next` reads as the same message still streaming:
-// same (or not-yet-known) role and one text is a prefix of
-// the other (the page grows the caption/message in place).
+// one text is a prefix of the other (the page grows the
+// caption/message in place). Role-blind for the same
+// reason as sameMessage.
 bool sameStreamingMessage(const ChatMessage& a, const ChatMessage& b) {
-    if (!roleCompatible(a.role, b.role)) return false;
     const std::string& s = a.text.size() <= b.text.size() ? a.text : b.text;
     const std::string& l = a.text.size() <= b.text.size() ? b.text : a.text;
     return l.compare(0, s.size(), s) == 0;
@@ -309,10 +320,48 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
     // and it must not erase the last snapshot, or the
     // returning transcript re-popped as all-new.
     if (snap.empty()) return false;
+    // Session seen-text multiset (see chat_log.hpp).
+    // Candidates below are judged against what was seen
+    // in *previous* snapshots; the current snapshot is
+    // recorded only once its candidates are decided, so
+    // a text cannot suppress itself. Recording happens
+    // on every path (baseline, settle, disabled), so
+    // history absorbed silently is still remembered when
+    // it re-enters the window later.
+    std::vector<int> occurrence(snap.size(), 0);
+    {
+        std::map<std::string, int> counts;
+        for (size_t j = 0; j < snap.size(); ++j)
+            occurrence[j] = ++counts[snap[j].text];
+    }
+    auto alreadySeen = [&](const std::string& text, int occ) {
+        auto it = seenTextCounts_.find(text);
+        return it != seenTextCounts_.end() && occ <= it->second;
+    };
+    auto recordSeen = [&]() {
+        std::map<std::string, int> counts;
+        for (const ChatMessage& msg : snap)
+            ++counts[msg.text];
+        for (const auto& kv : counts) {
+            auto it = seenTextCounts_.find(kv.first);
+            if (it == seenTextCounts_.end()) {
+                seenTextCounts_.emplace(kv.first, kv.second);
+                seenTextOrder_.push_back(kv.first);
+            } else if (kv.second > it->second) {
+                it->second = kv.second;
+            }
+        }
+        while (seenTextCounts_.size() > kMaxSeenTexts &&
+               !seenTextOrder_.empty()) {
+            seenTextCounts_.erase(seenTextOrder_.front());
+            seenTextOrder_.pop_front();
+        }
+    };
     if (baselinePending_) {
         baselinePending_ = false;
         baselineSettlePolls_ = 0;
         lastSnapshot_ = snap;
+        recordSeen();
         return false;
     }
     // b7: settle window after the baseline. At call start
@@ -328,12 +377,19 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
     // it is in the baseline for the next diff, and the
     // window is only a few polls at call start.
     if (baselineSettlePolls_ < 3) {
-        if (snap == lastSnapshot_) return false;
+        if (snap == lastSnapshot_) {
+            recordSeen();
+            return false;
+        }
         ++baselineSettlePolls_;
         lastSnapshot_ = snap;
+        recordSeen();
         return false;
     }
-    if (snap == lastSnapshot_) return false;
+    if (snap == lastSnapshot_) {
+        recordSeen();
+        return false;
+    }
 
     // b5: sequence alignment (LCS) between the previous
     // snapshot and this one, instead of a common-prefix
@@ -394,7 +450,11 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
             // already on screen, instead of bursting the
             // whole window.
             const ChatMessage& newest = snap.back();
-            bool alreadyShown = false;
+            // Old history returning after a caption-only or
+            // reconnect reading is not new just because the
+            // alignment found no overlap this poll.
+            bool alreadyShown =
+                alreadySeen(newest.text, occurrence.back());
             for (const ChatPopupEntry& e : entries_)
                 if (e.text == newest.text &&
                     roleCompatible(e.role, newest.role))
@@ -413,26 +473,41 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
                     // per caption tick.
                     const ChatMessage& old =
                         lastSnapshot_[(size_t)snapMatch[j]];
+                    // Prefer an entry whose role agrees, but
+                    // accept a role-flipped entry too: the
+                    // alignment is role-blind, and adopting
+                    // the resolved role is the point.
+                    ChatPopupEntry* hit = nullptr;
                     for (ChatPopupEntry& e : entries_) {
-                        if (!roleCompatible(e.role, snap[j].role))
-                            continue;
-                        if (e.text == old.text) {
-                            if (!snap[j].role.empty())
-                                e.role = snap[j].role;
-                            if (e.text != snap[j].text) {
-                                e.text = snap[j].text;
-                                e.updatedAt = now;
-                                changed = true;
-                            }
+                        if (e.text != old.text) continue;
+                        if (roleCompatible(e.role, snap[j].role)) {
+                            hit = &e;
                             break;
                         }
+                        if (!hit) hit = &e;
                     }
-                } else if ((long)j > firstMatch) {
+                    if (hit) {
+                        if (!snap[j].role.empty())
+                            hit->role = snap[j].role;
+                        if (hit->text != snap[j].text) {
+                            hit->text = snap[j].text;
+                            hit->updatedAt = now;
+                            changed = true;
+                        }
+                    }
+                } else if ((long)j > firstMatch &&
+                           !alreadySeen(snap[j].text,
+                                        occurrence[j])) {
                     // Genuinely new (appended, or inserted
                     // after known history). Unmatched items
                     // before the first match are older
                     // history entering the window from
-                    // above: never pop those.
+                    // above: never pop those. Neither pop a
+                    // text already seen this session at this
+                    // simultaneous count: that is old
+                    // history re-entering (staged rendering,
+                    // window shift, reconnect), however it
+                    // failed to align this poll.
                     entries_.push_back(
                         {snap[j].role, snap[j].text, now, now});
                     changed = true;
@@ -450,6 +525,7 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
             entries_.erase(it);
         }
     }
+    recordSeen();
     lastSnapshot_ = snap;
     return changed;
 }

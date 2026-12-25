@@ -2645,6 +2645,27 @@ static void testNaming() {
     // a47: one action manifest only (legacy removed).
     CHECK(std::string(manifestRelPath()) ==
           "assets/steamvr-voice-interface-for-muse.vrmanifest");
+    // --unregister derives the manifest path from the install
+    // dir exactly like registration does, so SteamVR sees the
+    // same path string for add and remove.
+    CHECK(manifestPathForExeDir("/home/steamos/app") ==
+          "/home/steamos/app/assets/"
+          "steamvr-voice-interface-for-muse.vrmanifest");
+    CHECK(manifestPathForExeDir("/home/steamos/app/") ==
+          "/home/steamos/app/assets/"
+          "steamvr-voice-interface-for-muse.vrmanifest");
+    CHECK(manifestPathForExeDir("C:\\Apps\\muse\\") ==
+          "C:\\Apps\\muse\\assets/"
+          "steamvr-voice-interface-for-muse.vrmanifest");
+    CHECK(manifestPathForExeDir("") == manifestRelPath());
+    // Unregister success includes "was not registered"
+    // (EVRApplicationError 104 UnknownApplication); real
+    // refusals stay failures.
+    CHECK(unregisterErrorIsBenign(0));
+    CHECK(unregisterErrorIsBenign(104));
+    CHECK(!unregisterErrorIsBenign(102));
+    CHECK(!unregisterErrorIsBenign(105));
+    CHECK(!unregisterErrorIsBenign(107));
     CHECK(appDataBaseDir().find("steamvr-voice-interface-for-muse") !=
               std::string::npos ||
           appDataBaseDir().find("SteamVRVoiceInterfaceForMuse") !=
@@ -5750,6 +5771,150 @@ static void testB5() {
         CHECK(!pop.update({{"", "old again"}}, 20));
         CHECK(!pop.update({{"muse", "old again"}}, 21));
         CHECK(pop.entries().empty());
+    }
+    // Old history re-popping as new (standalone report):
+    // the probe's geometry role flips known roles back and
+    // forth long after the settle window, and history can
+    // re-enter the window after staged rendering or a
+    // reconnect. Neither may pop; genuinely new turns --
+    // including an identical repeat that raises the
+    // simultaneous count -- still do.
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        settleChatBaseline(pop,
+                           {{"user", "old q"}, {"muse", "old a"}},
+                           0);
+        // Role flip on old history, both directions.
+        CHECK(!pop.update({{"muse", "old q"}, {"user", "old a"},
+                           {"muse", "settle0"},
+                           {"muse", "settle1"},
+                           {"muse", "settle2"}},
+                          1));
+        CHECK(pop.entries().empty());
+        CHECK(!pop.update({{"user", "old q"}, {"muse", "old a"},
+                           {"muse", "settle0"},
+                           {"muse", "settle1"},
+                           {"muse", "settle2"}},
+                          2));
+        CHECK(pop.entries().empty());
+        // A message leaves the window, then re-enters
+        // mid-sequence: still old, no popup.
+        CHECK(!pop.update({{"user", "old q"},
+                           {"muse", "settle0"},
+                           {"muse", "settle1"},
+                           {"muse", "settle2"}},
+                          3));
+        CHECK(!pop.update({{"user", "old q"}, {"muse", "old a"},
+                           {"muse", "settle0"},
+                           {"muse", "settle1"},
+                           {"muse", "settle2"}},
+                          4));
+        CHECK(pop.entries().empty());
+        // Genuinely new turn pops promptly, with its role.
+        CHECK(pop.update({{"user", "old q"}, {"muse", "old a"},
+                          {"muse", "settle0"},
+                          {"muse", "settle1"},
+                          {"muse", "settle2"},
+                          {"muse", "fresh reply"}},
+                         5));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "fresh reply");
+        CHECK(pop.entries()[0].role == "muse");
+    }
+    {
+        // Reconnect / adapter switch: reset() re-baselines,
+        // but staged old history arriving after the settle
+        // window is remembered from before the reset.
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        settleChatBaseline(pop,
+                           {{"user", "before"}, {"muse", "seen"}},
+                           0);
+        pop.reset();
+        // Partial history first (baseline + settle), then
+        // the rest of the old transcript renders late.
+        settleChatBaseline(pop, {{"user", "before"}}, 10);
+        CHECK(!pop.update({{"user", "before"},
+                           {"muse", "settle0"},
+                           {"muse", "settle1"},
+                           {"muse", "settle2"},
+                           {"muse", "seen"}},
+                          11));
+        CHECK(pop.entries().empty());
+        // No-overlap reading whose newest is old history:
+        // no popup either.
+        CHECK(!pop.update({{"user", "unrelated"},
+                           {"muse", "seen"}},
+                          12));
+        CHECK(pop.entries().empty());
+        // But a truly new message after that still pops.
+        CHECK(pop.update({{"user", "unrelated"},
+                          {"muse", "seen"},
+                          {"user", "brand new"}},
+                         13));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "brand new");
+    }
+    {
+        // Identical repeats: a second simultaneous copy is
+        // a new turn and pops; so is a third.
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        pop.setMaxVisible(8);
+        settleChatBaseline(pop, {{"muse", "ok"}}, 0);
+        CHECK(pop.update({{"muse", "ok"}, {"muse", "settle0"},
+                          {"muse", "settle1"},
+                          {"muse", "settle2"}, {"user", "ok"}},
+                         1));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "ok");
+        CHECK(pop.entries()[0].role == "user");
+        CHECK(pop.update({{"muse", "ok"}, {"muse", "settle0"},
+                          {"muse", "settle1"},
+                          {"muse", "settle2"}, {"user", "ok"},
+                          {"muse", "ok"}},
+                         2));
+        CHECK(pop.entries().size() == 2);
+        CHECK(pop.entries()[1].text == "ok");
+    }
+    {
+        // b10 standalone log pattern: a full 16-message
+        // window whose role counts flip u=7/m=9 <-> u=8/m=8
+        // between reads (one message's speaker detection
+        // alternates), with an unknown-role phase. No read
+        // after the baseline may pop anything.
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        std::vector<ChatMessage> win;
+        for (int i = 0; i < 16; ++i)
+            win.push_back({i % 2 ? "muse" : "user",
+                           "history " + std::to_string(i)});
+        // 8 user / 8 muse as built; make it 7/9.
+        win[14].role = "muse";
+        CHECK(!pop.update(win, 0));  // baseline
+        for (int i = 0; i < 6; ++i) {
+            auto variant = win;
+            // The unstable message alternates attribution;
+            // the first three changed reads are the settle
+            // window, the rest are steady state.
+            variant[14].role = (i % 2 == 0) ? "user" : "muse";
+            if (i == 4) {  // unknown-role phase (u=5/m=8/?=3
+                           // style reading)
+                variant[10].role = "";
+                variant[12].role = "";
+                variant[14].role = "";
+            }
+            CHECK(!pop.update(variant, 1 + i));
+            CHECK(pop.entries().empty());
+        }
+        // A genuinely new 17th turn shifts the window and
+        // pops alone.
+        win.erase(win.begin());
+        win.push_back({"user", "new turn"});
+        CHECK(pop.update(win, 10));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "new turn");
     }
     // Probe JS: repeats kept, long messages truncated not
     // skipped, tail window widened.

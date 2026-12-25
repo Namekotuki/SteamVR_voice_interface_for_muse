@@ -61,6 +61,31 @@ inline const char* manifestRelPath() {
     return "assets/steamvr-voice-interface-for-muse.vrmanifest";
 }
 
+// Manifest path for an install dir (the folder holding the
+// executable). Registration and --unregister must hand
+// SteamVR the same path string, so both derive it here;
+// callers canonicalise it when the file exists. An empty
+// exeDir yields the bare relative path.
+inline std::string manifestPathForExeDir(const std::string& exeDir) {
+    if (exeDir.empty()) return manifestRelPath();
+    char last = exeDir.back();
+    if (last == '/' || last == '\\')
+        return exeDir + manifestRelPath();
+    return exeDir + "/" + manifestRelPath();
+}
+
+// EVRApplicationError values that mean "--unregister has
+// nothing (left) to remove": 0 (None) and 104
+// (UnknownApplication -- SteamVR does not know this
+// manifest/app, e.g. it was never registered or a previous
+// uninstall already removed it). Both are success for an
+// uninstall; anything else is a real failure. Kept as raw
+// ints so this header stays OpenVR-free for the headless
+// tests.
+inline bool unregisterErrorIsBenign(int vrApplicationError) {
+    return vrApplicationError == 0 || vrApplicationError == 104;
+}
+
 struct ResolvedConfigPath {
     std::string path;  // config file to load and save
     // a35: non-empty when a legacy config (next to the exe or
