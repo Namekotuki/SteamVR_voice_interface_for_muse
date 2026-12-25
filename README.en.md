@@ -8,8 +8,7 @@ screen in the SteamVR dashboard, and chat-log popups.
 ([Japanese README](README.md))
 
 > **This is a beta.** It comes with no warranty, and any
-> problems are at your own risk. The Steam Frame standalone
-> version in particular is at an early stage and is not stable.
+> problems are at your own risk.
 > This project was made entirely by Muse, Meta's personal
 > AI agent.
 
@@ -34,7 +33,7 @@ the app never sees your credentials.
 | Runs on | Windows PC + SteamVR (e.g. streaming to Steam Frame) | Steam Frame alone (SteamOS / ARM64) |
 | Connection | Embedded browser (WebView2, default) or external browser (Chrome / Edge) | System Chromium only (no embedded browser) |
 | Settings | SteamVR dashboard + desktop settings window | SteamVR dashboard only |
-| Stability | Beta | **Early stage, unstable** |
+| Stability | Beta | Beta |
 
 ### Requirements
 
@@ -111,12 +110,7 @@ are preserved.
    `%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\`
    (you will need to sign in again after reinstalling).
 
-## Steam Frame standalone (early stage, unstable)
-
-> **Note: the Steam Frame standalone version is at an
-> early stage and is not stable.** Flickering, frozen
-> displays, and crashes of the app or the Steam Frame
-> itself may occur. Use at your own risk.
+## Steam Frame standalone
 
 This version runs on the Steam Frame alone, without
 streaming from a PC. The panel, settings screen, and chat
@@ -360,9 +354,9 @@ anything you are not comfortable sharing.
 
 - This is a beta: if the Muse web page layout changes,
   connection and control may stop working.
-- The Steam Frame standalone version is at an early stage;
-  flickering, frozen displays, and crashes may occur. It
-  has no embedded browser and no desktop settings window.
+- The Steam Frame standalone version has no embedded
+  browser and no desktop settings window; the connection
+  is the system Chromium only.
 - Japanese text in the panel uses a built-in font;
   characters outside it (such as emoji) show as boxes.
 - Your Muse's name and avatar are reflected when they can
@@ -402,8 +396,7 @@ details.
 
 This software is a beta and is provided without warranty.
 The author is not liable for any damages arising from its
-use. Use at your own risk. The Steam Frame standalone
-version is at an early stage and is not stable.
+use. Use at your own risk.
 
 This project was made entirely by Muse, Meta's personal
 AI agent.
