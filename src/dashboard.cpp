@@ -24,13 +24,27 @@ Rect tabRect(int i) { return {32 + i * 194, 104, 184, 44}; }
 Rect convRect() { return {32, 184, 460, 52}; }
 Rect talkHoldRect() { return {32, 272, 224, 52}; }
 Rect talkToggleRect() { return {268, 272, 224, 52}; }
-Rect adapterBrowserRect() { return {32, 360, 224, 52}; }
+// b7: without the embedded option (non-Windows) the
+// external-browser choice takes the whole row.
+Rect adapterBrowserRect(bool embeddedAvailable) {
+    return {32, 360, embeddedAvailable ? 224 : 460, 52};
+}
 Rect adapterEmbeddedRect() { return {268, 360, 224, 52}; }
-Rect browserAutoRect() { return {32, 448, 108, 44}; }
-// Second kind slot: Firefox on Windows, Chromium elsewhere.
-Rect browserKind2Rect() { return {148, 448, 112, 44}; }
-Rect browserChromeRect() { return {268, 448, 108, 44}; }
-Rect browserEdgeRect() { return {384, 448, 108, 44}; }
+// b7: Windows kinds are Auto/Chrome/Edge in three wide
+// slots; other platforms add Chromium as a fourth slot.
+Rect browserAutoRect(bool windows) {
+    return windows ? Rect{32, 448, 148, 44}
+                   : Rect{32, 448, 108, 44};
+}
+Rect browserChromiumRect() { return {148, 448, 112, 44}; }
+Rect browserChromeRect(bool windows) {
+    return windows ? Rect{188, 448, 148, 44}
+                   : Rect{268, 448, 108, 44};
+}
+Rect browserEdgeRect(bool windows) {
+    return windows ? Rect{344, 448, 148, 44}
+                   : Rect{384, 448, 108, 44};
+}
 Rect openBrowserTabRect() { return {548, 272, 420, 44}; }
 // b2: call volume row under the connection rows.
 Rect volumeDownRect() { return {32, 560, 64, 52}; }
@@ -50,22 +64,22 @@ Rect wristRect() { return {32, 368, 460, 44}; }
 // is visible and operable from every tab.
 Rect languageEnRect() { return {704, 58, 128, 34}; }
 Rect languageJaRect() { return {840, 58, 128, 34}; }
-// Laser angle rows moved up into the space the language
-// row used to occupy on Display+Input.
-Rect laserPitchDownRect() { return {152, 448, 52, 40}; }
-Rect laserPitchUpRect() { return {352, 448, 52, 40}; }
-Rect laserYawDownRect() { return {152, 496, 52, 40}; }
-Rect laserYawUpRect() { return {352, 496, 52, 40}; }
-Rect laserAngleResetRect() { return {32, 544, 460, 40}; }
+// Laser angle rows, below the hide-when-not-looking rows
+// (b7 moved those directly under the panel display row).
+Rect laserPitchDownRect() { return {152, 544, 52, 40}; }
+Rect laserPitchUpRect() { return {352, 544, 52, 40}; }
+Rect laserYawDownRect() { return {152, 592, 52, 40}; }
+Rect laserYawUpRect() { return {352, 592, 52, 40}; }
+Rect laserAngleResetRect() { return {32, 640, 460, 40}; }
 // "Open SteamVR binding settings" sits under the
 // default-binding explanation (right column).
 Rect openBindingUiRect() { return {524, 664, 468, 48}; }
-// b4: hide-when-not-looking rows (hand following only;
-// they replace the two muted note lines there, which
-// HMD following keeps).
-Rect panelHideNotLookingRect() { return {32, 600, 460, 40}; }
-Rect panelLookSensDownRect() { return {300, 652, 52, 40}; }
-Rect panelLookSensUpRect() { return {440, 652, 52, 40}; }
+// b4/b7: hide-when-not-looking rows (hand following
+// only), directly below the panel display row
+// (wristRect, y=368..412); the laser rows follow.
+Rect panelHideNotLookingRect() { return {32, 420, 460, 40}; }
+Rect panelLookSensDownRect() { return {300, 468, 52, 40}; }
+Rect panelLookSensUpRect() { return {440, 468, 52, 40}; }
 // Display+Input tab, right column: panel position rows
 // (X/Y/Z/pitch/yaw/roll), reset under them.
 Rect offsetDownRect(int row) { return {642, 184 + row * 42, 44, 36}; }
@@ -517,7 +531,8 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
     return SettingsTab::Call;
 }
 
-Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
+Panel::Rect DashboardPanel::rectFor(DashboardButton b,
+                                    const HitContext& ctx) {
     switch (b) {
         case DashboardButton::TabCall: return tabRect(0);
         case DashboardButton::TabDisplayInput: return tabRect(1);
@@ -528,15 +543,26 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
         case DashboardButton::AdapterLogging:
         case DashboardButton::AdapterHotkey:
             return {0, 0, 0, 0};  // a19: not shown in the UI
-        case DashboardButton::AdapterBrowser: return adapterBrowserRect();
+        case DashboardButton::AdapterBrowser:
+            return adapterBrowserRect(ctx.embeddedAvailable);
         case DashboardButton::AdapterEmbedded:
-            return adapterEmbeddedRect();
-        case DashboardButton::BrowserAuto: return browserAutoRect();
+            // b7: no embedded option off Windows.
+            return ctx.embeddedAvailable
+                       ? adapterEmbeddedRect()
+                       : Rect{0, 0, 0, 0};
+        case DashboardButton::BrowserAuto:
+            return browserAutoRect(ctx.windowsBrowserKinds);
         case DashboardButton::BrowserChromium:
+            // Chromium is not a Windows kind choice.
+            return ctx.windowsBrowserKinds
+                       ? Rect{0, 0, 0, 0}
+                       : browserChromiumRect();
         case DashboardButton::BrowserFirefox:
-            return browserKind2Rect();
-        case DashboardButton::BrowserChrome: return browserChromeRect();
-        case DashboardButton::BrowserEdge: return browserEdgeRect();
+            return {0, 0, 0, 0};  // b7: no longer offered
+        case DashboardButton::BrowserChrome:
+            return browserChromeRect(ctx.windowsBrowserKinds);
+        case DashboardButton::BrowserEdge:
+            return browserEdgeRect(ctx.windowsBrowserKinds);
         case DashboardButton::TalkHold: return talkHoldRect();
         case DashboardButton::TalkToggle: return talkToggleRect();
         case DashboardButton::VolumeDown: return volumeDownRect();
@@ -598,11 +624,16 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
         case DashboardButton::RelaunchBrowser:
             return relaunchBrowserRect();
         case DashboardButton::BrowserReload:
-            return browserReloadRect();
         case DashboardButton::BrowserSeparateWindow:
-            return browserSeparateRect();
         case DashboardButton::OpenDesktopSettings:
-            return openDesktopSettingsRect();
+            // Embedded-page controls; absent where the
+            // embedded connection does not exist (b7).
+            if (!ctx.embeddedAvailable) return {0, 0, 0, 0};
+            return b == DashboardButton::BrowserReload
+                       ? browserReloadRect()
+                       : b == DashboardButton::BrowserSeparateWindow
+                             ? browserSeparateRect()
+                             : openDesktopSettingsRect();
         case DashboardButton::ToggleAutoLaunch:
             return autoLaunchRect();
         case DashboardButton::ToggleDesktopWindow:
@@ -775,8 +806,9 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
             b != DashboardButton::TabChatLog &&
             b != DashboardButton::ToggleChatLog)
             continue;
-        // a47: browser-kind row exists only for the external
-        // browser, and its second slot is platform-specific.
+        // Browser-kind row exists only for the external
+        // browser; Chromium is not a Windows choice and
+        // Firefox is no longer offered anywhere (b7).
         if (b == DashboardButton::BrowserAuto ||
             b == DashboardButton::BrowserChromium ||
             b == DashboardButton::BrowserFirefox ||
@@ -786,10 +818,17 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
             if (b == DashboardButton::BrowserChromium &&
                 ctx.windowsBrowserKinds)
                 continue;
-            if (b == DashboardButton::BrowserFirefox &&
-                !ctx.windowsBrowserKinds)
+            if (b == DashboardButton::BrowserFirefox)
                 continue;
         }
+        // b7: embedded option and its Browser-tab controls
+        // do not exist off Windows.
+        if (!ctx.embeddedAvailable &&
+            (b == DashboardButton::AdapterEmbedded ||
+             b == DashboardButton::BrowserReload ||
+             b == DashboardButton::BrowserSeparateWindow ||
+             b == DashboardButton::OpenDesktopSettings))
+            continue;
         // a48: separated-only chat rows are hidden (and
         // unhittable) while docked.
         if (!ctx.chatSeparated &&
@@ -811,7 +850,7 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
              b == DashboardButton::PanelLookSensitivityDown ||
              b == DashboardButton::PanelLookSensitivityUp))
             continue;
-        if (rectFor(b).contains(x, y)) return b;
+        if (rectFor(b, ctx).contains(x, y)) return b;
     }
     return DashboardButton::None;
 }
@@ -823,7 +862,7 @@ bool DashboardHoverTracker::update(
         next == DashboardButton::None) {
         // Same edge hysteresis as the wrist panel: hand tremor on a
         // button boundary must not toggle the highlight per frame.
-        Rect r = DashboardPanel::rectFor(button_);
+        Rect r = DashboardPanel::rectFor(button_, ctx);
         Rect grown{r.x - HoverTracker::kHysteresisPx,
                    r.y - HoverTracker::kHysteresisPx,
                    r.w + 2 * HoverTracker::kHysteresisPx,
@@ -882,10 +921,16 @@ bool DashboardPanel::render(const DashboardView& v) {
     auto sectionLabel = [&](int x, int y, const std::string& s) {
         c.text(x, y, s, 2, kMutedText);
     };
+    // Platform-dependent rows (connection choice, browser
+    // kinds, embedded controls) lay out from the view.
+    HitContext rectCtx;
+    rectCtx.windowsBrowserKinds = v.windowsBrowserKinds;
+    rectCtx.embeddedAvailable = v.embeddedAvailable;
     auto button = [&](DashboardButton id, const std::string& label,
                       bool selected, Color base = kButton,
                       int textScale = 3) {
-        Rect r = rectFor(id);
+        Rect r = rectFor(id, rectCtx);
+        if (r.w <= 0 || r.h <= 0) return;  // not offered here
         bool hover = (v.hover == id);
         c.roundedRect(r.x, r.y, r.w, r.h, 16,
                       hover ? kButtonHover : base);
@@ -936,6 +981,8 @@ bool DashboardPanel::render(const DashboardView& v) {
                         ? std::string("")
                         : "  " + std::string(ui.runningPrefix) +
                               v.browserRunning);
+        if (!v.embeddedAvailable && !ja)
+            return std::string("CHOOSE EXTERNAL BROWSER");
         return std::string(ui.chooseConnection);
     };
 
@@ -1007,30 +1054,28 @@ bool DashboardPanel::render(const DashboardView& v) {
         sectionLabel(32, 340, ui.sectionConnection);
         button(DashboardButton::AdapterBrowser, ui.browser,
                v.adapter == "browser");
-        button(DashboardButton::AdapterEmbedded, ui.embedded,
-               v.adapter == "embedded");
+        // b7: embedded option only where it exists
+        // (Windows); elsewhere the browser button is wide.
+        if (v.embeddedAvailable)
+            button(DashboardButton::AdapterEmbedded, ui.embedded,
+                   v.adapter == "embedded");
 
-        // a47: the browser-kind row only exists for the
+        // The browser-kind row only exists for the
         // external-browser connection. Windows offers
-        // Firefox (not supported yet) instead of Chromium;
-        // Linux/SteamOS keeps Chromium.
+        // Auto/Chrome/Edge; other platforms also Chromium.
         if (v.adapter == "browser") {
             sectionLabel(32, 428, ui.sectionBrowserKind);
             button(DashboardButton::BrowserAuto, ui.autoKind,
                    v.browserKind == "auto", kButton, 2);
-            if (v.windowsBrowserKinds)
-                button(DashboardButton::BrowserFirefox, "FIREFOX",
-                       v.browserKind == "firefox", kButton, 2);
-            else
+            if (!v.windowsBrowserKinds)
                 button(DashboardButton::BrowserChromium, "CHROMIUM",
                        v.browserKind == "chromium", kButton, 2);
             button(DashboardButton::BrowserChrome, "CHROME",
                    v.browserKind == "chrome", kButton, 2);
             button(DashboardButton::BrowserEdge, "EDGE",
                    v.browserKind == "edge", kButton, 2);
-            if (v.browserKind == "firefox")
-                line(32, 516, ui.firefoxNote, kDanger);
-        } else {
+        } else if (v.embeddedAvailable &&
+                   v.adapter == "embedded") {
             line(32, 448, ui.browserTabNote, kAccent);
         }
 
@@ -1094,9 +1139,10 @@ bool DashboardPanel::render(const DashboardView& v) {
                             : std::string(ui.starting)));
 
     } else if (v.tab == SettingsTab::DisplayInput) {
-        // a47: Display and Input merged. Left: follow
-        // target, panel size/visibility, laser pointer
-        // angle, hide-when-not-looking. Right: panel
+        // Display and Input merged. Left: follow target,
+        // panel size/visibility, hide-when-not-looking
+        // (directly under panel display, b7), laser pointer
+        // angle. Right: panel
         // position adjustment, default bindings for the
         // connected controller, binding-settings button.
         // (Language lives in the header; input diagnostics
@@ -1126,34 +1172,15 @@ bool DashboardPanel::render(const DashboardView& v) {
                v.wristPanelVisible ? ui.panelOn : ui.panelOff,
                v.wristPanelVisible, kButton, 2);
 
-        sectionLabel(32, 428, ui.sectionLaserAngle);
-        line(32, 458, ui.laserPitch, kMutedText);
-        line(32, 506, ui.laserYaw, kMutedText);
-        button(DashboardButton::LaserPitchDown, "-", false);
-        button(DashboardButton::LaserPitchUp, "+", false);
-        button(DashboardButton::LaserYawDown, "-", false);
-        button(DashboardButton::LaserYawUp, "+", false);
-        {
-            char buf[32];
-            std::snprintf(buf, sizeof(buf), "%+.0f",
-                          (double)v.laserPitchDegrees);
-            valueBox({212, 448, 132, 40}, buf);
-            std::snprintf(buf, sizeof(buf), "%+.0f",
-                          (double)v.laserYawDegrees);
-            valueBox({212, 496, 132, 40}, buf);
-        }
-        button(DashboardButton::LaserAngleReset, ui.laserAngleReset,
-               v.laserPitchDegrees == kLaserPitchDefaultDegrees &&
-                   v.laserYawDegrees == kLaserYawDefaultDegrees,
-               kButton, 2);
+        // b7: hide-when-not-looking directly below the
+        // panel display row (hand-following only).
         if (v.followTarget != "hmd") {
-            // b4: hand-following only.
             button(DashboardButton::TogglePanelHideNotLooking,
                    v.panelHideWhenNotLooking
                        ? ui.panelHideNotLookingOn
                        : ui.panelHideNotLookingOff,
                    v.panelHideWhenNotLooking, kButton, 2);
-            line(32, 663, ui.panelLookSensitivity,
+            line(32, 479, ui.panelLookSensitivity,
                  v.panelHideWhenNotLooking ? kText
                                            : kMutedText);
             button(DashboardButton::PanelLookSensitivityDown,
@@ -1164,16 +1191,38 @@ bool DashboardPanel::render(const DashboardView& v) {
             std::snprintf(buf, sizeof(buf), "%d%%",
                           clampPanelLookSensitivity(
                               v.panelLookSensitivity));
-            valueBox({360, 652, 72, 40}, buf);
-        } else {
-        line(32, 612,
-             ja ? "独自レーザーポインターは常時オンです"
-                : "OWN LASER POINTER: ALWAYS ON",
-             kMutedText);
-        line(32, 640,
-             ja ? "グローバル入力はオフ固定です"
-                : "GLOBAL INPUT: FIXED OFF",
-             kMutedText);
+            valueBox({360, 468, 72, 40}, buf);
+        }
+
+        sectionLabel(32, 524, ui.sectionLaserAngle);
+        line(32, 554, ui.laserPitch, kMutedText);
+        line(32, 602, ui.laserYaw, kMutedText);
+        button(DashboardButton::LaserPitchDown, "-", false);
+        button(DashboardButton::LaserPitchUp, "+", false);
+        button(DashboardButton::LaserYawDown, "-", false);
+        button(DashboardButton::LaserYawUp, "+", false);
+        {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%+.0f",
+                          (double)v.laserPitchDegrees);
+            valueBox({212, 544, 132, 40}, buf);
+            std::snprintf(buf, sizeof(buf), "%+.0f",
+                          (double)v.laserYawDegrees);
+            valueBox({212, 592, 132, 40}, buf);
+        }
+        button(DashboardButton::LaserAngleReset, ui.laserAngleReset,
+               v.laserPitchDegrees == kLaserPitchDefaultDegrees &&
+                   v.laserYawDegrees == kLaserYawDefaultDegrees,
+               kButton, 2);
+        if (v.followTarget == "hmd") {
+            line(32, 696,
+                 ja ? "独自レーザーポインターは常時オンです"
+                    : "OWN LASER POINTER: ALWAYS ON",
+                 kMutedText);
+            line(32, 724,
+                 ja ? "グローバル入力はオフ固定です"
+                    : "GLOBAL INPUT: FIXED OFF",
+                 kMutedText);
         }
 
         // Panel position adjustment: six rows relative to
@@ -1423,12 +1472,16 @@ bool DashboardPanel::render(const DashboardView& v) {
                    ? kDanger
                    : kButton,
                2);
-        button(DashboardButton::BrowserReload, ui.browserReload, false,
-               kButton, 2);
-        button(DashboardButton::BrowserSeparateWindow,
-               v.browserSeparateWindow ? ui.browserInTab
-                                       : ui.browserSeparate,
-               v.browserSeparateWindow, kButton, 2);
+        // b7: embedded-page controls only where the
+        // embedded connection exists.
+        if (v.embeddedAvailable) {
+            button(DashboardButton::BrowserReload,
+                   ui.browserReload, false, kButton, 2);
+            button(DashboardButton::BrowserSeparateWindow,
+                   v.browserSeparateWindow ? ui.browserInTab
+                                           : ui.browserSeparate,
+                   v.browserSeparateWindow, kButton, 2);
+        }
 
         Rect br = browserRect();
         if (!v.browserHostedHere) {
@@ -1459,8 +1512,9 @@ bool DashboardPanel::render(const DashboardView& v) {
                 c.textCentered(kWidth / 2, 460,
                                truncChars(v.browserDetail, 40), 2,
                                kAccent);
-            button(DashboardButton::OpenDesktopSettings,
-                   ui.openDesktopSettings, false, kButton, 2);
+            if (v.embeddedAvailable)
+                button(DashboardButton::OpenDesktopSettings,
+                       ui.openDesktopSettings, false, kButton, 2);
         }
     } else {  // Other
         // a47: auto-start and showing the settings window on

@@ -375,7 +375,7 @@ void EmbeddedAdapter::workerMain() {
     // today; CEF is the documented embedded candidate
     // (docs/embedded-browser.md).
     st.error = "EMBEDDED: WINDOWS ONLY";
-    st.detail = "USE BROWSER (CHROMIUM) ON STEAMOS";
+    st.detail = "USE EXTERNAL BROWSER";
 #endif
     logPrintf("[muse-voice][adapter:embedded] %s (%s)\n",
                 st.error.c_str(), st.detail.c_str());

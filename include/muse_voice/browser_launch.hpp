@@ -17,12 +17,10 @@ namespace muse_voice {
 // standalone, where the system browser is Chromium).
 //
 // Design decisions (a10):
-//  - browser_kind = auto | chromium | chrome | edge | firefox,
-//    plus (a47: on Windows the settings UI offers Firefox
-//    instead of Chromium; Firefox is not drivable yet -- see
-//    browserKindSupported -- and selecting it reports a clear
-//    unsupported error instead of launching anything. On
-//    Linux/SteamOS Chromium stays the offered kind.)
+//  - browser_kind = auto | chromium | chrome | edge (b7:
+//    Windows offers auto/chrome/edge, other platforms also
+//    chromium; a leftover "firefox" config falls back to
+//    auto -- see normalizeBrowserKind), plus
 //    browser_executable for an explicit path (any Chromium-family
 //    build: Brave, Vivaldi, a portable Chromium, ...).
 //  - "auto" priority is platform-dependent. Windows: Edge first,
@@ -44,17 +42,20 @@ namespace muse_voice {
 
 enum class BrowserKind { Auto, Chromium, Chrome, Edge, Firefox, Custom };
 
-// a47: whether this kind can actually be driven today.
+// Whether this kind can actually be driven today.
 // Chromium-family kinds speak CDP; Firefox would need a
 // WebDriver BiDi transport (session / browsingContext /
 // script.evaluate), a different launch/profile/permission
-// model, and on-device verification, so it is listed in the
-// Windows UI but reports "not supported yet" when chosen.
+// model, and on-device verification. It is no longer
+// offered (b7); the kind remains only so an explicitly
+// configured Firefox executable is refused clearly instead
+// of being launched with Chromium/CDP flags.
 bool browserKindSupported(BrowserKind kind);
-// a47: normalize a configured kind string for a platform.
-// On Windows a leftover "chromium" (the choice was removed
-// from the Windows UI) falls back to "auto" instead of
-// breaking; anything else passes through lower-cased.
+// Normalize a configured kind string for a platform.
+// On Windows a leftover "chromium" falls back to "auto"
+// instead of breaking, as does a leftover "firefox" on
+// every platform (b7); anything else passes through
+// lower-cased.
 std::string normalizeBrowserKind(const std::string& kind, bool windows);
 
 BrowserKind parseBrowserKind(const std::string& s);

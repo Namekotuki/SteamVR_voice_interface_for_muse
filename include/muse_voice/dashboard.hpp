@@ -70,11 +70,12 @@ enum class DashboardButton {
     AdapterHotkey,
     AdapterBrowser,  // a8: CDP-driven Muse web in a background browser
     AdapterEmbedded, // a14: WebView2 embedded Muse web (Windows)
-    // Browser-kind selection (Call tab, external browser only
-    // since a47). Each kind has its own dedicated profile, so
+    // Browser-kind selection (Call tab, external browser
+    // only). Each kind has its own dedicated profile, so
     // switching kind needs a fresh sign-in. Windows offers
-    // Firefox (not supported yet) instead of Chromium;
-    // Linux/SteamOS offers Chromium (see DashboardView).
+    // Auto/Chrome/Edge; other platforms also offer Chromium
+    // (see DashboardView). BrowserFirefox is kept only as a
+    // dead value: it has no button and is never hit (b7).
     BrowserAuto,
     BrowserChromium,
     BrowserFirefox,
@@ -256,18 +257,21 @@ struct DashboardView {
     // a9: browser is waiting for the user to sign in; the settings
     // UI shows sign-in guidance meanwhile.
     bool browserLoginWait = false;
-    // Configured browser kind ("auto"|"chromium"|"firefox"|
-    // "chrome"|"edge") and the resolved/running browser label
+    // Configured browser kind ("auto"|"chromium"|"chrome"|
+    // "edge") and the resolved/running browser label
     // ("EDGE", ...; empty when the browser adapter is not
-    // active). a47: the kind row is shown only for the
-    // external-browser connection, and Windows offers
-    // Firefox instead of Chromium.
+    // active). The kind row is shown only for the
+    // external-browser connection.
     std::string browserKind = "auto";
     std::string browserRunning;
 #ifdef _WIN32
     bool windowsBrowserKinds = true;
+    // b7: the embedded connection exists on Windows only;
+    // elsewhere its option is not shown at all.
+    bool embeddedAvailable = true;
 #else
     bool windowsBrowserKinds = false;
+    bool embeddedAvailable = false;
 #endif
     // a11: recovery diagnostics under the BROWSER: line (port
     // closed / profile held / retry countdown / recovery profile
@@ -395,11 +399,12 @@ public:
     const uint8_t* data() const { return pixels_.data(); }
 
     // Hit-testing is tab-aware: only the tab bar plus the
-    // active tab's buttons can be hit. a47: the browser-kind
-    // row additionally only exists for the external-browser
-    // connection, and its second button is Firefox on
-    // Windows / Chromium elsewhere, so callers pass that
-    // context (defaults: kind row visible, platform kinds).
+    // active tab's buttons can be hit. The browser-kind row
+    // additionally only exists for the external-browser
+    // connection, its buttons differ by platform, and the
+    // embedded option exists on Windows only, so callers
+    // pass that context (defaults: kind row visible,
+    // platform kinds/availability).
     struct HitContext {
         SettingsTab tab = SettingsTab::Call;
         bool browserKindVisible = true;
@@ -416,8 +421,10 @@ public:
         bool chatLogEnabled = true;
 #ifdef _WIN32
         bool windowsBrowserKinds = true;
+        bool embeddedAvailable = true;  // b7: Windows only
 #else
         bool windowsBrowserKinds = false;
+        bool embeddedAvailable = false;
 #endif
     };
     static DashboardButton hitTest(int x, int y,
@@ -429,9 +436,16 @@ public:
         return hitTest(x, y, ctx);
     }
     // rectFor returns the button's rect on its owning tab
-    // (zero rect for None and for the config-file-only
-    // connections).
-    static Panel::Rect rectFor(DashboardButton b);
+    // (zero rect for None, the config-file-only connections,
+    // and options the context's platform does not offer).
+    // The context form lays out the platform-dependent rows
+    // (connection choice, browser kinds); the plain form
+    // uses the build platform's defaults.
+    static Panel::Rect rectFor(DashboardButton b,
+                               const HitContext& ctx);
+    static Panel::Rect rectFor(DashboardButton b) {
+        return rectFor(b, HitContext{});
+    }
     // The tab a button belongs to (tab-bar buttons report
     // their own tab; they are hit-testable from every tab).
     static SettingsTab tabFor(DashboardButton b);

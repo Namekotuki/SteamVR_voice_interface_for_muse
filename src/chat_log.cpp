@@ -311,6 +311,25 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
     if (snap.empty()) return false;
     if (baselinePending_) {
         baselinePending_ = false;
+        baselineSettlePolls_ = 0;
+        lastSnapshot_ = snap;
+        return false;
+    }
+    // b7: settle window after the baseline. At call start
+    // the probe's role inference is unstable: the first
+    // reading can carry many unknown roles that resolve
+    // over the next polls, and the window itself shifts
+    // as the call UI lays out. Absorb the first few
+    // changed snapshots silently (refreshing the baseline
+    // each time) so old history whose role merely
+    // resolved does not pop as new, rendered neutrally
+    // with the "CHAT" label while still unknown. A
+    // genuinely new turn in this window is absorbed too;
+    // it is in the baseline for the next diff, and the
+    // window is only a few polls at call start.
+    if (baselineSettlePolls_ < 3) {
+        if (snap == lastSnapshot_) return false;
+        ++baselineSettlePolls_;
         lastSnapshot_ = snap;
         return false;
     }

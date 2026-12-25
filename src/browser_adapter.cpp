@@ -2980,17 +2980,18 @@ void BrowserAdapter::workerMain() {
                 browser.found() ? browser.executable.c_str() : "(none)",
                 browser.profileDir.c_str(), browser.debugPort);
     std::fflush(stdout);
-    // a47: Firefox is listed on Windows but not drivable yet
-    // (needs a WebDriver BiDi transport). Report a clear
-    // unsupported error and launch nothing; switching kind
-    // in the settings UI recreates this adapter.
+    // Firefox is not drivable (needs a WebDriver BiDi
+    // transport) and is no longer offered (b7); this only
+    // fires for an explicitly configured Firefox
+    // executable. Report a clear unsupported error and
+    // launch nothing.
     if (!browserKindSupported(browser.kind)) {
         st.error = "FIREFOX NOT SUPPORTED YET";
-        st.detail = "USE EDGE / CHROME / EMBEDDED";
+        st.detail = "USE CHROMIUM / CHROME / EDGE";
         logPrintf("[muse-voice][adapter:browser] Firefox is "
-                    "not supported yet (WebDriver BiDi transport "
-                    "not implemented); choose Edge, Chrome or "
-                    "the embedded browser\n");
+                    "not supported (WebDriver BiDi transport "
+                    "not implemented); choose Chromium, Chrome "
+                    "or Edge\n");
         std::fflush(stdout);
         setStatus(st);
         while (!stop_) {
@@ -3550,6 +3551,43 @@ void BrowserAdapter::workerMain() {
         // profile it stays there, otherwise the escalation below
         // re-runs from the normal profile.
         bool manualRelaunch = relaunchRequested_.exchange(false);
+        // b7: a call starting while the browser is not
+        // connected must launch/connect it, not drop the
+        // event: remember the desired call/mic state (the
+        // enforcement below converges once the page is up)
+        // and reset the launch budget so this attempt is
+        // not blocked by earlier failures or auto-launch
+        // being off. ConversationStopped likewise cancels a
+        // pending start. The event is then handled here and
+        // skipped by the connected-event branch below.
+        bool eventHandled = false;
+        bool callStartLaunch = false;
+        if (haveEvent && !cdp.ws.isOpen() &&
+            (ev == AdapterEvent::ConversationStarted ||
+             ev == AdapterEvent::ConversationStopped)) {
+            gate.onEvent(ev, cfg_.pttMode == "mute",
+                         cfg_.startMuted);
+            st.desiredMutedKnown = gate.desiredKnown;
+            st.desiredMuted = gate.desiredMuted;
+            callGate.want(
+                ev == AdapterEvent::ConversationStarted);
+            callGaveUpLogged = false;
+            syncCallStatus();
+            eventHandled = true;
+            if (ev == AdapterEvent::ConversationStarted) {
+                callStartLaunch = true;
+                launchAttempts = 0;
+                connectFailures = 0;
+                nextConnectTry = now;
+                logPrintf(
+                    "[muse-voice][adapter:browser] call start "
+                    "while not connected (%s): launching / "
+                    "connecting browser\n",
+                    st.error.c_str());
+                std::fflush(stdout);
+            }
+            setStatus(st);
+        }
         if (manualRelaunch) {
             // Pressing RELAUNCH while the port stayed closed
             // through earlier launches means the profile is held
@@ -3713,8 +3751,8 @@ void BrowserAdapter::workerMain() {
                 int sinceLaunch = (int)std::chrono::duration_cast<
                     std::chrono::seconds>(now - lastLaunch).count();
                 bool mayRelaunch = browserShouldRelaunch(
-                    cfg_, manualRelaunch, launchAttempts,
-                    sinceLaunch);
+                    cfg_, manualRelaunch || callStartLaunch,
+                    launchAttempts, sinceLaunch);
                 // a12: something is listening but CDP HTTP/WS is
                 // not answering (TIMEOUT/RESET/404/...).
                 // Relaunching cannot fix that: the launch hands
@@ -3817,7 +3855,8 @@ void BrowserAdapter::workerMain() {
                         st.detail =
                             "LAUNCH FAILED: CHECK KIND/EXE";
                     }
-                } else if (!cfg_.autoLaunch && !manualRelaunch) {
+                } else if (!cfg_.autoLaunch && !manualRelaunch &&
+                           !callStartLaunch) {
                     st.detail =
                         "AUTO-LAUNCH OFF: PRESS RELAUNCH";
                 } else if (launchAttempts >=
@@ -3870,7 +3909,9 @@ void BrowserAdapter::workerMain() {
             }
         }
 
-        if (haveEvent && cdp.ws.isOpen() && st.loginLikely) {
+        if (eventHandled) {
+            // Desired state recorded above (b7).
+        } else if (haveEvent && cdp.ws.isOpen() && st.loginLikely) {
             // Login wait: never click anything on the sign-in page.
             // The in-page script guards this too; dropping here
             // also avoids a pointless CDP round-trip per press.

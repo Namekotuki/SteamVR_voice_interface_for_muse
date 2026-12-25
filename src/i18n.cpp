@@ -68,7 +68,7 @@ const UiStrings& uiStrings(Language lang) {
         // Chat Log / Browser / Other).
         "CALL", "DISPLAY+INPUT", "CHAT LOG", "BROWSER", "OTHER",
         "OPEN BROWSER TAB >",
-        "NOTE: EMBEDDED BROWSER = BROWSER TAB",
+        "NOTE: EMBEDDED VIEW IN BROWSER TAB",
         "CURRENT STATE", "CALL", "MIC", "AUDIO OUTPUT",
         "MUTED (TALK BUTTON UNMUTES)", "OPEN",
         "HINT",
@@ -162,7 +162,7 @@ const UiStrings& uiStrings(Language lang) {
         // a47: tabbed settings UI.
         "通話", "表示と入力", "チャットログ", "ブラウザー", "その他",
         "ブラウザータブを開く　>",
-        "※内蔵ブラウザーの画面は「ブラウザー」タブに統合",
+        "※内蔵ブラウザーの画面は「ブラウザー」タブで確認可能",
         "いまの状態", "通話", "マイク", "音声出力",
         "ミュート中（発話ボタンで解除）", "開いている",
         "ヒント",

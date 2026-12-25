@@ -14,6 +14,7 @@
 // on-device, otherwise an OpenXR composition-layer / WebXR shell).
 // See README.md "Steam Frame単体へのロードマップ".
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
@@ -282,7 +283,15 @@ struct App {
     }
     // Switch connection live from the dashboard, handing the
     // current conversation state over to the new connection.
-    void setAdapter(const std::string& name) {
+    void setAdapter(const std::string& requested) {
+        // b7: embedded cannot be selected off Windows.
+#ifdef _WIN32
+        const std::string name =
+            normalizeAdapterForPlatform(requested, true);
+#else
+        const std::string name =
+            normalizeAdapterForPlatform(requested, false);
+#endif
         if (cfg.adapter == name && adapter) return;
         if (adapter) {
             if (state.talkHeld()) adapter->onEvent(AdapterEvent::TalkStopped);
@@ -392,18 +401,14 @@ struct App {
         v.browserLoginWait =
             v.browserStatus.find("LOGIN WAIT") != std::string::npos;
         v.browserKind = cfg.browser.kind;
-        if (previewWindowsKinds) v.windowsBrowserKinds = true;
+        if (previewWindowsKinds) {
+            v.windowsBrowserKinds = true;
+            v.embeddedAvailable = true;  // preview as Windows
+        }
         if (adapter) v.browserDetail = adapter->detailLine();
-        // a24: surface avatar-fetch diagnostics in the settings
-        // UI when there is no more urgent detail line, so a
-        // generic-mark fallback is explainable on device
-        // (full detail is in the console log).
-        if (adapter && !adapter->avatarDiag().empty() &&
-            adapter->avatarDiag().find("OK") == std::string::npos &&
-            (v.browserDetail.empty() ||
-             v.browserDetail.rfind("EMBEDDED", 0) == 0 ||
-             v.browserDetail.rfind("RECOVERY", 0) == 0))
-            v.browserDetail = adapter->avatarDiag();
+        // b7: avatar-fetch diagnostics ("AVATAR: ...") are
+        // log-only now; the connection status no longer
+        // shows them. The adapters still log every change.
         if (auto* browser =
                 dynamic_cast<BrowserAdapter*>(adapter.get())) {
             v.browserRunning = browser->status().browserName;
@@ -411,7 +416,7 @@ struct App {
         if (!browserStatusOverride.empty() &&
             v.browserRunning.empty())
             v.browserRunning =
-                cfg.browser.kind == "firefox" ? "FIREFOX" : "EDGE";
+                cfg.browser.kind == "chrome" ? "CHROME" : "EDGE";
         v.followTarget = cfg.followTarget;  // a47
         v.panelHideWhenNotLooking =
             cfg.panelHideWhenNotLooking;  // b4
@@ -528,9 +533,22 @@ std::unique_ptr<IAdapter> makeAdapter(const Config& cfg) {
     // the saved volume; live changes go via setCallVolume.
     BrowserConfig browser = cfg.browser;
     browser.volumePercent = cfg.callVolumePercent;
-    if (cfg.adapter == "browser")
+#ifdef _WIN32
+    const std::string adapterName =
+        normalizeAdapterForPlatform(cfg.adapter, true);
+#else
+    const std::string adapterName =
+        normalizeAdapterForPlatform(cfg.adapter, false);
+    // b7: off Windows the external browser is the only
+    // connection, so it always auto-launches and connects
+    // to the Muse page at app startup (adapter creation
+    // starts its worker) and again when a call starts
+    // (see BrowserAdapter), whatever the config says.
+    browser.autoLaunch = true;
+#endif
+    if (adapterName == "browser")
         return std::make_unique<BrowserAdapter>(browser);
-    if (cfg.adapter == "embedded")
+    if (adapterName == "embedded")
         return std::make_unique<EmbeddedAdapter>(browser,
                                                  cfg.embedded);
     return std::make_unique<LoggingAdapter>();
@@ -641,9 +659,9 @@ int runPreview(const std::string& path, const std::string& stateName,
                     path.c_str(), stateName.c_str());
         return 0;
     }
-    // a42/a47: dashboard-<tab> previews each settings tab.
+    // dashboard-<tab> previews each settings tab.
     // Extra variants: dashboard-call-browser (external
-    // browser kind row, Firefox on Windows) and
+    // browser kind row, Windows kinds) and
     // dashboard-display-input-hmd (HMD follow + note).
     SettingsTab previewTab = SettingsTab::Call;
     bool previewBrowserKind = false;
@@ -719,11 +737,12 @@ int runPreview(const std::string& path, const std::string& stateName,
             app.diag.lastEventAgeSec = 12;
             app.cfg.adapter = previewBrowserKind ? "browser"
                                                  : "embedded";
+            // Preview the Windows connection choices (the
+            // embedded option exists there) on any host.
+            app.previewWindowsKinds = true;
             if (previewBrowserKind) {
-                app.cfg.browser.kind = "firefox";
-                app.previewWindowsKinds = true;
-                app.browserStatusOverride =
-                    "ERROR: FIREFOX NOT SUPPORTED YET";
+                app.cfg.browser.kind = "chrome";
+                app.browserStatusOverride = "CONNECTED - READY";
             }
             if (previewHmd) app.cfg.followTarget = "hmd";
             // b4: show the hide-when-not-looking rows on.
@@ -1070,10 +1089,103 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     std::string vrmanifest =
         findAsset(exeDir, manifestRelPath());
     if (!vrmanifest.empty() && vr::VRApplications()) {
+        // b7: SteamVR keeps the first manifest registered
+        // for an app_key; when a newer copy runs from a
+        // different folder (versioned install dirs), plain
+        // AddApplicationManifest does not move the stored
+        // binary path, so auto-launch kept starting the
+        // old version. Read what SteamVR has stored, and
+        // when its binary path is not this install, drop
+        // the stale registration and re-add ours. The
+        // auto-launch flag lives against the app_key, so
+        // preserve it across the re-registration.
+        auto readProp = [](vr::EVRApplicationProperty which,
+                           char* buf, size_t len) {
+            vr::EVRApplicationError err =
+                vr::VRApplicationError_None;
+            buf[0] = '\0';
+            vr::VRApplications()->GetApplicationPropertyString(
+                steamVrAppKey(), which, buf, (uint32_t)len,
+                &err);
+            return err;
+        };
+        char storedBinary[1024] = "";
+        char storedWorkDir[1024] = "";
+        readProp(vr::VRApplicationProperty_BinaryPath_String,
+                 storedBinary, sizeof(storedBinary));
+        readProp(vr::VRApplicationProperty_WorkingDirectory_String,
+                 storedWorkDir, sizeof(storedWorkDir));
+        bool autoLaunchBefore =
+            vr::VRApplications()->GetApplicationAutoLaunch(
+                steamVrAppKey());
+        // This install's binary, as SteamVR would store it:
+        // the manifest lives in assets/, binary_path is
+        // ../<exe>. Compare case-insensitively on Windows
+        // paths by normalising separators and case.
+        auto normalise = [](std::string p) {
+            for (char& ch : p) {
+                if (ch == '\\') ch = '/';
+                ch = (char)std::tolower((unsigned char)ch);
+            }
+            while (p.size() > 1 && p.back() == '/')
+                p.pop_back();
+            return p;
+        };
+        std::string manifestDir =
+            vrmanifest.substr(0, vrmanifest.find_last_of("/\\"));
+        std::string installDirOfManifest =
+            manifestDir.substr(0, manifestDir.find_last_of("/\\"));
+        std::string expectedBinary = normalise(
+            installDirOfManifest + "/" +
+#ifdef _WIN32
+            "steamvr-voice-interface-for-muse.exe"
+#else
+            "steamvr-voice-interface-for-muse"
+#endif
+        );
+        std::string stored = normalise(storedBinary);
+        bool stale = !stored.empty() &&
+                     stored != expectedBinary &&
+                     normalise(storedWorkDir) !=
+                         normalise(installDirOfManifest);
+        if (stale) {
+            // RemoveApplicationManifest takes the manifest
+            // path SteamVR registered; we only know the
+            // stored binary/working dir, so reconstruct the
+            // old manifest path from the working directory
+            // (install dir) when present, else from the
+            // binary's folder.
+            std::string oldDir = storedWorkDir[0]
+                                     ? std::string(storedWorkDir)
+                                     : std::string(storedBinary)
+                                           .substr(0, std::string(
+                                                          storedBinary)
+                                                          .find_last_of(
+                                                              "/\\"));
+            std::string oldManifest =
+                oldDir + "/" + manifestRelPath();
+            auto re = vr::VRApplications()
+                          ->RemoveApplicationManifest(
+                              oldManifest.c_str());
+            logPrintf("[muse-voice] stale manifest "
+                      "registration: stored binary=%s "
+                      "workDir=%s; RemoveApplicationManifest"
+                      "(%s) -> %d\n",
+                      storedBinary, storedWorkDir,
+                      oldManifest.c_str(), (int)re);
+        }
         auto e = vr::VRApplications()->AddApplicationManifest(
             vrmanifest.c_str(), false);
         logPrintf("[muse-voice] AddApplicationManifest(%s) -> %d\n",
                   vrmanifest.c_str(), (int)e);
+        if (stale && autoLaunchBefore) {
+            auto ae = vr::VRApplications()
+                          ->SetApplicationAutoLaunch(
+                              steamVrAppKey(), true);
+            logPrintf("[muse-voice] auto-launch flag restored "
+                      "after re-registration (err=%d)\n",
+                      (int)ae);
+        }
         // a40: tie this process to the app_key so SteamVR's
         // binding UI and diagnostics attribute the running app
         // correctly, and verify the registration took: the app
@@ -1098,10 +1210,24 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             steamVrAppKey(),
             vr::VRApplicationProperty_ActionManifestURL_String, prop,
             sizeof(prop), &perr);
+        char nowBinary[1024] = "";
+        char nowWorkDir[1024] = "";
+        readProp(vr::VRApplicationProperty_BinaryPath_String,
+                 nowBinary, sizeof(nowBinary));
+        readProp(vr::VRApplicationProperty_WorkingDirectory_String,
+                 nowWorkDir, sizeof(nowWorkDir));
         logPrintf("[muse-voice] application %s installed=%d "
-                    "identify=%d actionManifest=%s (err=%d)\n",
+                    "identify=%d actionManifest=%s (err=%d) "
+                    "binary=%s workDir=%s autoLaunch=%d\n",
                     steamVrAppKey(), installed ? 1 : 0, (int)ie,
-                    prop[0] ? prop : "(none)", (int)perr);
+                    prop[0] ? prop : "(none)", (int)perr,
+                    nowBinary[0] ? nowBinary : "(none)",
+                    nowWorkDir[0] ? nowWorkDir : "(none)",
+                    vr::VRApplications()
+                            ->GetApplicationAutoLaunch(
+                                steamVrAppKey())
+                        ? 1
+                        : 0);
     } else {
         logPrintf("[muse-voice] WARNING: vrmanifest not found; "
                     "SteamVR binding UI will not list this app\n");
@@ -2057,9 +2183,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 app.setAdapter("embedded");
                 saveSettings();
                 break;
+            case DashboardButton::BrowserFirefox:
+                break;  // b7: no longer offered, never hit
             case DashboardButton::BrowserAuto:
             case DashboardButton::BrowserChromium:
-            case DashboardButton::BrowserFirefox:
             case DashboardButton::BrowserChrome:
             case DashboardButton::BrowserEdge: {
                 std::string kind =
@@ -2067,11 +2194,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         ? "auto"
                         : btn == DashboardButton::BrowserChromium
                               ? "chromium"
-                              : btn == DashboardButton::BrowserFirefox
-                                    ? "firefox"
-                                    : btn == DashboardButton::BrowserChrome
-                                          ? "chrome"
-                                          : "edge";
+                              : btn == DashboardButton::BrowserChrome
+                                    ? "chrome"
+                                    : "edge";
                 app.setBrowserKind(kind);
                 saveSettings();
                 break;

@@ -37,6 +37,7 @@ struct DesktopSettingsWindow::Impl {
         ctx.tab = v.tab;
         ctx.browserKindVisible = v.adapter == "browser";
         ctx.windowsBrowserKinds = v.windowsBrowserKinds;
+        ctx.embeddedAvailable = v.embeddedAvailable;
         ctx.chatSeparated = !v.chatLogDocked;  // a48
         ctx.chatLogEnabled = v.chatLogEnabled;
         ctx.panelWristFollowing =

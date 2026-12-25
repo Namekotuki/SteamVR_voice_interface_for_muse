@@ -18,6 +18,12 @@ namespace muse_voice {
 // wins over this default.
 const char* defaultAdapterForPlatform(bool windows);
 const char* defaultAdapterName();  // for the platform built for
+// b7: the embedded connection is Windows-only. A config
+// naming it on another platform falls back to the
+// external-browser connection instead of breaking; every
+// other value passes through unchanged.
+std::string normalizeAdapterForPlatform(
+    const std::string& adapter, bool windows);
 
 struct Config {
     // a17: display name of the connected Muse. Empty or "auto" =

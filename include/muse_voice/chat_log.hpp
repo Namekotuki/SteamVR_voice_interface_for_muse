@@ -142,7 +142,10 @@ public:
 
     void setEnabled(bool enabled) {
         if (enabled_ && !enabled) entries_.clear();
-        if (!enabled_ && enabled) baselinePending_ = true;
+        if (!enabled_ && enabled) {
+            baselinePending_ = true;
+            baselineSettlePolls_ = 0;
+        }
         enabled_ = enabled;
     }
     bool enabled() const { return enabled_; }
@@ -207,6 +210,7 @@ public:
         entries_.clear();
         lastSnapshot_.clear();
         baselinePending_ = true;
+        baselineSettlePolls_ = 0;
     }
 
 private:
@@ -215,6 +219,9 @@ private:
     int maxVisible_ = (int)kMaxVisible;  // b3
     bool keepExpanded_ = true;  // a26
     bool baselinePending_ = true;
+    // b7: polls absorbed silently after the baseline while
+    // role inference settles (see update()).
+    int baselineSettlePolls_ = 0;
     std::vector<ChatMessage> lastSnapshot_;
     std::vector<ChatPopupEntry> entries_;
 };

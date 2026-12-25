@@ -101,8 +101,10 @@ cat "$WIN_ZIP.sha256"
 SRC_ZIP="../$BASE-$VERSION.zip"
 rm -f "$SRC_ZIP"
 zip -qr "$SRC_ZIP" . \
-  -x "build/*" "build-win64/*" "dist-win64/*" \
-     "*.zip" "*.zip.sha256" "*.cfg" "preview_*.png"
+  -x "build/*" "build-win64/*" "build-aarch64/*" \
+     "dist-win64/*" "dist-linux-arm64/*" \
+     "*.zip" "*.zip.sha256" "*.tar.gz" "*.tar.gz.sha256" \
+     "*.cfg" "preview_*.png"
 # Re-root entries under steamvr-voice-interface-for-muse-<version>/
 python3 - "$SRC_ZIP" "$VERSION" <<'PY'
 import sys, zipfile, os, tempfile, shutil

@@ -38,6 +38,21 @@ static int failures = 0, checks = 0;
         }                                                               \
     } while (0)
 
+// b7: feed a baseline snapshot and absorb the settle
+// window (three changed snapshots) so a test starts from
+// the steady state where new messages pop.
+static void settleChatBaseline(
+    ChatLogPopups& pop, std::vector<ChatMessage> base,
+    double now) {
+    pop.update(base, now);
+    for (int i = 0; i < 3; ++i) {
+        auto snap = base;
+        snap.push_back({"muse", "settle" + std::to_string(i)});
+        pop.update(snap, now + 0.1 * (i + 1));
+        base = snap;
+    }
+}
+
 static void testStateMachine() {
     ConversationState s;
     AdapterEvent out;
@@ -600,7 +615,12 @@ static void testDashboardPanel() {
         DashboardButton::RelaunchBrowser, DashboardButton::UpdateAction,
     };
     for (DashboardButton b : all) {
-        Panel::Rect r = DashboardPanel::rectFor(b);
+        // b7: lay out as Windows (embedded available) so
+        // every offered button has a rect on any build host.
+        DashboardPanel::HitContext baseCtx;
+        baseCtx.embeddedAvailable = true;
+        baseCtx.windowsBrowserKinds = false;
+        Panel::Rect r = DashboardPanel::rectFor(b, baseCtx);
         CHECK(r.w > 0 && r.h > 0);
         CHECK(r.x >= 0 && r.y >= 0 &&
               r.x + r.w <= DashboardPanel::kWidth &&
@@ -608,16 +628,20 @@ static void testDashboardPanel() {
         auto c = center(r);
         // a42: hit on its owning tab; tab-bar buttons hit
         // from every tab, other buttons never leak across tabs.
+        DashboardPanel::HitContext ownCtx = baseCtx;
+        ownCtx.tab = DashboardPanel::tabFor(b);
         CHECK(DashboardPanel::hitTest(c.first, c.second,
-                                      DashboardPanel::tabFor(b)) == b);
+                                      ownCtx) == b);
         bool isTabButton = b >= DashboardButton::TabCall &&
                            b <= DashboardButton::TabOther;
         for (SettingsTab t :
              {SettingsTab::Call, SettingsTab::DisplayInput,
               SettingsTab::ChatLog, SettingsTab::Browser,
               SettingsTab::Other}) {
+            DashboardPanel::HitContext tCtx = baseCtx;
+            tCtx.tab = t;
             DashboardButton hit =
-                DashboardPanel::hitTest(c.first, c.second, t);
+                DashboardPanel::hitTest(c.first, c.second, tCtx);
             bool isLanguageButton =
                 b == DashboardButton::LanguageEnglish ||
                 b == DashboardButton::LanguageJapanese;
@@ -648,28 +672,67 @@ static void testDashboardPanel() {
     CHECK(DashboardPanel::tabFor(
               DashboardButton::ToggleDesktopWindow) ==
           SettingsTab::Other);
-    // a47: browser-kind row only with the external browser;
-    // the second slot is Firefox on Windows, Chromium on
-    // Linux/SteamOS, and never both.
+    // b7: browser-kind row only with the external browser.
+    // Windows: Auto/Chrome/Edge (no Chromium, no Firefox);
+    // other platforms: Auto/Chromium/Chrome/Edge. Firefox
+    // has no rect and is never hit anywhere.
     {
-        Panel::Rect r =
-            DashboardPanel::rectFor(DashboardButton::BrowserFirefox);
-        int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
         DashboardPanel::HitContext ctx;
         ctx.tab = SettingsTab::Call;
         ctx.browserKindVisible = true;
         ctx.windowsBrowserKinds = true;
-        CHECK(DashboardPanel::hitTest(cx, cy, ctx) ==
-              DashboardButton::BrowserFirefox);
+        ctx.embeddedAvailable = true;
+        for (DashboardButton b :
+             {DashboardButton::BrowserAuto,
+              DashboardButton::BrowserChrome,
+              DashboardButton::BrowserEdge}) {
+            Panel::Rect r = DashboardPanel::rectFor(b, ctx);
+            CHECK(r.w > 0 && r.h > 0);
+            CHECK(DashboardPanel::hitTest(
+                      r.x + r.w / 2, r.y + r.h / 2, ctx) == b);
+        }
+        CHECK(DashboardPanel::rectFor(
+                  DashboardButton::BrowserChromium, ctx)
+                  .w == 0);
+        CHECK(DashboardPanel::rectFor(
+                  DashboardButton::BrowserFirefox, ctx)
+                  .w == 0);
         ctx.windowsBrowserKinds = false;
-        CHECK(DashboardPanel::hitTest(cx, cy, ctx) ==
-              DashboardButton::BrowserChromium);
+        ctx.embeddedAvailable = false;
+        for (DashboardButton b :
+             {DashboardButton::BrowserAuto,
+              DashboardButton::BrowserChromium,
+              DashboardButton::BrowserChrome,
+              DashboardButton::BrowserEdge}) {
+            Panel::Rect r = DashboardPanel::rectFor(b, ctx);
+            CHECK(r.w > 0 && r.h > 0);
+            CHECK(DashboardPanel::hitTest(
+                      r.x + r.w / 2, r.y + r.h / 2, ctx) == b);
+        }
+        CHECK(DashboardPanel::rectFor(
+                  DashboardButton::BrowserFirefox, ctx)
+                  .w == 0);
+        // No embedded option off Windows: zero rect, never
+        // hit, and the browser choice takes the whole row.
+        CHECK(DashboardPanel::rectFor(
+                  DashboardButton::AdapterEmbedded, ctx)
+                  .w == 0);
+        Panel::Rect wide = DashboardPanel::rectFor(
+            DashboardButton::AdapterBrowser, ctx);
+        CHECK(wide.w >= 400);
+        CHECK(DashboardPanel::hitTest(
+                  wide.x + wide.w - 4, wide.y + wide.h / 2,
+                  ctx) == DashboardButton::AdapterBrowser);
         ctx.browserKindVisible = false;
-        CHECK(DashboardPanel::hitTest(cx, cy, ctx) ==
+        Panel::Rect cr = DashboardPanel::rectFor(
+            DashboardButton::BrowserChromium, ctx);
+        CHECK(DashboardPanel::hitTest(
+                  cr.x + cr.w / 2, cr.y + cr.h / 2, ctx) ==
               DashboardButton::None);
         ctx.browserKindVisible = true;
         ctx.tab = SettingsTab::Other;
-        CHECK(DashboardPanel::hitTest(cx, cy, ctx) !=
+        CHECK(DashboardPanel::hitTest(
+                  cr.x + cr.w / 2, cr.y + cr.h / 2, ctx) !=
               DashboardButton::BrowserChromium);
     }
     // a47: Call tab has one wide call-state button (no mute
@@ -705,12 +768,15 @@ static void testDashboardPanel() {
             CHECK(hit != DashboardButton::AdapterLogging &&
                   hit != DashboardButton::AdapterHotkey);
         }
-    // The two connection choices are wide, side by side.
+    // The two connection choices are wide, side by side
+    // (where embedded exists).
     {
-        Panel::Rect rb =
-            DashboardPanel::rectFor(DashboardButton::AdapterBrowser);
-        Panel::Rect re =
-            DashboardPanel::rectFor(DashboardButton::AdapterEmbedded);
+        DashboardPanel::HitContext ctx;
+        ctx.embeddedAvailable = true;
+        Panel::Rect rb = DashboardPanel::rectFor(
+            DashboardButton::AdapterBrowser, ctx);
+        Panel::Rect re = DashboardPanel::rectFor(
+            DashboardButton::AdapterEmbedded, ctx);
         CHECK(rb.w >= 200 && re.w >= 200 && rb.y == re.y &&
               rb.x + rb.w < re.x);
     }
@@ -769,6 +835,7 @@ static void testDashboardPanel() {
         DashboardPanel tabs;
         DashboardView tv;
         tv.language = Language::Japanese;
+        tv.embeddedAvailable = true;  // hosted-page case
         for (SettingsTab t :
              {SettingsTab::Call, SettingsTab::DisplayInput,
               SettingsTab::ChatLog, SettingsTab::Browser,
@@ -1251,18 +1318,23 @@ static void testBrowserAdapter() {
         CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2) == b);
     }
     {
-        // a47: Firefox (Windows) / Chromium (Linux) second slot.
-        Panel::Rect r =
-            DashboardPanel::rectFor(DashboardButton::BrowserFirefox);
+        // b7: Chromium slot exists only off Windows;
+        // Firefox is never offered.
         DashboardPanel::HitContext ctx;
-        ctx.windowsBrowserKinds = true;
-        CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
-                                      ctx) ==
-              DashboardButton::BrowserFirefox);
         ctx.windowsBrowserKinds = false;
+        Panel::Rect r = DashboardPanel::rectFor(
+            DashboardButton::BrowserChromium, ctx);
+        CHECK(r.w > 0);
         CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
                                       ctx) ==
               DashboardButton::BrowserChromium);
+        ctx.windowsBrowserKinds = true;
+        CHECK(DashboardPanel::rectFor(
+                  DashboardButton::BrowserChromium, ctx)
+                  .w == 0);
+        CHECK(DashboardPanel::rectFor(
+                  DashboardButton::BrowserFirefox, ctx)
+                  .w == 0);
     }
 
     // a11 recovery policy: backoff is capped, auto-relaunch obeys
@@ -1738,15 +1810,18 @@ static void testBrowserLaunch() {
           BrowserKind::Firefox);
     CHECK(inferBrowserKind("/usr/bin/firefox") ==
           BrowserKind::Firefox);
-    // a47: Firefox is selectable but not supported yet (no
-    // CDP; WebDriver BiDi transport not implemented).
+    // Firefox is not supported (no CDP; WebDriver BiDi
+    // transport not implemented) and no longer offered.
     CHECK(!browserKindSupported(BrowserKind::Firefox));
     CHECK(browserKindSupported(BrowserKind::Edge));
     CHECK(browserKindSupported(BrowserKind::Chromium));
     // a47: Windows chromium leftover -> auto; Linux keeps it.
     CHECK(normalizeBrowserKind("chromium", true) == "auto");
     CHECK(normalizeBrowserKind("chromium", false) == "chromium");
-    CHECK(normalizeBrowserKind("firefox", true) == "firefox");
+    // b7: leftover firefox config falls back to auto.
+    CHECK(normalizeBrowserKind("firefox", true) == "auto");
+    CHECK(normalizeBrowserKind("firefox", false) == "auto");
+    CHECK(normalizeBrowserKind("Firefox", true) == "auto");
     CHECK(normalizeBrowserKind("nonsense", true) == "auto");
     CHECK(parseBrowserKind("Chrome") == BrowserKind::Chrome);
     CHECK(parseBrowserKind("edge") == BrowserKind::Edge);
@@ -1764,9 +1839,8 @@ static void testBrowserLaunch() {
           BrowserKind::Chrome);
     CHECK(inferBrowserKind("/opt/brave/brave") == BrowserKind::Custom);
 
-    // Auto priority: Windows Edge > Chrome (a47: no Chromium,
-    // Firefox is never auto-picked); Linux/SteamOS prefers
-    // the system Chromium (standalone target).
+    // Auto priority: Windows Edge > Chrome (no Chromium);
+    // Linux prefers the system Chromium.
     CHECK(browserKindPriority(true).front() == BrowserKind::Edge);
     CHECK(browserKindPriority(false).front() == BrowserKind::Chromium);
     CHECK(browserKindPriority(true).size() == 2);
@@ -1846,18 +1920,23 @@ static void testBrowserLaunch() {
     // while CDP was unreachable); the tab is opened once over CDP.
     CHECK(!has(cfg.url));
 
-    // browser_kind persists through saveSettingsToConfig.
+    // browser_kind persists through saveSettingsToConfig;
+    // a leftover firefox value loads back as auto (b7).
     const char* path = "muse_voice_test_browser_kind.cfg";
     Config c = defaultConfig();
     c.adapter = "browser";
-    c.browser.kind = "firefox";
+    c.browser.kind = "chrome";
     CHECK(saveSettingsToConfig(path, c));
     Config loaded;
     std::string err;
     CHECK(loadConfig(path, loaded, err));
-    CHECK(loaded.browser.kind == "firefox");
+    CHECK(loaded.browser.kind == "chrome");
+    c.browser.kind = "firefox";
+    CHECK(saveSettingsToConfig(path, c));
+    CHECK(loadConfig(path, loaded, err));
+    CHECK(loaded.browser.kind == "auto");
     std::remove(path);
-    // a47: launching Firefox is refused with a clear error,
+    // Launching Firefox is refused with a clear error,
     // never with Chromium/CDP flags.
     {
         ResolvedBrowser ff;
@@ -2030,7 +2109,22 @@ static void testEmbeddedAdapter() {
     Config cfg;
     std::string err;
     CHECK(loadConfig(path, cfg, err));
+    // b7: embedded config falls back to browser off Windows.
+#ifdef _WIN32
     CHECK(cfg.adapter == "embedded");
+#else
+    CHECK(cfg.adapter == "browser");
+#endif
+    CHECK(normalizeAdapterForPlatform("embedded", true) ==
+          "embedded");
+    CHECK(normalizeAdapterForPlatform("embedded", false) ==
+          "browser");
+    CHECK(normalizeAdapterForPlatform("browser", false) ==
+          "browser");
+    CHECK(defaultAdapterForPlatform(true) ==
+          std::string("embedded"));
+    CHECK(defaultAdapterForPlatform(false) ==
+          std::string("browser"));
     CHECK(!cfg.embedded.showWindow);
     CHECK(cfg.embedded.micPermission == "allow");
     CHECK(cfg.embedded.profileDir == "D:\\muse-voice-profile");
@@ -2039,14 +2133,23 @@ static void testEmbeddedAdapter() {
     CHECK(!EmbeddedConfig{}.muteAudio);
     std::remove(path);
 
-    // Dashboard offers EMBEDDED and hit-tests it.
-    Panel::Rect r =
-        DashboardPanel::rectFor(DashboardButton::AdapterEmbedded);
+    // Dashboard offers EMBEDDED where it exists (Windows)
+    // and hit-tests it; off Windows it is absent (b7).
+    DashboardPanel::HitContext ectx;
+    ectx.embeddedAvailable = true;
+    Panel::Rect r = DashboardPanel::rectFor(
+        DashboardButton::AdapterEmbedded, ectx);
     CHECK(r.w > 0 && r.h > 0);
-    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2) ==
+    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
+                                  ectx) ==
           DashboardButton::AdapterEmbedded);
+    ectx.embeddedAvailable = false;
+    CHECK(DashboardPanel::rectFor(
+              DashboardButton::AdapterEmbedded, ectx)
+              .w == 0);
     DashboardView v;
     v.adapter = "embedded";
+    v.embeddedAvailable = true;
     v.browserStatus = "CONNECTED - READY";
     DashboardPanel dash;
     CHECK(dash.render(v));
@@ -2685,12 +2788,17 @@ static void testI18n() {
     CHECK(std::string(ja.desktopSettingsOff) ==
           "デスクトップに設定画面を表示：OFF");
     CHECK(std::string(ja.firefoxNote) == "Firefoxは未対応です");
+    // b7: embedded-browser note wording.
+    CHECK(std::string(ja.browserTabNote) ==
+          "※内蔵ブラウザーの画面は「ブラウザー」タブで確認可能");
     CHECK(localizeLine(Language::Japanese,
                        "ERROR: FIREFOX NOT SUPPORTED YET") ==
           "エラー：Firefoxは未対応です");
     const UiStrings& en = uiStrings(Language::English);
     CHECK(std::string(en.sectionLaserAngle) ==
           "LASER POINTER ANGLE CHANGE");
+    CHECK(std::string(en.browserTabNote) ==
+          "NOTE: EMBEDDED VIEW IN BROWSER TAB");
     CHECK(std::string(en.openBindingUi) ==
           "OPEN STEAMVR BINDING SETTINGS");
     CHECK(std::string(en.tabDisplayInput) == "DISPLAY+INPUT");
@@ -2922,29 +3030,39 @@ static void testChatLog() {
     CHECK(chatLogSecondsStep(7, 1) == 8);
     CHECK(chatLogSecondsStep(7, -1) == 5);
 
-    // Baseline: existing history does not pop up.
+    // Baseline: existing history does not pop up. b7: the
+    // settle window after the baseline is absorbed first
+    // (settle0..2 join the snapshot), so the checks below
+    // start from the steady state.
     ChatLogPopups pop;
     pop.setEnabled(true);
     pop.setSeconds(8);
-    CHECK(!pop.update({{"user", "old"}, {"muse", "history"}}, 0));
+    settleChatBaseline(pop,
+                       {{"user", "old"}, {"muse", "history"}}, 0);
     CHECK(pop.entries().empty());
     // A new message pops; identical snapshot is a no-op.
     CHECK(pop.update({{"user", "old"}, {"muse", "history"},
-                      {"user", "hello"}},
+                      {"muse", "settle0"}, {"muse", "settle1"},
+                      {"muse", "settle2"}, {"user", "hello"}},
                      1));
     CHECK(pop.entries().size() == 1);
     CHECK(pop.entries()[0].role == "user");
     CHECK(!pop.update({{"user", "old"}, {"muse", "history"},
-                       {"user", "hello"}},
+                       {"muse", "settle0"}, {"muse", "settle1"},
+                       {"muse", "settle2"}, {"user", "hello"}},
                       2));
     // Streaming: the last message growing refreshes its popup
     // in place and pushes the expiry out.
     CHECK(pop.update({{"user", "old"}, {"muse", "history"},
-                      {"user", "hello"}, {"muse", "Hi"}},
+                      {"muse", "settle0"}, {"muse", "settle1"},
+                      {"muse", "settle2"}, {"user", "hello"},
+                      {"muse", "Hi"}},
                      3));
     CHECK(pop.entries().size() == 2);
     CHECK(pop.update({{"user", "old"}, {"muse", "history"},
-                      {"user", "hello"}, {"muse", "Hi there"}},
+                      {"muse", "settle0"}, {"muse", "settle1"},
+                      {"muse", "settle2"}, {"user", "hello"},
+                      {"muse", "Hi there"}},
                      6));
     CHECK(pop.entries().size() == 2);
     CHECK(pop.entries()[1].text == "Hi there");
@@ -2963,9 +3081,15 @@ static void testChatLog() {
     CHECK(!pop.update({{"user", "while off"}}, 20));
     CHECK(pop.entries().empty());
     pop.setEnabled(true);
-    CHECK(!pop.update({{"user", "while off"}}, 21));
+    // b7: re-enabling re-arms the baseline and its settle
+    // window, so the backlog (and the settle polls) stay
+    // silent; only a message after that pops.
+    settleChatBaseline(pop, {{"user", "while off"}}, 21);
     CHECK(pop.entries().empty());
-    CHECK(pop.update({{"user", "while off"}, {"muse", "back"}}, 22));
+    CHECK(pop.update({{"user", "while off"},
+                      {"muse", "settle0"}, {"muse", "settle1"},
+                      {"muse", "settle2"}, {"muse", "back"}},
+                     22));
     CHECK(pop.entries().size() == 1);
     // Turning off clears live popups immediately.
     pop.setEnabled(false);
@@ -2974,9 +3098,10 @@ static void testChatLog() {
     // At most kMaxVisible bubbles; oldest fall off.
     ChatLogPopups many;
     many.setSeconds(60);
-    many.update({{"user", "1"}}, 0);  // baseline
-    many.update({{"user", "1"}, {"muse", "2"}, {"user", "3"},
-                 {"muse", "4"}},
+    settleChatBaseline(many, {{"user", "1"}}, 0);
+    many.update({{"user", "1"}, {"muse", "settle0"},
+                 {"muse", "settle1"}, {"muse", "settle2"},
+                 {"muse", "2"}, {"user", "3"}, {"muse", "4"}},
                 1);
     CHECK(many.entries().size() == ChatLogPopups::kMaxVisible);
     CHECK(many.entries()[0].text == "2");
@@ -3187,8 +3312,11 @@ static void testChatLog() {
         ChatLogPopups pin;
         pin.setSeconds(8);
         pin.setKeepExpanded(true);
-        pin.update({{"user", "before"}}, 0);  // baseline
-        pin.update({{"user", "before"}, {"muse", "long reply"}}, 1);
+        settleChatBaseline(pin, {{"user", "before"}}, 0);
+        pin.update({{"user", "before"}, {"muse", "settle0"},
+                    {"muse", "settle1"}, {"muse", "settle2"},
+                    {"muse", "long reply"}},
+                   1);
         CHECK(pin.entries().size() == 1);
         CHECK(!pin.toggleExpanded(5, 2));  // out of range
         CHECK(pin.toggleExpanded(0, 2));
@@ -3196,8 +3324,9 @@ static void testChatLog() {
         CHECK(!pin.expire(100));  // pinned: never expires
         CHECK(pin.entries().size() == 1);
         // New messages do not evict the pinned entry.
-        pin.update({{"user", "before"}, {"muse", "long reply"},
-                    {"user", "a"},
+        pin.update({{"user", "before"}, {"muse", "settle0"},
+                    {"muse", "settle1"}, {"muse", "settle2"},
+                    {"muse", "long reply"}, {"user", "a"},
                     {"muse", "b"}, {"user", "c"}},
                    101);
         bool stillThere = false;
@@ -3225,8 +3354,11 @@ static void testChatLog() {
         ChatLogPopups nopin;
         nopin.setSeconds(8);
         nopin.setKeepExpanded(false);
-        nopin.update({{"user", "before"}}, 0);  // baseline
-        nopin.update({{"user", "before"}, {"muse", "long reply"}}, 1);
+        settleChatBaseline(nopin, {{"user", "before"}}, 0);
+        nopin.update({{"user", "before"}, {"muse", "settle0"},
+                      {"muse", "settle1"}, {"muse", "settle2"},
+                      {"muse", "long reply"}},
+                     1);
         CHECK(nopin.toggleExpanded(0, 2));
         CHECK(nopin.expire(9.0));
         CHECK(nopin.entries().empty());
@@ -3461,15 +3593,25 @@ static void testChatLog() {
         ChatLogPopups rp;
         rp.setEnabled(true);
         rp.setSeconds(8);
-        CHECK(!rp.update({{"muse", "history"}}, 0));
-        CHECK(rp.update({{"muse", "history"}, {"", "hello"}}, 1));
+        settleChatBaseline(rp, {{"muse", "history"}}, 0);
+        CHECK(rp.entries().empty());
+        CHECK(rp.update({{"muse", "history"},
+                         {"muse", "settle0"}, {"muse", "settle1"},
+                         {"muse", "settle2"}, {"", "hello"}},
+                        1));
         CHECK(rp.entries().size() == 1);
         CHECK(rp.entries()[0].role.empty());
-        rp.update({{"muse", "history"}, {"user", "hello"}}, 2);
+        rp.update({{"muse", "history"}, {"muse", "settle0"},
+                   {"muse", "settle1"}, {"muse", "settle2"},
+                   {"user", "hello"}},
+                  2);
         CHECK(rp.entries().size() == 1);
         CHECK(rp.entries()[0].role == "user");
         // Streaming growth with a late role resolution too.
-        rp.update({{"muse", "history"}, {"user", "hello there"}}, 3);
+        rp.update({{"muse", "history"}, {"muse", "settle0"},
+                   {"muse", "settle1"}, {"muse", "settle2"},
+                   {"user", "hello there"}},
+                  3);
         CHECK(rp.entries().size() == 1);
         CHECK(rp.entries()[0].text == "hello there");
 
@@ -3734,8 +3876,11 @@ void testA48() {
     pops.setSeconds(60);
     std::string longText;
     for (int i = 0; i < 30; ++i) longText += "長い文章です。";
-    pops.update({{"user", "短い"}}, 99.0);  // baseline
-    pops.update({{"user", "短い"}, {"muse", longText}}, 100.0);
+    settleChatBaseline(pops, {{"user", "短い"}}, 99.0);
+    pops.update({{"user", "短い"}, {"muse", "settle0"},
+                 {"muse", "settle1"}, {"muse", "settle2"},
+                 {"muse", longText}},
+                100.0);
     CHECK(pops.entries().size() == 1);  // only the long one is new
     ChatPopupView cv;
     cv.now = 101.0;
@@ -4115,9 +4260,10 @@ static void testB2() {
     CHECK(!chatSpeakerPrefixIsSelf("Muse：やあ"));
     {
         ChatLogPopups popups;
-        popups.update({{"user", "最初の発言"}}, 0.0);
+        settleChatBaseline(popups, {{"user", "最初の発言"}}, 0.0);
         popups.update({{"user", "最初の発言"},
-                       {"", "自分：二つ目"}},
+                       {"muse", "settle0"}, {"muse", "settle1"},
+                       {"muse", "settle2"}, {"", "自分：二つ目"}},
                       1.0);
         CHECK(popups.entries().size() == 1);
         CHECK(popups.entries()[0].text == "二つ目");
@@ -4335,8 +4481,13 @@ static void testB3() {
         for (int i = 0; i < 8; ++i)
             msgs.push_back(
                 {"muse", "msg " + std::to_string(i)});
-        popups.update({msgs[0], msgs[1], msgs[2]}, 0.0);
-        popups.update(msgs, 1.0);
+        settleChatBaseline(popups, {msgs[0], msgs[1], msgs[2]},
+                           0.0);
+        std::vector<ChatMessage> snap = {
+            msgs[0], msgs[1], msgs[2], {"muse", "settle0"},
+            {"muse", "settle1"}, {"muse", "settle2"}};
+        snap.insert(snap.end(), msgs.begin() + 3, msgs.end());
+        popups.update(snap, 1.0);
         CHECK(popups.entries().size() == 5);
         CHECK(popups.entries().back().text == "msg 7");
         popups.setMaxVisible(3);
@@ -4344,7 +4495,7 @@ static void testB3() {
         // Pinned expanded entry survives trimming.
         popups.toggleExpanded(0, 2.0);
         popups.setMaxVisible(8);
-        std::vector<ChatMessage> more = msgs;
+        std::vector<ChatMessage> more = snap;
         more.push_back({"muse", "msg 8"});
         more.push_back({"muse", "msg 9"});
         more.push_back({"muse", "msg 10"});
@@ -4683,6 +4834,22 @@ static void testB4() {
                                           ctx) != b);
             ctx.panelWristFollowing = true;
         }
+        // b7: hide row directly below the panel display
+        // row, sensitivity under it, laser rows below both.
+        {
+            Panel::Rect wrist = DashboardPanel::rectFor(
+                DashboardButton::ToggleWristPanel);
+            Panel::Rect hide = DashboardPanel::rectFor(
+                DashboardButton::TogglePanelHideNotLooking);
+            Panel::Rect sens = DashboardPanel::rectFor(
+                DashboardButton::PanelLookSensitivityDown);
+            Panel::Rect laser = DashboardPanel::rectFor(
+                DashboardButton::LaserPitchDown);
+            CHECK(hide.y >= wrist.y + wrist.h);
+            CHECK(hide.y - (wrist.y + wrist.h) <= 16);
+            CHECK(sens.y >= hide.y + hide.h);
+            CHECK(laser.y >= sens.y + sens.h);
+        }
         DashboardView v;
         v.tab = SettingsTab::DisplayInput;
         v.language = Language::Japanese;
@@ -4872,19 +5039,25 @@ static void testB5() {
         pop.setSeconds(60);
         CHECK(!pop.update({}, 0));
         CHECK(!pop.update({}, 1));
-        // First real reading is the silent baseline.
-        CHECK(!pop.update({{"user", "old"}, {"muse", "hist"}}, 2));
+        // First real reading is the silent baseline (b7:
+        // plus its settle window, absorbed by the helper).
+        settleChatBaseline(pop,
+                           {{"user", "old"}, {"muse", "hist"}}, 2);
         CHECK(pop.entries().empty());
         // A transient empty reading changes nothing.
         CHECK(!pop.update({}, 3));
         CHECK(pop.update({{"user", "old"}, {"muse", "hist"},
-                          {"user", "new"}},
+                          {"muse", "settle0"},
+                          {"muse", "settle1"},
+                          {"muse", "settle2"}, {"user", "new"}},
                          4));
         CHECK(pop.entries().size() == 1);
         CHECK(pop.entries()[0].text == "new");
         CHECK(!pop.update({}, 5));
         CHECK(!pop.update({{"user", "old"}, {"muse", "hist"},
-                           {"user", "new"}},
+                           {"muse", "settle0"},
+                           {"muse", "settle1"},
+                           {"muse", "settle2"}, {"user", "new"}},
                           6));
         CHECK(pop.entries().size() == 1);
     }
@@ -4898,6 +5071,19 @@ static void testB5() {
         for (int i = 0; i < 16; ++i)
             win.push_back({"muse", "m" + std::to_string(i)});
         pop.update(win, 0);  // baseline
+        // b7: absorb the settle window with role flips on
+        // the oldest message instead of settleChatBaseline,
+        // whose extra messages would shift the full 16-wide
+        // window this test is about. Each flip is a changed
+        // snapshot, so all three settle polls are consumed
+        // and the window itself is unchanged (the flipped
+        // message is the one shifted out next anyway).
+        for (int i = 0; i < 3; ++i) {
+            auto variant = win;
+            variant[0].role = (i % 2 == 0) ? "user" : "muse";
+            CHECK(!pop.update(variant, 0.1 * (i + 1)));
+        }
+        CHECK(pop.entries().empty());
         win.erase(win.begin());
         win.push_back({"user", "fresh"});
         CHECK(pop.update(win, 1));
@@ -4915,19 +5101,28 @@ static void testB5() {
     {
         ChatLogPopups pop;
         pop.setSeconds(60);
-        pop.update({{"user", "a"}, {"muse", "c"}}, 0);
+        settleChatBaseline(pop, {{"user", "a"}, {"muse", "c"}},
+                           0);
         CHECK(pop.update({{"user", "a"}, {"muse", "b"},
-                          {"muse", "c"}},
+                          {"muse", "c"}, {"muse", "settle0"},
+                          {"muse", "settle1"},
+                          {"muse", "settle2"}},
                          1));
         CHECK(pop.entries().size() == 1);
         CHECK(pop.entries()[0].text == "b");
         CHECK(!pop.update({{"user", "older"}, {"user", "a"},
-                           {"muse", "b"}, {"muse", "c"}},
+                           {"muse", "b"}, {"muse", "c"},
+                           {"muse", "settle0"},
+                           {"muse", "settle1"},
+                           {"muse", "settle2"}},
                           2));
         CHECK(pop.entries().size() == 1);
         CHECK(pop.update({{"user", "older"}, {"user", "a"},
                           {"muse", "b"}, {"muse", "c"},
-                          {"user", "ok"}, {"user", "ok"}},
+                          {"muse", "settle0"},
+                          {"muse", "settle1"},
+                          {"muse", "settle2"}, {"user", "ok"},
+                          {"user", "ok"}},
                          3));
         CHECK(pop.entries().size() == 3);
         CHECK(pop.entries()[1].text == "ok");
@@ -4938,7 +5133,9 @@ static void testB5() {
     {
         ChatLogPopups pop;
         pop.setSeconds(60);
-        pop.update({{"user", "a"}, {"muse", "b"}}, 0);
+        settleChatBaseline(pop, {{"user", "a"}, {"muse", "b"}},
+                           0);
+        // No overlap at all, settle messages included.
         CHECK(pop.update({{"user", "x"}, {"muse", "y"},
                           {"user", "z"}},
                          1));
@@ -4949,11 +5146,78 @@ static void testB5() {
     {
         ChatLogPopups pop;
         pop.setSeconds(60);
-        pop.update({{"user", "a"}}, 0);
-        pop.update({{"user", "a"}, {"muse", "Hi"}}, 1);
-        CHECK(pop.update({{"user", "a"}, {"muse", "Hi there"}}, 2));
+        settleChatBaseline(pop, {{"user", "a"}}, 0);
+        pop.update({{"user", "a"}, {"muse", "settle0"},
+                    {"muse", "settle1"}, {"muse", "settle2"},
+                    {"muse", "Hi"}},
+                   1);
+        CHECK(pop.update({{"user", "a"}, {"muse", "settle0"},
+                          {"muse", "settle1"},
+                          {"muse", "settle2"},
+                          {"muse", "Hi there"}},
+                         2));
         CHECK(pop.entries().size() == 1);
         CHECK(pop.entries()[0].text == "Hi there");
+    }
+    // b7: settle window after the baseline. Old history
+    // whose role only resolves over the next polls (the
+    // call-start reading) is absorbed silently instead of
+    // popping as new with the neutral "CHAT" label; a
+    // genuinely new turn inside the window is absorbed
+    // too. After the window, new messages pop normally.
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        CHECK(!pop.update({{"", "old one"}, {"", "old two"}}, 0));
+        CHECK(pop.entries().empty());
+        CHECK(!pop.update(
+            {{"user", "old one"}, {"", "old two"}}, 1));
+        CHECK(!pop.update(
+            {{"user", "old one"}, {"muse", "old two"}}, 2));
+        CHECK(!pop.update({{"user", "old one"},
+                           {"muse", "old two"},
+                           {"user", "during settle"}},
+                          3));
+        CHECK(pop.entries().empty());
+        CHECK(pop.update({{"user", "old one"},
+                          {"muse", "old two"},
+                          {"user", "during settle"},
+                          {"muse", "fresh"}},
+                         4));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "fresh");
+        CHECK(pop.entries()[0].role == "muse");
+    }
+    // b7: identical snapshots do not consume the settle
+    // window; the three changed snapshots after them are
+    // still absorbed.
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        CHECK(!pop.update({{"", "old"}}, 0));  // baseline
+        for (int i = 1; i <= 5; ++i)
+            CHECK(!pop.update({{"", "old"}}, i));
+        CHECK(!pop.update({{"user", "old"}}, 10));
+        CHECK(!pop.update(
+            {{"user", "old"}, {"muse", "settle a"}}, 11));
+        CHECK(!pop.update({{"user", "old"},
+                           {"muse", "settle a"},
+                           {"user", "settle b"}},
+                          12));
+        CHECK(pop.entries().empty());
+        CHECK(pop.update({{"user", "old"},
+                          {"muse", "settle a"},
+                          {"user", "settle b"},
+                          {"muse", "fresh"}},
+                         13));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "fresh");
+        // reset() re-arms the baseline and settle window.
+        pop.reset();
+        CHECK(pop.entries().empty());
+        CHECK(!pop.update({{"", "old again"}}, 20));
+        CHECK(!pop.update({{"muse", "old again"}}, 21));
+        CHECK(pop.entries().empty());
     }
     // Probe JS: repeats kept, long messages truncated not
     // skipped, tail window widened.

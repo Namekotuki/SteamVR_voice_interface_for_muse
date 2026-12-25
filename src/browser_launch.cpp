@@ -40,8 +40,12 @@ std::string normalizeBrowserKind(const std::string& kind,
     std::string v;
     for (unsigned char c : kind) v += (char)std::tolower(c);
     if (windows && v == "chromium") return "auto";
+    // b7: Firefox left the choices on every platform; a
+    // leftover config falls back to auto instead of
+    // selecting an undrivable browser.
+    if (v == "firefox") return "auto";
     if (v == "auto" || v == "chromium" || v == "chrome" ||
-        v == "edge" || v == "firefox" || v == "custom")
+        v == "edge" || v == "custom")
         return v;
     return "auto";
 }
@@ -85,9 +89,8 @@ std::vector<BrowserKind> browserKindPriority(bool windows) {
     if (windows) {
         // Edge ships with Windows and a8/a9 users already signed in
         // to the dedicated Edge profile; do not throw that away.
-        // a47: Chromium is no longer offered on Windows
-        // (Firefox takes its slot in the UI, unsupported for
-        // now), so auto never resolves to it either.
+        // Chromium is not offered on Windows, so auto
+        // never resolves to it either.
         return {BrowserKind::Edge, BrowserKind::Chrome};
     }
     // Linux / SteamOS: Chromium is the system browser on the Steam
@@ -343,7 +346,7 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
                           const ResolvedBrowser& browser,
                           std::string& error) {
     if (!browserKindSupported(browser.kind)) {
-        // a47: never launch Firefox with Chromium/CDP flags.
+        // Never launch Firefox with Chromium/CDP flags.
         error = "FIREFOX NOT SUPPORTED YET";
         return false;
     }

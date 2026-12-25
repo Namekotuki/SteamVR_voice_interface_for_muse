@@ -190,10 +190,29 @@ if(MUSE_VOICE_WITH_OPENVR)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${OPENVR_BIN_DIR}/openvr_api.dll" $<TARGET_FILE_DIR:steamvr-voice-interface-for-muse>)
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-    # Steam Frame standalone (SteamOS ARM64): the SDK may not ship an
-    # ARM64 lib; if linking fails here, see README roadmap (OpenXR shell).
+    # Steam Frame standalone (SteamOS ARM64): the SDK's
+    # libopenvr_api.so has no SONAME, so link against a
+    # stub with SONAME libopenvr_api.so (tools/
+    # openvr_stub.c) and ship the real library next to
+    # the executable, found via $ORIGIN rpath. No
+    # build-machine paths end up in the distributed
+    # binary.
+    enable_language(C)
+    add_library(openvr_api_stub SHARED tools/openvr_stub.c)
+    set_target_properties(openvr_api_stub PROPERTIES
+      OUTPUT_NAME openvr_api
+      NO_SONAME OFF)
     target_link_libraries(steamvr-voice-interface-for-muse PRIVATE
-      "${openvr_SOURCE_DIR}/lib/linuxarm64/libopenvr_api.so")
+      openvr_api_stub)
+    set_target_properties(steamvr-voice-interface-for-muse PROPERTIES
+      BUILD_RPATH "$ORIGIN"
+      INSTALL_RPATH "$ORIGIN"
+      BUILD_WITH_INSTALL_RPATH TRUE
+      SKIP_BUILD_RPATH FALSE)
+    add_custom_command(TARGET steamvr-voice-interface-for-muse POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${openvr_SOURCE_DIR}/lib/linuxarm64/libopenvr_api.so"
+        $<TARGET_FILE_DIR:steamvr-voice-interface-for-muse>)
   else()
     target_link_libraries(steamvr-voice-interface-for-muse PRIVATE
       "${openvr_SOURCE_DIR}/lib/linux64/libopenvr_api.so")

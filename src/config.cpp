@@ -70,6 +70,12 @@ const char* defaultAdapterName() {
 #endif
 }
 
+std::string normalizeAdapterForPlatform(
+    const std::string& adapter, bool windows) {
+    if (!windows && adapter == "embedded") return "browser";
+    return adapter;
+}
+
 Config defaultConfig() {
     Config c;
     parseHotkey("ctrl+shift+k", c.hotkeys.talk);
@@ -164,7 +170,20 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             } catch (...) {
             }
         }
-        else if (key == "adapter") cfg.adapter = val;
+        else if (key == "adapter") {
+            // b7: embedded is Windows-only; elsewhere the
+            // external browser takes over (see config.hpp).
+#ifdef _WIN32
+            cfg.adapter = normalizeAdapterForPlatform(val, true);
+#else
+            cfg.adapter = normalizeAdapterForPlatform(val, false);
+            if (cfg.adapter != val)
+                logPrintf("[muse-voice][config] adapter '%s' "
+                          "is unavailable on this platform; "
+                          "using '%s'\n",
+                          val.c_str(), cfg.adapter.c_str());
+#endif
+        }
         // a47: legacy button input was removed; old
         // input_mode / button_input_mode lines are ignored
         // (action input is the only mode now) and dropped on
