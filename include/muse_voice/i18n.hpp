@@ -177,8 +177,8 @@ struct UiStrings {
     const char* chatFollow;
     const char* chatAvatarOn;
     const char* chatAvatarOff;
-    const char* chatExpandButtonOn;
-    const char* chatExpandButtonOff;
+    const char* chatLagOn;   // b5 delayed follow
+    const char* chatLagOff;
     const char* sectionChatPosition;
     const char* chatResetPos;
     const char* volumeLabel;  // b2 Call tab volume
@@ -189,6 +189,7 @@ struct UiStrings {
     const char* panelLookSensitivity;
     const char* avatarRefetch;      // b4 Display+Input
     const char* avatarRefetching;   // b4, while queued
+    const char* chatLagSpeed;       // b5 Chat Log tab
 };
 
 const UiStrings& uiStrings(Language lang);

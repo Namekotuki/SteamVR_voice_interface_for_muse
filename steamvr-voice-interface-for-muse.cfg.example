@@ -106,12 +106,24 @@ chat_log_popup_size = medium
 chat_log_docked = true
 chat_log_follow = left
 chat_log_show_avatar = false
-# a48/b1: controller button that toggles every collapsed
+# a48/b1/b5: controller button that toggles every collapsed
 # chat entry between full text and folded (SteamVR Input
 # action expand_chat_log;
 # default: Frame left dpad-right, Touch/Knuckles right stick
-# click; rebindable). false disables it.
-chat_log_expand_button = true
+# click; rebindable). Since b5 it is always on (the on/off
+# setting was removed; unbind the action in SteamVR
+# controller bindings to disable it). An old
+# chat_log_expand_button line is ignored and dropped on
+# the next settings save.
+# b5: delayed follow for the separated chat log: the strip
+# eases after the head/hand instead of being rigidly
+# attached. chat_log_lag_follow (default true) and
+# chat_log_lag_speed (0-100, default 50; higher = less
+# lag). Also switchable in the settings UI (Chat Log tab,
+# separated only); saved back here. Docked, the strip is
+# rigid with the panel and does not lag.
+chat_log_lag_follow = true
+chat_log_lag_speed = 50
 # Transcript reading from the Muse web page (shared by both
 # connections, only while in a call, never during login
 # wait). If the heuristic scan misses, point this at the

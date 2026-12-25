@@ -236,6 +236,68 @@ private:
     double lastLookedAt_ = -1e9;
 };
 
+// b5: smooth panel show/hide for hide-when-not-looking.
+// The gate above decides shown/hidden; this eases the
+// overlay alpha toward that decision over kFadeSeconds
+// (smoothstep), so the panel fades in/out instead of
+// popping. The shell keeps the overlay shown while
+// alpha > 0 and hides it once the fade-out completes.
+class PanelFade {
+public:
+    static constexpr double kFadeSeconds = 0.28;
+    float alpha() const { return alpha_; }
+    bool visible() const { return alpha_ > 0.001f; }
+    bool fading() const {
+        return (target_ && alpha_ < 1.0f) ||
+               (!target_ && alpha_ > 0.0f);
+    }
+    void snap(bool shown) {
+        target_ = shown;
+        progress_ = shown ? 1.0f : 0.0f;
+        alpha_ = progress_;
+    }
+    // Advance toward `shown`; returns the eased alpha.
+    float update(bool shown, double dtSeconds);
+
+private:
+    bool target_ = true;
+    float progress_ = 1.0f;
+    float alpha_ = 1.0f;
+};
+
+// b5: delayed (lagged) follow for the separated chat log:
+// the strip eases toward its follow target's transform
+// with an exponential time constant instead of being
+// rigidly attached, so head/hand motion feels softer.
+// Speed 0..100 maps to a time constant of about
+// 0.45 s (slow, floaty) .. 0.05 s (nearly rigid);
+// the default 50 is about 0.18 s. A jump farther than
+// kSnapDistance (follow-target switch, tracking loss)
+// snaps instead of gliding across the room.
+constexpr int kChatLagSpeedDefault = 50;
+constexpr int kChatLagSpeedStep = 10;
+int clampChatLagSpeed(int speed);
+double chatLagTimeConstantSeconds(int speed);
+class LaggedTransform {
+public:
+    static constexpr float kSnapDistanceMeters = 1.5f;
+    bool initialized() const { return initialized_; }
+    const Transform& current() const { return current_; }
+    void reset() { initialized_ = false; }
+    void snap(const Transform& target) {
+        current_ = target;
+        initialized_ = true;
+    }
+    // Ease toward `target`. Disabled (or first call)
+    // snaps exactly, preserving the pre-b5 rigid follow.
+    Transform update(const Transform& target, double dtSeconds,
+                     int speed, bool enabled);
+
+private:
+    Transform current_ = Transform::identity();
+    bool initialized_ = false;
+};
+
 // a47: panel position adjustment from the settings window.
 // The offset is relative to the follow target (left/right
 // controller or HMD). Axes 0..2 move X/Y/Z by

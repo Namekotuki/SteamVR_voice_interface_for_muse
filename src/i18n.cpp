@@ -15,7 +15,7 @@ const char* languageCode(Language lang) {
 
 const UiStrings& uiStrings(Language lang) {
     static const UiStrings en = {
-        "STEAMVR VOICE INTERFACE", "STEAMVR VOICE FOR MUSE",
+        "Voice Interface for Muse", "Voice Interface for Muse",
         "START CALL", "END CALL", "HOLD TALK", "TAP TALK",
         "LISTENING",
         "HOLD GRIP BAR TO MOVE PANEL", "MOVING... RELEASE TO SET",
@@ -62,7 +62,7 @@ const UiStrings& uiStrings(Language lang) {
         "FULL TEXT", "COLLAPSE",
         "KEEP EXPANDED: ON", "KEEP EXPANDED: OFF",
         "OPEN STEAMVR BINDING SETTINGS",
-        "R TRIGGER/GRIP  CLICK / GRAB",
+        "TRIGGER/GRIP  CLICK / GRAB",
         "LASER POINTER ANGLE CHANGE", "PITCH", "YAW", "RESET",
         // a47: tabbed settings UI (Call / Display+Input /
         // Chat Log / Browser / Other).
@@ -94,7 +94,7 @@ const UiStrings& uiStrings(Language lang) {
         "CHAT LOG PLACEMENT", "DOCKED", "SEPARATED",
         "CHAT LOG FOLLOWS",
         "AVATAR BESIDE LOG: ON", "AVATAR BESIDE LOG: OFF",
-        "EXPAND BUTTON: ON", "EXPAND BUTTON: OFF",
+        "LAG FOLLOW: ON", "LAG FOLLOW: OFF",
         "CHAT LOG POSITION (MOVE CM / ROTATE DEG)",
         "RESET CHAT LOG POSITION",
         "CALL VOLUME (0-100%)",
@@ -103,9 +103,10 @@ const UiStrings& uiStrings(Language lang) {
         "HIDE WHEN NOT LOOKING: OFF",
         "PANEL VIEW SENSITIVITY",
         "RE-FETCH AVATAR", "RE-FETCHING AVATAR...",
+        "LAG FOLLOW SPEED",
     };
     static const UiStrings ja = {
-        "SteamVR音声インターフェース", "Muse用SteamVR音声",
+        "Voice Interface for Muse", "Voice Interface for Muse",
         "通話を開始", "通話を終了",
         "長押しで話す", "押して話す", "聞き取り中",
         "バーをつかんで移動", "移動中…離すと確定",
@@ -155,7 +156,7 @@ const UiStrings& uiStrings(Language lang) {
         "全文を表示", "折りたたむ",
         "全文表示中はログを消さない：ON", "全文表示中はログを消さない：OFF",
         "SteamVRバインド設定を開く",
-        "右トリガー／グリップ　押す／つかむ",
+        "トリガー／グリップ　押す／つかむ",
         "レーザーポインターの角度変更", "上下", "左右", "リセット",
         // a47: tabbed settings UI.
         "通話", "表示と入力", "チャットログ", "ブラウザー", "その他",
@@ -188,7 +189,7 @@ const UiStrings& uiStrings(Language lang) {
         "チャットログの表示方法", "パネルにドッキング", "分離",
         "チャットログの追従先",
         "左隣にアバター表示：ON", "左隣にアバター表示：OFF",
-        "全文表示ボタン：ON", "全文表示ボタン：OFF",
+        "遅延追従：ON", "遅延追従：OFF",
         "チャットログ位置の調整（移動cm・回転度）",
         "チャットログ位置をリセット",
         "通話音量（0〜100%）",
@@ -197,6 +198,7 @@ const UiStrings& uiStrings(Language lang) {
         "パネルを見ていない時は非表示：OFF",
         "パネル表示感度",
         "アバターを再取得する", "アバターを再取得中…",
+        "遅延追従の速さ",
     };
     return lang == Language::Japanese ? ja : en;
 }

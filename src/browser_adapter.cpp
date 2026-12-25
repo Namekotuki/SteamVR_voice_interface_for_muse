@@ -1031,14 +1031,17 @@ function chatMessages(){
   // DOM is not an API, so this is heuristic and conservative:
   // message-ish elements only, visible, plausible length, not
   // inside nav/header/aside/buttons, nested duplicates dropped
-  // (outermost wins), exact repeats dropped, last 8 kept.
+  // (outermost wins), last 16 kept. b5: exact repeats are
+  // kept (the same short reply twice is two turns; the
+  // host's sequence alignment matches them by count), and
+  // a long single message is truncated, not skipped.
   // Returns [messages, source, roleDiag]; empty means "no
   // readable transcript" and the shell falls back to the live
   // caption. Only called while a call UI is up; login wait
   // never scans.
   if(!SEL.detectChat) return [[],'off',''];
   function collect(roots,source){
-    var out=[],seen={};
+    var out=[];
     for(var i=0;i<roots.length;i++){
       var el=roots[i];
       if(!el||!el.getClientRects||!el.getClientRects().length)
@@ -1046,10 +1049,19 @@ function chatMessages(){
       if(el.closest&&el.closest('nav,header,aside,button,a,form'))
         continue;
       var raw=(el.textContent||'').replace(/\s+/g,' ').trim();
-      if(raw.length<1||raw.length>1500) continue;
+      if(raw.length<1) continue;
+      // b5: over-long text used to be skipped outright, so
+      // a long reply never reached the log. A container
+      // wrapping other message elements is still skipped
+      // (its children are collected on their own); a long
+      // single message is kept and truncated below.
+      if(raw.length>1500&&el.querySelector&&el.querySelector(
+        '[data-testid*="message" i],[class*="message" i],' +
+        '[role="article"],[data-role],[data-author],' +
+        '[data-message-author-role],[data-sender]'))
+        continue;
       var t=chatTextOf(el);
-      if(!t||seen[t]) continue;
-      seen[t]=1;
+      if(!t) continue;
       var info=chatRoleInfo(el,raw);
       out.push({role:info.role,text:t.slice(0,1500),
                 _why:info.why,_align:info.align,
@@ -1077,7 +1089,7 @@ function chatMessages(){
         out[b]._why='sequence';
       }
     }
-    out=out.slice(-8);
+    out=out.slice(-16);
     // Role breakdown for the log: counts + which signals
     // fired. No message text, ever.
     var counts={user:0,muse:0,unknown:0},whys={};
@@ -1122,7 +1134,7 @@ function chatMessages(){
     '[data-message-author-role],[data-sender]'));
   // a31: cap before the O(n^2) outermost filter below. A
   // long transcript page can carry hundreds of message-class
-  // elements; only the tail is ever shown (last 8).
+  // elements; only the tail is ever shown (last 16).
   if(cands.length>120) cands=cands.slice(-120);
   // Outermost candidate wins: drop any element contained in
   // another candidate (markdown children etc.).

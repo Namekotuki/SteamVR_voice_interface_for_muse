@@ -69,7 +69,16 @@ struct Config {
     bool chatLogDocked = true;
     std::string chatLogFollowTarget = "left";
     bool chatLogShowAvatar = false;
-    bool chatLogExpandButton = true;
+    // b5: delayed follow for the separated log
+    // (chat_log_lag_follow, default true; speed
+    // chat_log_lag_speed 0..100, default 50). The
+    // controller full-text action is always on since
+    // b5 (its on/off setting was removed; unbind it in
+    // SteamVR bindings to disable). An old
+    // chat_log_expand_button line is ignored and
+    // dropped on the next settings save.
+    bool chatLogLagFollow = true;
+    int chatLogLagSpeed = kChatLagSpeedDefault;
     std::string adapter = defaultAdapterName();  // browser|embedded
     BrowserConfig browser;            // a8: CDP browser adapter
     EmbeddedConfig embedded;          // a14: WebView2 embedded

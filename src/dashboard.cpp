@@ -88,10 +88,15 @@ Rect chatFollowRightRect() { return {188, 568, 148, 44}; }
 Rect chatFollowHmdRect() { return {344, 568, 148, 44}; }
 Rect chatAvatarRect() { return {32, 628, 224, 44}; }
 // b3: max visible entries row at the column bottom.
-Rect chatMax3Rect() { return {32, 708, 148, 44}; }
-Rect chatMax5Rect() { return {188, 708, 148, 44}; }
-Rect chatMax8Rect() { return {344, 708, 148, 44}; }
-Rect chatExpandButtonRect() { return {268, 628, 224, 44}; }
+Rect chatMax3Rect() { return {32, 748, 148, 40}; }
+Rect chatMax5Rect() { return {188, 748, 148, 40}; }
+Rect chatMax8Rect() { return {344, 748, 148, 40}; }
+// b5: delayed follow replaces the removed full-text
+// on/off toggle (separated only, beside the avatar
+// toggle), with its speed row under it.
+Rect chatLagFollowRect() { return {268, 628, 224, 44}; }
+Rect chatLagSpeedDownRect() { return {300, 684, 52, 36}; }
+Rect chatLagSpeedUpRect() { return {440, 684, 52, 36}; }
 // a48: separated chat position rows, right column under
 // the (shortened) preview.
 Rect chatOffsetDownRect(int row) {
@@ -313,7 +318,9 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::ChatFollowRight:
         case DashboardButton::ChatFollowHmd:
         case DashboardButton::ToggleChatAvatar:
-        case DashboardButton::ToggleChatExpandButton:
+        case DashboardButton::ToggleChatLagFollow:
+        case DashboardButton::ChatLagSpeedDown:
+        case DashboardButton::ChatLagSpeedUp:
         case DashboardButton::ChatOffsetXDown:
         case DashboardButton::ChatOffsetXUp:
         case DashboardButton::ChatOffsetYDown:
@@ -455,8 +462,12 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
             return chatFollowHmdRect();
         case DashboardButton::ToggleChatAvatar:
             return chatAvatarRect();
-        case DashboardButton::ToggleChatExpandButton:
-            return chatExpandButtonRect();
+        case DashboardButton::ToggleChatLagFollow:
+            return chatLagFollowRect();
+        case DashboardButton::ChatLagSpeedDown:
+            return chatLagSpeedDownRect();
+        case DashboardButton::ChatLagSpeedUp:
+            return chatLagSpeedUpRect();
         case DashboardButton::ChatOffsetXDown:
             return chatOffsetDownRect(0);
         case DashboardButton::ChatOffsetXUp:
@@ -561,7 +572,9 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
         DashboardButton::ChatFollowRight,
         DashboardButton::ChatFollowHmd,
         DashboardButton::ToggleChatAvatar,
-        DashboardButton::ToggleChatExpandButton,
+        DashboardButton::ToggleChatLagFollow,
+        DashboardButton::ChatLagSpeedDown,
+        DashboardButton::ChatLagSpeedUp,
         DashboardButton::ChatOffsetXDown,
         DashboardButton::ChatOffsetXUp,
         DashboardButton::ChatOffsetYDown,
@@ -609,6 +622,9 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
              b == DashboardButton::ChatFollowRight ||
              b == DashboardButton::ChatFollowHmd ||
              b == DashboardButton::ToggleChatAvatar ||
+             b == DashboardButton::ToggleChatLagFollow ||
+             b == DashboardButton::ChatLagSpeedDown ||
+             b == DashboardButton::ChatLagSpeedUp ||
              b == DashboardButton::ResetChatPlacement ||
              (b >= DashboardButton::ChatOffsetXDown &&
               b <= DashboardButton::ChatOffsetRollUp)))
@@ -1170,14 +1186,30 @@ bool DashboardPanel::render(const DashboardView& v) {
                    v.chatLogShowAvatar ? ui.chatAvatarOn
                                        : ui.chatAvatarOff,
                    v.chatLogShowAvatar, kButton, 2);
+            // b5: delayed follow (separated only): the
+            // strip eases after the head/hand instead of
+            // being rigidly attached.
+            button(DashboardButton::ToggleChatLagFollow,
+                   v.chatLogLagFollow ? ui.chatLagOn
+                                      : ui.chatLagOff,
+                   v.chatLogLagFollow, kButton, 2);
+            line(32, 695, ui.chatLagSpeed,
+                 v.chatLogLagFollow ? kText : kMutedText);
+            button(DashboardButton::ChatLagSpeedDown, "-",
+                   false);
+            button(DashboardButton::ChatLagSpeedUp, "+",
+                   false);
+            {
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), "%d%%",
+                              clampChatLagSpeed(
+                                  v.chatLogLagSpeed));
+                valueBox({360, 684, 72, 36}, buf);
+            }
         }
-        button(DashboardButton::ToggleChatExpandButton,
-               v.chatLogExpandButton ? ui.chatExpandButtonOn
-                                     : ui.chatExpandButtonOff,
-               v.chatLogExpandButton, kButton, 2);
         // b3: max entries shown at once (3 / 5 / 8); the
         // preview on the right shows that many test bubbles.
-        sectionLabel(32, 688, ui.chatMaxVisible);
+        sectionLabel(32, 728, ui.chatMaxVisible);
         button(DashboardButton::ChatMaxVisible3,
                ja ? "3件" : "3", v.chatLogMaxVisible == 3,
                kButton, 2);
@@ -1187,12 +1219,8 @@ bool DashboardPanel::render(const DashboardView& v) {
         button(DashboardButton::ChatMaxVisible8,
                ja ? "8件" : "8", v.chatLogMaxVisible == 8,
                kButton, 2);
-        line(32, 768,
-             ja ? "プレビューはテスト文章です"
-                : "PREVIEW USES TEST TEXT",
-             kMutedText);
         if (!v.chatDiag.empty())
-            line(32, 796, truncChars(v.chatDiag, 29), kMutedText);
+            line(32, 800, truncChars(v.chatDiag, 29), kMutedText);
 
         // b3: docked leaves the right column below empty,
         // so the preview grows taller there (8 entries stay

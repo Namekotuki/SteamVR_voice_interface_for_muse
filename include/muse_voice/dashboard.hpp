@@ -140,7 +140,9 @@ enum class DashboardButton {
     ChatFollowRight,
     ChatFollowHmd,
     ToggleChatAvatar,       // avatar beside separated log
-    ToggleChatExpandButton, // controller full-text action
+    ToggleChatLagFollow,    // b5: delayed follow on/off
+    ChatLagSpeedDown,       // b5: delayed follow speed
+    ChatLagSpeedUp,
     ChatOffsetXDown,
     ChatOffsetXUp,
     ChatOffsetYDown,
@@ -277,7 +279,8 @@ struct DashboardView {
     bool chatLogDocked = true;
     std::string chatLogFollowTarget = "left";
     bool chatLogShowAvatar = false;
-    bool chatLogExpandButton = true;
+    bool chatLogLagFollow = true;  // b5
+    int chatLogLagSpeed = 50;      // b5: 0..100
     Transform chatOffset = Transform::identity();
     bool chatOffsetCustomized = false;
     float laserPitchDegrees = -40.0f;  // a41

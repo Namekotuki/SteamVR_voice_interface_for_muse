@@ -148,6 +148,11 @@ struct App {
     // gate). Docked chat / laser aiming follow this.
     bool panelOverlayShown = true;
     PanelLookGate panelLookGate;
+    // b5: eased alpha for hide-when-not-looking; the
+    // overlay stays shown (and the docked chat with it)
+    // until the fade-out completes.
+    PanelFade panelFade;
+    bool panelWantShown = true;
     // b4: manual avatar re-fetch button state (label +
     // live-frame recovery re-arm on press).
     bool avatarRefetchPending = false;
@@ -357,7 +362,8 @@ struct App {
         v.chatLogDocked = cfg.chatLogDocked;  // a48
         v.chatLogFollowTarget = cfg.chatLogFollowTarget;
         v.chatLogShowAvatar = cfg.chatLogShowAvatar;
-        v.chatLogExpandButton = cfg.chatLogExpandButton;
+        v.chatLogLagFollow = cfg.chatLogLagFollow;  // b5
+        v.chatLogLagSpeed = cfg.chatLogLagSpeed;
         v.chatOffset = chatPlacement.offset();
         v.chatOffsetCustomized = chatPlacement.isCustomized();
         v.laserPitchDegrees = cfg.laserPitchDegrees;  // a41
@@ -1604,6 +1610,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     enum class GrabSource { None, Mouse, Action };
     GrabSource grabSource = GrabSource::None;
     GrabSource chatGrabSource = GrabSource::None;  // a48
+    // b5: delayed follow state (separated log) and the
+    // hand whose ray currently aims at the chat strip
+    // (either hand; see the laser block).
+    LaggedTransform chatLag;
+    vr::TrackedDeviceIndex_t laserDevice =
+        vr::k_unTrackedDeviceIndexInvalid;
+    vr::TrackedDeviceIndex_t chatLaserDevice =
+        vr::k_unTrackedDeviceIndexInvalid;
     vr::TrackedDeviceIndex_t chatGrabDevice =
         vr::k_unTrackedDeviceIndexInvalid;
     Transform lastChatPose;
@@ -1781,7 +1795,12 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             app.chatPlacement.offset(), base, cur);
     };
     // a48: separated chat strip absolute transform.
-    auto currentChatTransform = [&]() {
+    // b5: targetChatTransform is where the strip belongs;
+    // currentChatTransform is where it is displayed,
+    // easing after the target while delayed follow is on
+    // (separated only; docked stays rigid with the panel,
+    // grabbing stays rigid with the hand).
+    auto targetChatTransform = [&]() {
         if (app.cfg.chatLogDocked)
             return currentPanelTransform() * chatLocalOffset();
         if (app.chatPlacement.grabbing())
@@ -1796,6 +1815,16 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         fallback.position = {0.0f, 1.55f, -0.8f};
         return fallback;
     };
+    auto chatLagActive = [&]() {
+        return app.cfg.chatLogLagFollow &&
+               !app.cfg.chatLogDocked &&
+               !app.chatPlacement.grabbing();
+    };
+    auto currentChatTransform = [&]() {
+        if (chatLagActive() && chatLag.initialized())
+            return chatLag.current();
+        return targetChatTransform();
+    };
     auto beginChatGrab = [&](vr::TrackedDeviceIndex_t pointerIdx) {
         if (app.cfg.chatLogDocked ||
             app.cfg.chatLogFollowTarget == "hmd" ||
@@ -1806,6 +1835,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (!devicePose(pointerIdx, pointer)) return;
         app.chatPlacement.beginGrab(pointer,
                                     currentChatTransform());
+        chatLag.snap(currentChatTransform());
         app.showChatPositionPreview(nowSecOf());  // a49
         chatGrabSource = GrabSource::Mouse;
         chatGrabDevice = pointerIdx;
@@ -1849,6 +1879,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         placementDirty = true;
         app.dashDirty = true;
         chatForceRedraw = true;
+        chatLag.snap(targetChatTransform());
         saveChatOffset();
         logPrintf("[muse-voice] chat log grab ended: offset "
                     "(%.2f, %.2f, %.2f) m\n",
@@ -1903,7 +1934,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             app.dispatch(UiEvent::TalkReleased);
         }
     };
-    auto chatPointerDown = [&](int x, int y, double nowSec) {
+    auto chatPointerDown = [&](int x, int y, double nowSec,
+                               vr::TrackedDeviceIndex_t idx) {
         // a48: direct operation follows the chat strip's own
         // target: docked inherits the panel's, separated
         // HMD-following has none (use the expand button),
@@ -1915,7 +1947,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (chatHmd) return;
         ChatPopupView cv = app.chatView(nowSec);
         if (ChatPopupPanel::hitTestGrabBar(cv, x, y)) {
-            beginChatGrab(pointerDevice);
+            beginChatGrab(idx);  // b5: the aiming hand
             return;
         }
         // b1: preview bubbles are not live entries; their
@@ -2609,15 +2641,30 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                                       : "OFF");
                 saveSettings();
                 break;
-            case DashboardButton::ToggleChatExpandButton:
-                app.cfg.chatLogExpandButton =
-                    !app.cfg.chatLogExpandButton;
-                logPrintf("[muse-voice] chat expand button: "
-                            "%s\n",
-                            app.cfg.chatLogExpandButton ? "ON"
-                                                        : "OFF");
+            case DashboardButton::ToggleChatLagFollow:
+                app.cfg.chatLogLagFollow =
+                    !app.cfg.chatLogLagFollow;
+                placementDirty = true;  // rigid <-> lagged
+                logPrintf("[muse-voice] chat log lag follow: "
+                            "%s (speed %d%%)\n",
+                            app.cfg.chatLogLagFollow ? "ON"
+                                                     : "OFF",
+                            app.cfg.chatLogLagSpeed);
                 saveSettings();
                 break;
+            case DashboardButton::ChatLagSpeedDown:
+            case DashboardButton::ChatLagSpeedUp: {
+                int d = btn == DashboardButton::ChatLagSpeedUp
+                            ? kChatLagSpeedStep
+                            : -kChatLagSpeedStep;
+                app.cfg.chatLogLagSpeed = clampChatLagSpeed(
+                    app.cfg.chatLogLagSpeed + d);
+                logPrintf("[muse-voice] chat log lag speed: "
+                            "%d%%\n",
+                            app.cfg.chatLogLagSpeed);
+                saveSettings();
+                break;
+            }
             case DashboardButton::ChatOffsetXDown:
             case DashboardButton::ChatOffsetXUp:
             case DashboardButton::ChatOffsetYDown:
@@ -2910,17 +2957,45 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
         }
 
-        // b4: panel visibility = master setting, plus the
-        // hide-when-not-looking gate while hand-following.
-        // Never hide mid-operation: grabbing, laser aiming
-        // (previous frame), holding talk on the panel, the
+        // b5: advance the chat log's delayed follow and
+        // drive the separated strip by absolute transform
+        // (overrides the relative placement above). When
+        // off/docked/grabbing this just tracks the target
+        // so re-enabling never glides from a stale pose.
+        {
+            Transform target = targetChatTransform();
+            if (chatLagActive()) {
+                chatLag.update(target, dt,
+                               app.cfg.chatLogLagSpeed, true);
+                if (chatOverlay !=
+                    vr::k_ulOverlayHandleInvalid) {
+                    auto cm = toVr(chatLag.current());
+                    vr::VROverlay()->SetOverlayTransformAbsolute(
+                        chatOverlay,
+                        vr::TrackingUniverseStanding, &cm);
+                }
+            } else {
+                chatLag.snap(target);
+            }
+        }
+
+        // b4/b5: panel visibility = master setting, plus
+        // the hide-when-not-looking gate while
+        // hand-following, eased by PanelFade so it fades
+        // in/out instead of popping (b5). Never hide
+        // mid-operation: grabbing, laser aiming (previous
+        // frame), holding talk on the panel, the
         // dashboard being open, or a docked chat preview
         // all force it shown. Missing poses fail open.
+        // The master on/off toggle and HMD following snap
+        // (no fade): the fade is the look gate's.
         {
             bool wantPanel = app.wristVisible;
+            bool fadeGate = wantPanel &&
+                            app.cfg.panelHideWhenNotLooking &&
+                            app.cfg.followTarget != "hmd";
             float frontDeg = -1, gazeDeg = -1;
-            if (wantPanel && app.cfg.panelHideWhenNotLooking &&
-                app.cfg.followTarget != "hmd") {
+            if (fadeGate) {
                 Transform hmdPose;
                 bool haveHmd = devicePose(
                     vr::k_unTrackedDeviceIndex_Hmd, hmdPose);
@@ -2943,22 +3018,42 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             } else {
                 app.panelLookGate.reset(wantPanel);
             }
-            if (wantPanel != app.panelOverlayShown) {
-                app.panelOverlayShown = wantPanel;
-                if (wantPanel)
-                    vr::VROverlay()->ShowOverlay(overlay);
-                else
-                    vr::VROverlay()->HideOverlay(overlay);
+            if (wantPanel != app.panelWantShown) {
+                app.panelWantShown = wantPanel;
                 logPrintf("[muse-voice] panel %s "
                           "(hide-when-not-looking %s, "
                           "sensitivity %d%%, front %.0f deg, "
                           "gaze %.0f deg)\n",
-                          wantPanel ? "shown" : "hidden",
+                          wantPanel ? "showing" : "hiding",
                           app.cfg.panelHideWhenNotLooking
                               ? "ON"
                               : "OFF",
                           app.cfg.panelLookSensitivity,
                           (double)frontDeg, (double)gazeDeg);
+            }
+            float alpha = fadeGate
+                              ? app.panelFade.update(wantPanel, dt)
+                              : (app.panelFade.snap(wantPanel),
+                                 app.panelFade.alpha());
+            bool shown = alpha > 0.001f;
+            if (shown != app.panelOverlayShown) {
+                app.panelOverlayShown = shown;
+                if (shown)
+                    vr::VROverlay()->ShowOverlay(overlay);
+                else
+                    vr::VROverlay()->HideOverlay(overlay);
+            }
+            if (shown) {
+                vr::VROverlay()->SetOverlayAlpha(overlay, alpha);
+                // Docked chat fades with the panel;
+                // separated chat is independent (alpha 1,
+                // restored in the chat block below).
+                if (chatOverlay !=
+                    vr::k_ulOverlayHandleInvalid)
+                    vr::VROverlay()->SetOverlayAlpha(
+                        chatOverlay,
+                        app.cfg.chatLogDocked ? alpha * 0.97f
+                                              : 0.97f);
             }
         }
 
@@ -2993,6 +3088,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             ownAimingPanel = false;
             ownAimingChat = false;
             ownNearPanel = false;
+            laserDevice = pointerDevice;
+            chatLaserDevice = pointerDevice;
             bool aiming = false;
             if (havePointer && app.panelOverlayShown &&
                 !app.diag.dashboardVisible && !hmdFollow) {
@@ -3014,7 +3111,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // pointer. Wrist panel wins when both are hit.
             int chatHitX = 0, chatHitY = 0;
             Transform chatContentT;
-            if (havePointer && chatShown &&
+            if (chatShown &&
                 (app.panelOverlayShown ||
                  !app.cfg.chatLogDocked) &&
                 !app.placement.grabbing() &&
@@ -3076,9 +3173,65 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         chatT.rotation.rotate(
                             {centreDx, centreDy, 0.0f});
                     if (!ownAimingPanel) {
-                        ownAimingChat = rayHitPanel(
-                            laserPose, chatContentT, contentW,
-                            chatContentH, 1.0f, ownChatHit);
+                        // b5: either hand may aim at the
+                        // separated strip. Before, only the
+                        // panel's opposite hand had a ray,
+                        // so with the panel on the left hand
+                        // and the log on the right, the left
+                        // hand could not operate the log at
+                        // all (and vice versa). The panel
+                        // itself still takes only the
+                        // opposite hand. Docked, the strip
+                        // is beside the panel and the primary
+                        // ray already reaches it; evaluating
+                        // both is harmless there.
+                        auto li = vr::VRSystem()
+                            ->GetTrackedDeviceIndexForControllerRole(
+                                vr::TrackedControllerRole_LeftHand);
+                        auto ri = vr::VRSystem()
+                            ->GetTrackedDeviceIndexForControllerRole(
+                                vr::TrackedControllerRole_RightHand);
+                        vr::TrackedDeviceIndex_t other =
+                            pointerDevice == li ? ri : li;
+                        vr::TrackedDeviceIndex_t candidates[2] = {
+                            pointerDevice, other};
+                        bool nearChat = false;
+                        vr::TrackedDeviceIndex_t nearDevice =
+                            pointerDevice;
+                        for (int ci = 0; ci < 2; ++ci) {
+                            vr::TrackedDeviceIndex_t cand =
+                                candidates[ci];
+                            if (cand ==
+                                vr::k_unTrackedDeviceIndexInvalid)
+                                continue;
+                            Transform candPose;
+                            if (!devicePose(cand, candPose))
+                                continue;
+                            Transform candLaser =
+                                laserPointerPose(
+                                    candPose,
+                                    app.cfg.laserPitchDegrees,
+                                    app.cfg.laserYawDegrees);
+                            RayPanelHit hit;
+                            if (rayHitPanel(candLaser,
+                                            chatContentT, contentW,
+                                            chatContentH, 1.0f,
+                                            hit)) {
+                                ownAimingChat = true;
+                                ownChatHit = hit;
+                                chatLaserDevice = cand;
+                                laserDevice = cand;
+                                break;  // primary wins ties
+                            }
+                            if (!nearChat &&
+                                rayIntersectsPanel(
+                                    candLaser, chatContentT,
+                                    contentW, chatContentH,
+                                    2.1f)) {
+                                nearChat = true;
+                                nearDevice = cand;
+                            }
+                        }
                         if (ownAimingChat) {
                             chatHitX = leftPx +
                                        (int)(ownChatHit.u *
@@ -3088,10 +3241,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                             ownChatHitX = chatHitX;
                             ownChatHitY = chatHitY;
                         }
-                        if (!ownNearPanel)
-                            ownNearPanel = rayIntersectsPanel(
-                                laserPose, chatContentT, contentW,
-                                chatContentH, 2.1f);
+                        if (!ownNearPanel && nearChat) {
+                            ownNearPanel = true;
+                            if (!ownAimingChat)
+                                laserDevice = nearDevice;
+                        }
                     }
                 }
             }
@@ -3117,7 +3271,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // (panel/chat) or 0.6 m when only near. Shown only
             // while near the panel, not while grabbing or in
             // the dashboard (SteamVR's own laser rules there).
-            bool showBeam = havePointer &&
+            bool showBeam =
+                laserDevice != vr::k_unTrackedDeviceIndexInvalid &&
                             (app.panelOverlayShown ||
                              (!app.cfg.chatLogDocked && chatShown)) &&
                             ownNearPanel &&
@@ -3148,7 +3303,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 auto m = toVr(beam);
                 vr::VROverlay()
                     ->SetOverlayTransformTrackedDeviceRelative(
-                        laserOverlay, pointerDevice, &m);
+                        laserOverlay, laserDevice, &m);
                 if (!laserShown) {
                     vr::VROverlay()->ShowOverlay(laserOverlay);
                     laserShown = true;
@@ -3322,7 +3477,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         "expand_chat_log");
             app.diag.expandActive = act;
             app.diag.expandPressed = s;
-            if (s && ch && app.cfg.chatLogExpandButton) {
+            if (s && ch) {  // b5: expand button always on
                 double nowSec = std::chrono::duration<double>(
                                     now - appStart)
                                     .count();
@@ -3441,7 +3596,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         (int)(ownPanelHit.v * Panel::kHeight),
                         pointerDevice);
                 else if (edges.pressed && ownAimingChat)
-                    chatPointerDown(ownChatHitX, ownChatHitY, nowSec);
+                    chatPointerDown(ownChatHitX, ownChatHitY, nowSec,
+                                    chatLaserDevice);
                 if (edges.released) panelPointerUp();
             }
             readDigital(actReset, s, ch);

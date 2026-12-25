@@ -231,6 +231,66 @@ bool PanelLookGate::update(const Transform& panel,
     return false;
 }
 
+float PanelFade::update(bool shown, double dtSeconds) {
+    target_ = shown;
+    double dt = std::clamp(dtSeconds, 0.0, 0.1);
+    float step = (float)(dt / kFadeSeconds);
+    progress_ = shown ? std::min(1.0f, progress_ + step)
+                      : std::max(0.0f, progress_ - step);
+    // Smoothstep: gentle at both ends, no hard pop.
+    alpha_ = progress_ * progress_ * (3.0f - 2.0f * progress_);
+    return alpha_;
+}
+
+int clampChatLagSpeed(int speed) {
+    return std::clamp(speed, 0, 100);
+}
+
+double chatLagTimeConstantSeconds(int speed) {
+    double t = clampChatLagSpeed(speed) / 100.0;
+    // Exponential map: 0 -> 0.45 s, 50 -> ~0.18 s,
+    // 100 -> 0.05 s (equal feel per step).
+    return 0.45 * std::pow(0.05 / 0.45, t);
+}
+
+namespace {
+// Shortest-path quaternion interpolation (nlerp is
+// plenty at these small per-frame angles).
+Quat slerpQuat(const Quat& a, const Quat& b, float t) {
+    Quat bb = b.normalized();
+    float dot = a.x * bb.x + a.y * bb.y + a.z * bb.z +
+                a.w * bb.w;
+    if (dot < 0) {
+        bb = {-bb.x, -bb.y, -bb.z, -bb.w};
+        dot = -dot;
+    }
+    Quat r{a.x + (bb.x - a.x) * t, a.y + (bb.y - a.y) * t,
+           a.z + (bb.z - a.z) * t, a.w + (bb.w - a.w) * t};
+    return r.normalized();
+}
+}  // namespace
+
+Transform LaggedTransform::update(const Transform& target,
+                                  double dtSeconds, int speed,
+                                  bool enabled) {
+    if (!enabled || !initialized_) {
+        snap(target);
+        return current_;
+    }
+    Vec3 delta = target.position - current_.position;
+    if (delta.length() > kSnapDistanceMeters) {
+        snap(target);
+        return current_;
+    }
+    double dt = std::clamp(dtSeconds, 0.0, 0.1);
+    double tau = chatLagTimeConstantSeconds(speed);
+    float k = (float)(1.0 - std::exp(-dt / tau));
+    current_.position = current_.position + delta * k;
+    current_.rotation =
+        slerpQuat(current_.rotation, target.rotation, k);
+    return current_;
+}
+
 void PanelPlacement::beginGrab(const Transform& pointer,
                                const Transform& panel) {
     grabbing_ = true;

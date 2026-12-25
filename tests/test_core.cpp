@@ -2971,7 +2971,7 @@ static void testChatLog() {
     // At most kMaxVisible bubbles; oldest fall off.
     ChatLogPopups many;
     many.setSeconds(60);
-    many.update({}, 0);
+    many.update({{"user", "1"}}, 0);  // baseline
     many.update({{"user", "1"}, {"muse", "2"}, {"user", "3"},
                  {"muse", "4"}},
                 1);
@@ -3184,8 +3184,8 @@ static void testChatLog() {
         ChatLogPopups pin;
         pin.setSeconds(8);
         pin.setKeepExpanded(true);
-        pin.update({}, 0);
-        pin.update({{"muse", "long reply"}}, 1);
+        pin.update({{"user", "before"}}, 0);  // baseline
+        pin.update({{"user", "before"}, {"muse", "long reply"}}, 1);
         CHECK(pin.entries().size() == 1);
         CHECK(!pin.toggleExpanded(5, 2));  // out of range
         CHECK(pin.toggleExpanded(0, 2));
@@ -3193,7 +3193,8 @@ static void testChatLog() {
         CHECK(!pin.expire(100));  // pinned: never expires
         CHECK(pin.entries().size() == 1);
         // New messages do not evict the pinned entry.
-        pin.update({{"muse", "long reply"}, {"user", "a"},
+        pin.update({{"user", "before"}, {"muse", "long reply"},
+                    {"user", "a"},
                     {"muse", "b"}, {"user", "c"}},
                    101);
         bool stillThere = false;
@@ -3221,8 +3222,8 @@ static void testChatLog() {
         ChatLogPopups nopin;
         nopin.setSeconds(8);
         nopin.setKeepExpanded(false);
-        nopin.update({}, 0);
-        nopin.update({{"muse", "long reply"}}, 1);
+        nopin.update({{"user", "before"}}, 0);  // baseline
+        nopin.update({{"user", "before"}, {"muse", "long reply"}}, 1);
         CHECK(nopin.toggleExpanded(0, 2));
         CHECK(nopin.expire(9.0));
         CHECK(nopin.entries().empty());
@@ -3704,7 +3705,7 @@ void testA48() {
     CHECK(!cfg.chatLogDocked);
     CHECK(cfg.chatLogFollowTarget == "hmd");
     CHECK(cfg.chatLogShowAvatar);
-    CHECK(!cfg.chatLogExpandButton);
+    CHECK(cfg.chatLogLagFollow);  // b5 default on
     CHECK(cfg.browser.thinkingSelector == "#typing");
     CHECK(saveSettingsToConfig(path, cfg));
     Transform off;
@@ -3718,7 +3719,8 @@ void testA48() {
           1e-5f);
     std::remove(path);
     CHECK(defaultConfig().chatLogDocked);
-    CHECK(defaultConfig().chatLogExpandButton);
+    CHECK(defaultConfig().chatLogLagFollow);
+    CHECK(defaultConfig().chatLogLagSpeed == 50);
     CHECK(defaultChatFollowOffset(defaultConfig(), "hmd")
               .position.z < 0);
 
@@ -3729,25 +3731,24 @@ void testA48() {
     pops.setSeconds(60);
     std::string longText;
     for (int i = 0; i < 30; ++i) longText += "長い文章です。";
-    pops.update({}, 99.0);  // baseline
+    pops.update({{"user", "短い"}}, 99.0);  // baseline
     pops.update({{"user", "短い"}, {"muse", longText}}, 100.0);
-    CHECK(pops.entries().size() == 2);
+    CHECK(pops.entries().size() == 1);  // only the long one is new
     ChatPopupView cv;
     cv.now = 101.0;
     cv.seconds = 60;
     cv.language = Language::Japanese;
     cv.entries = pops.entries();
     CHECK(pops.toggleAllCollapsed(cv, 101.0) == 1);
-    CHECK(!pops.entries()[0].expanded);
-    CHECK(pops.entries()[1].expanded);
+    CHECK(pops.entries()[0].expanded);
     cv.entries = pops.entries();
     CHECK(pops.toggleAllCollapsed(cv, 102.0) == -1);
-    CHECK(!pops.entries()[1].expanded);
+    CHECK(!pops.entries()[0].expanded);
     // Folding restarts the display timer.
-    CHECK(pops.entries()[1].updatedAt == 102.0);
+    CHECK(pops.entries()[0].updatedAt == 102.0);
     cv.entries = pops.entries();
     CHECK(pops.toggleAllCollapsed(cv, 103.0) == 1);
-    CHECK(pops.entries()[1].expanded);
+    CHECK(pops.entries()[0].expanded);
 
     // Separated layout: avatar column shifts bubbles right,
     // grab bar reserves the bottom and is hittable.
@@ -4331,7 +4332,7 @@ static void testB3() {
         for (int i = 0; i < 8; ++i)
             msgs.push_back(
                 {"muse", "msg " + std::to_string(i)});
-        popups.update({{"muse", "baseline"}}, 0.0);
+        popups.update({msgs[0], msgs[1], msgs[2]}, 0.0);
         popups.update(msgs, 1.0);
         CHECK(popups.entries().size() == 5);
         CHECK(popups.entries().back().text == "msg 7");
@@ -4831,6 +4832,295 @@ static void testB4() {
 }
 
 
+static void testB5() {
+    // 1) Panel fade: eases out/in over ~0.28 s, reverses
+    // mid-fade, snaps on demand.
+    {
+        PanelFade fade;
+        CHECK(fade.alpha() == 1.0f && fade.visible());
+        float a1 = fade.update(false, 0.07);
+        CHECK(a1 < 1.0f && a1 > 0.5f && fade.visible());
+        float a2 = fade.update(false, 0.07);
+        CHECK(a2 < a1 && a2 > 0.0f);
+        // Reverse mid-fade: heads back up, no jump.
+        float a3 = fade.update(true, 0.07);
+        CHECK(a3 > a2 && a3 < 1.0f);
+        for (int i = 0; i < 10; ++i) fade.update(true, 0.05);
+        CHECK(fade.alpha() == 1.0f && !fade.fading());
+        for (int i = 0; i < 10; ++i) fade.update(false, 0.05);
+        CHECK(fade.alpha() == 0.0f && !fade.visible());
+        fade.snap(true);
+        CHECK(fade.alpha() == 1.0f);
+        fade.snap(false);
+        CHECK(fade.alpha() == 0.0f && !fade.visible());
+    }
+    // 2) Panel subtitle wording, both languages.
+    for (Language lang : {Language::English, Language::Japanese}) {
+        const UiStrings& ui = uiStrings(lang);
+        CHECK(std::string(ui.productSub) ==
+              "Voice Interface for Muse");
+        CHECK(std::string(ui.productSubNamed) ==
+              "Voice Interface for Muse");
+    }
+    // 3) Chat diff: empty polls never consume the baseline
+    // or erase the snapshot (the call-start burst).
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        CHECK(!pop.update({}, 0));
+        CHECK(!pop.update({}, 1));
+        // First real reading is the silent baseline.
+        CHECK(!pop.update({{"user", "old"}, {"muse", "hist"}}, 2));
+        CHECK(pop.entries().empty());
+        // A transient empty reading changes nothing.
+        CHECK(!pop.update({}, 3));
+        CHECK(pop.update({{"user", "old"}, {"muse", "hist"},
+                          {"user", "new"}},
+                         4));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "new");
+        CHECK(!pop.update({}, 5));
+        CHECK(!pop.update({{"user", "old"}, {"muse", "hist"},
+                           {"user", "new"}},
+                          6));
+        CHECK(pop.entries().size() == 1);
+    }
+    // Sliding window: once the tail window is full, each
+    // new message shifts it; only the new one pops.
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        pop.setMaxVisible(8);
+        std::vector<ChatMessage> win;
+        for (int i = 0; i < 16; ++i)
+            win.push_back({"muse", "m" + std::to_string(i)});
+        pop.update(win, 0);  // baseline
+        win.erase(win.begin());
+        win.push_back({"user", "fresh"});
+        CHECK(pop.update(win, 1));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "fresh");
+        win.erase(win.begin());
+        win.push_back({"muse", "fresher"});
+        CHECK(pop.update(win, 2));
+        CHECK(pop.entries().size() == 2);
+        CHECK(pop.entries()[1].text == "fresher");
+    }
+    // Missed-then-found message inserted mid-sequence pops
+    // alone; older history prepended above never pops;
+    // exact repeats are kept by count.
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        pop.update({{"user", "a"}, {"muse", "c"}}, 0);
+        CHECK(pop.update({{"user", "a"}, {"muse", "b"},
+                          {"muse", "c"}},
+                         1));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "b");
+        CHECK(!pop.update({{"user", "older"}, {"user", "a"},
+                           {"muse", "b"}, {"muse", "c"}},
+                          2));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.update({{"user", "older"}, {"user", "a"},
+                          {"muse", "b"}, {"muse", "c"},
+                          {"user", "ok"}, {"user", "ok"}},
+                         3));
+        CHECK(pop.entries().size() == 3);
+        CHECK(pop.entries()[1].text == "ok");
+        CHECK(pop.entries()[2].text == "ok");
+    }
+    // Replaced transcript (no overlap): only the newest
+    // pops, never the whole window.
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        pop.update({{"user", "a"}, {"muse", "b"}}, 0);
+        CHECK(pop.update({{"user", "x"}, {"muse", "y"},
+                          {"user", "z"}},
+                         1));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "z");
+    }
+    // Streaming growth still refreshes in place.
+    {
+        ChatLogPopups pop;
+        pop.setSeconds(60);
+        pop.update({{"user", "a"}}, 0);
+        pop.update({{"user", "a"}, {"muse", "Hi"}}, 1);
+        CHECK(pop.update({{"user", "a"}, {"muse", "Hi there"}}, 2));
+        CHECK(pop.entries().size() == 1);
+        CHECK(pop.entries()[0].text == "Hi there");
+    }
+    // Probe JS: repeats kept, long messages truncated not
+    // skipped, tail window widened.
+    {
+        BrowserConfig bc;
+        std::string js = buildBrowserActionJs("state", bc);
+        CHECK(js.find("slice(-16)") != std::string::npos);
+        CHECK(js.find("seen[t]") == std::string::npos);
+        CHECK(js.find("raw.length>1500&&") !=
+              std::string::npos);
+    }
+    // 4) Lag follow config: defaults, round-trip, old
+    // expand key ignored and dropped on save.
+    {
+        const char* path = "muse_voice_test_b5.cfg";
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("chat_log_expand_button = false\n"
+                       "chat_log_lag_follow = false\n"
+                       "chat_log_lag_speed = 80\n",
+                       f);
+            std::fclose(f);
+        }
+        Config cfg;
+        std::string err;
+        CHECK(loadConfig(path, cfg, err));
+        CHECK(!cfg.chatLogLagFollow);
+        CHECK(cfg.chatLogLagSpeed == 80);
+        CHECK(saveSettingsToConfig(path, cfg));
+        {
+            FILE* f = std::fopen(path, "r");
+            std::string body;
+            char buf[256];
+            while (std::fgets(buf, sizeof(buf), f)) body += buf;
+            std::fclose(f);
+            CHECK(body.find("chat_log_expand_button") ==
+                  std::string::npos);
+            CHECK(body.find("chat_log_lag_follow = false") !=
+                  std::string::npos);
+            CHECK(body.find("chat_log_lag_speed = 80") !=
+                  std::string::npos);
+        }
+        Config cfg2;
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(!cfg2.chatLogLagFollow && cfg2.chatLogLagSpeed == 80);
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("chat_log_lag_speed = many\n", f);
+            std::fclose(f);
+        }
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.chatLogLagSpeed == kChatLagSpeedDefault);
+        std::remove(path);
+        CHECK(clampChatLagSpeed(-5) == 0);
+        CHECK(clampChatLagSpeed(250) == 100);
+    }
+    // Lag interpolation: eases toward the target, faster
+    // speed converges sooner, disabled snaps, big jumps
+    // snap, rotation follows.
+    {
+        LaggedTransform lag;
+        Transform origin;
+        Transform target;
+        target.position = {0.3f, 0, 0};
+        CHECK(lag.update(origin, 0.016, 50, true)
+                  .position.x == 0.0f);
+        Transform mid = lag.update(target, 0.016, 50, true);
+        CHECK(mid.position.x > 0.0f && mid.position.x < 0.3f);
+        for (int i = 0; i < 240; ++i)
+            mid = lag.update(target, 1.0 / 60.0, 50, true);
+        CHECK(std::fabs(mid.position.x - 0.3f) < 0.001f);
+        LaggedTransform slow, fast;
+        slow.snap(origin);
+        fast.snap(origin);
+        float sx = slow.update(target, 0.1, 0, true).position.x;
+        float fx = fast.update(target, 0.1, 100, true).position.x;
+        CHECK(fx > sx && sx > 0.0f);
+        CHECK(chatLagTimeConstantSeconds(0) >
+              chatLagTimeConstantSeconds(50));
+        CHECK(chatLagTimeConstantSeconds(50) >
+              chatLagTimeConstantSeconds(100));
+        LaggedTransform off;
+        off.snap(origin);
+        CHECK(off.update(target, 0.016, 50, false)
+                  .position.x == 0.3f);
+        LaggedTransform jump;
+        jump.snap(origin);
+        Transform far;
+        far.position = {3.0f, 0, 0};
+        CHECK(jump.update(far, 0.016, 50, true).position.x ==
+              3.0f);
+        LaggedTransform rot;
+        rot.snap(origin);
+        Transform turned;
+        float h = 0.70710678f;
+        turned.rotation = {0, h, 0, h};  // yaw 90 deg
+        Transform r = rot.update(turned, 0.016, 50, true);
+        CHECK(r.rotation.y > 0.0f && r.rotation.y < h);
+    }
+    // Dashboard lag rows: Chat Log tab, separated only.
+    {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::ChatLog;
+        ctx.chatSeparated = true;
+        for (DashboardButton b :
+             {DashboardButton::ToggleChatLagFollow,
+              DashboardButton::ChatLagSpeedDown,
+              DashboardButton::ChatLagSpeedUp}) {
+            Panel::Rect r = DashboardPanel::rectFor(b);
+            CHECK(r.w > 0 && r.h > 0);
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx) == b);
+            CHECK(DashboardPanel::tabFor(b) ==
+                  SettingsTab::ChatLog);
+            ctx.chatSeparated = false;  // docked: gone
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx) != b);
+            ctx.chatSeparated = true;
+        }
+        DashboardView v;
+        v.tab = SettingsTab::ChatLog;
+        v.language = Language::Japanese;
+        v.chatLogDocked = false;
+        v.chatLogLagFollow = true;
+        v.chatLogLagSpeed = 50;
+        DashboardPanel dash;
+        CHECK(dash.render(v));
+        v.chatLogLagFollow = false;
+        CHECK(dash.render(v));
+    }
+    // 5) Opposite-hand ray geometry: a ray from the panel
+    // hand (left) reaches the separated log on the right,
+    // and vice versa. (The shell evaluates both hands;
+    // this pins the geometry it relies on.)
+    {
+        Transform chatRight;
+        chatRight.position = {0.35f, 1.2f, -0.45f};
+        Transform leftHand;
+        leftHand.position = {-0.25f, 1.1f, -0.1f};
+        // Aim the left hand at the strip centre.
+        Vec3 d = chatRight.position - leftHand.position;
+        float yaw = std::atan2(-d.x, -d.z);
+        float pitch = std::atan2(d.y, std::sqrt(d.x * d.x +
+                                                d.z * d.z));
+        Quat qy{0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+        Quat qx{std::sin(pitch / 2), 0, 0,
+                std::cos(-pitch / 2)};
+        leftHand.rotation = (qy * qx).normalized();
+        RayPanelHit hit;
+        CHECK(rayHitPanel(laserPointerPose(leftHand, 0, 0),
+                          chatRight, 0.24f, 0.18f, 1.0f, hit));
+        Transform chatLeft;
+        chatLeft.position = {-0.35f, 1.2f, -0.45f};
+        Transform rightHand;
+        rightHand.position = {0.25f, 1.1f, -0.1f};
+        d = chatLeft.position - rightHand.position;
+        yaw = std::atan2(-d.x, -d.z);
+        pitch = std::atan2(d.y,
+                           std::sqrt(d.x * d.x + d.z * d.z));
+        qy = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+        qx = {std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)};
+        rightHand.rotation = (qy * qx).normalized();
+        CHECK(rayHitPanel(laserPointerPose(rightHand, 0, 0),
+                          chatLeft, 0.24f, 0.18f, 1.0f, hit));
+    }
+}
+
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -4861,6 +5151,7 @@ int main() {
     testB2();
     testB3();
     testB4();
+    testB5();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -78,6 +78,15 @@
           },
           "mode": "button",
           "path": "/user/hand/right/input/squeeze"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice_panel/in/pointer_click"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/trigger"
         }
       ]
     }

@@ -148,8 +148,22 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         }
         else if (key == "chat_log_show_avatar")
             cfg.chatLogShowAvatar = (val == "true" || val == "1");
+        // b5: the full-text button is always on; the old
+        // on/off key is ignored (dropped on save).
         else if (key == "chat_log_expand_button")
-            cfg.chatLogExpandButton = (val == "true" || val == "1");
+            logPrintf("[muse-voice][config] ignoring removed "
+                      "'chat_log_expand_button = %s' (b5: "
+                      "always on)\n",
+                      val.c_str());
+        else if (key == "chat_log_lag_follow")
+            cfg.chatLogLagFollow = (val == "true" || val == "1");
+        else if (key == "chat_log_lag_speed") {
+            try {
+                cfg.chatLogLagSpeed =
+                    clampChatLagSpeed(std::stoi(val));
+            } catch (...) {
+            }
+        }
         else if (key == "adapter") cfg.adapter = val;
         // a47: legacy button input was removed; old
         // input_mode / button_input_mode lines are ignored
@@ -527,9 +541,11 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                            cfg.chatLogFollowTarget},
                           {"chat_log_show_avatar",
                            cfg.chatLogShowAvatar ? "true" : "false"},
-                          {"chat_log_expand_button",
-                           cfg.chatLogExpandButton ? "true"
-                                                   : "false"},
+                          {"chat_log_lag_follow",
+                           cfg.chatLogLagFollow ? "true" : "false"},
+                          {"chat_log_lag_speed",
+                           std::to_string(clampChatLagSpeed(
+                               cfg.chatLogLagSpeed))},
                           {"adapter", cfg.adapter},
                           {"browser_kind", cfg.browser.kind},
                           {"panel_follow", cfg.followTarget},
@@ -558,7 +574,8 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                           {"desktop_settings_window",
                            cfg.desktopSettingsWindow ? "true" : "false"}},
                          {"input_mode", "button_input_mode",
-                          "own_laser", "toggle_mute_hotkey"});
+                          "own_laser", "toggle_mute_hotkey",
+                          "chat_log_expand_button"});
 }
 
 }  // namespace muse_voice

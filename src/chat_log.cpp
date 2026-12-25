@@ -246,15 +246,17 @@ std::vector<ChatMessage> normalizeAll(
             role = "user";
         std::string t = stripChatSpeakerPrefix(raw);
         if (t.empty()) continue;
-        if (!out.empty() && out.back().role == role &&
-            out.back().text == t)
-            continue;  // exact duplicate neighbour
+        // b5: exact repeats are kept. The same short reply
+        // twice in a row is two messages; dropping the
+        // neighbour duplicate made real turns vanish, and
+        // the sequence alignment in update() can tell the
+        // copies apart by count.
         out.push_back({role, t});
     }
     // Only the tail matters for popups; capping also keeps the
     // diff cheap when a long history is on the page.
-    if (out.size() > 12)
-        out.erase(out.begin(), out.end() - 12);
+    if (out.size() > 16)
+        out.erase(out.begin(), out.end() - 16);
     return out;
 }
 
@@ -298,6 +300,15 @@ void ChatLogPopups::setMaxVisible(int count) {
 bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
                            double now) {
     std::vector<ChatMessage> snap = normalizeAll(messages);
+    // b5: an empty snapshot is "no reading" (call not up
+    // yet, page between states, probe found nothing this
+    // poll), never "history cleared". It must not consume
+    // the silent baseline -- before, the empty polls while
+    // no call was up ate the baseline, so the whole old
+    // transcript popped at once when the call started --
+    // and it must not erase the last snapshot, or the
+    // returning transcript re-popped as all-new.
+    if (snap.empty()) return false;
     if (baselinePending_) {
         baselinePending_ = false;
         lastSnapshot_ = snap;
@@ -305,58 +316,113 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
     }
     if (snap == lastSnapshot_) return false;
 
-    // Common prefix: everything before it is old history.
-    // a46: role-compatible comparison, and a role that
-    // resolved since the last snapshot is adopted into the
-    // live popup instead of re-popping the message.
-    size_t common = 0;
-    while (common < snap.size() && common < lastSnapshot_.size() &&
-           sameMessage(snap[common], lastSnapshot_[common])) {
-        if (enabled_ && !snap[common].role.empty()) {
-            for (ChatPopupEntry& e : entries_) {
-                if (e.text == snap[common].text &&
-                    roleCompatible(e.role, snap[common].role))
-                    e.role = snap[common].role;
+    // b5: sequence alignment (LCS) between the previous
+    // snapshot and this one, instead of a common-prefix
+    // diff. The probe reports only the transcript tail
+    // (a sliding window), so once the window is full
+    // every new message shifts it by one and the common
+    // prefix collapses to zero: the old code then
+    // re-popped the whole window as new. Alignment also
+    // handles a message the probe missed one poll and
+    // found the next (inserted mid-sequence: only it
+    // pops), older history prepended when the window
+    // grows upward (never pops), and exact repeats
+    // (matched by count).
+    const size_t n = lastSnapshot_.size(), m = snap.size();
+    auto matchable = [&](size_t i, size_t j) {
+        return sameMessage(lastSnapshot_[i], snap[j]) ||
+               sameStreamingMessage(lastSnapshot_[i], snap[j]);
+    };
+    // dp[i][j] = LCS length of last[i..] and snap[j..].
+    std::vector<std::vector<short>> dp(
+        n + 1, std::vector<short>(m + 1, 0));
+    for (size_t i = n; i-- > 0;)
+        for (size_t j = m; j-- > 0;)
+            dp[i][j] = matchable(i, j)
+                           ? (short)(dp[i + 1][j + 1] + 1)
+                           : std::max(dp[i + 1][j], dp[i][j + 1]);
+    std::vector<int> snapMatch(m, -1);  // snap j -> last i
+    {
+        size_t i = 0, j = 0;
+        while (i < n && j < m) {
+            if (matchable(i, j) &&
+                dp[i][j] == dp[i + 1][j + 1] + 1) {
+                snapMatch[j] = (int)i;
+                ++i;
+                ++j;
+            } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+                ++i;  // old message left the window
+            } else {
+                ++j;  // unmatched new-side message
             }
         }
-        ++common;
     }
+    size_t matched = 0;
+    long firstMatch = -1;
+    for (size_t j = 0; j < m; ++j)
+        if (snapMatch[j] >= 0) {
+            ++matched;
+            if (firstMatch < 0) firstMatch = (long)j;
+        }
 
     bool changed = false;
     if (enabled_) {
-        size_t i = common;
-        // Streaming update of the last known message: refresh
-        // its popup in place instead of stacking a new one per
-        // caption tick.
-        if (common < snap.size() && common < lastSnapshot_.size() &&
-            snap.size() == lastSnapshot_.size() &&
-            sameStreamingMessage(lastSnapshot_[common], snap[common]) &&
-            !entries_.empty() &&
-            roleCompatible(entries_.back().role,
-                           snap[common].role)) {
-            if (!snap[common].role.empty())
-                entries_.back().role = snap[common].role;
-            entries_.back().text = snap[common].text;
-            entries_.back().updatedAt = now;
-            changed = true;
-            i = common + 1;
-        }
-        for (; i < snap.size(); ++i) {
-            // A snapshot that shrank / was replaced wholesale
-            // (new chat, page reload) is a fresh baseline, not
-            // a burst of popups: only pop the newest message.
-            if (snap.size() < lastSnapshot_.size() &&
-                i + 1 < snap.size())
-                continue;
-            entries_.push_back({snap[i].role, snap[i].text, now, now});
-            changed = true;
+        if (matched == 0) {
+            // No overlap at all: a replaced transcript
+            // (new chat, page reload, caption-only reading
+            // after a transcript reading). Pop only the
+            // newest message, and only when it is not
+            // already on screen, instead of bursting the
+            // whole window.
+            const ChatMessage& newest = snap.back();
+            bool alreadyShown = false;
+            for (const ChatPopupEntry& e : entries_)
+                if (e.text == newest.text &&
+                    roleCompatible(e.role, newest.role))
+                    alreadyShown = true;
+            if (!alreadyShown) {
+                entries_.push_back(
+                    {newest.role, newest.text, now, now});
+                changed = true;
+            }
+        } else {
+            for (size_t j = 0; j < m; ++j) {
+                if (snapMatch[j] >= 0) {
+                    // Matched: adopt a resolved role, and
+                    // refresh a still-streaming text in
+                    // place instead of stacking a bubble
+                    // per caption tick.
+                    const ChatMessage& old =
+                        lastSnapshot_[(size_t)snapMatch[j]];
+                    for (ChatPopupEntry& e : entries_) {
+                        if (!roleCompatible(e.role, snap[j].role))
+                            continue;
+                        if (e.text == old.text) {
+                            if (!snap[j].role.empty())
+                                e.role = snap[j].role;
+                            if (e.text != snap[j].text) {
+                                e.text = snap[j].text;
+                                e.updatedAt = now;
+                                changed = true;
+                            }
+                            break;
+                        }
+                    }
+                } else if ((long)j > firstMatch) {
+                    // Genuinely new (appended, or inserted
+                    // after known history). Unmatched items
+                    // before the first match are older
+                    // history entering the window from
+                    // above: never pop those.
+                    entries_.push_back(
+                        {snap[j].role, snap[j].text, now, now});
+                    changed = true;
+                }
+            }
         }
         // Oldest fall off past maxVisible_ (b3: 3|5|8),
-        // except a pinned
-        // (expanded + keep-expanded) entry the user is still
-        // reading: it stays until collapsed, even if that
-        // briefly exceeds the visible count (layout then
-        // drops whatever no longer fits at the top).
+        // except a pinned (expanded + keep-expanded)
+        // entry the user is still reading.
         while (entries_.size() > (size_t)maxVisible_) {
             auto it = std::find_if(
                 entries_.begin(), entries_.end(),
