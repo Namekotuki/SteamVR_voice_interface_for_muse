@@ -57,15 +57,26 @@ struct UpdateConfig {
 // "b<number>" (beta, from b1), optionally "v"-prefixed as in
 // a git tag, compare by stage then numerically: a49 < b1 <
 // b2 < b10. Dotted numeric labels ("1.2.3") also parse and
-// rank after beta, so a future release scheme keeps working.
-// Anything else is unparseable and never counts as newer.
+// rank after beta. Anything else is unparseable as a label.
 // Note: a49 binaries predate the b scheme and cannot parse
 // b1, so a49 -> b1 needs one manual install; b1 onward
 // updates in-app again.
+//
+// b2: the label comparison is only the fallback. The primary
+// "is this newer" test is the release DATE (published_at):
+// when the beta scheme ends and the label format changes to
+// something this build cannot parse, a release published
+// after the running build's own release still counts as an
+// update (see isNewerRelease). The running build's release
+// date is found by matching its tag in the release list, so
+// no date has to be baked into the binary.
 bool parseVersionLabel(const std::string& label, std::vector<int>& parts);
 // -1 / 0 / 1, or 2 when either side is unparseable.
 int compareVersionLabels(const std::string& a, const std::string& b);
 bool isNewerVersion(const std::string& current, const std::string& latest);
+// GitHub timestamps are ISO-8601 UTC ("2026-12-25T02:26:00Z").
+// Returns epoch seconds, or 0 when unparseable/empty.
+int64_t parseIso8601Utc(const std::string& text);
 
 // "owner/repo" with GitHub-legal characters only. This is also the
 // injection guard for building the API URL from config text.
@@ -75,6 +86,13 @@ std::string githubLatestReleaseUrl(const std::string& repo);
 // ---- release parsing ------------------------------------------------
 struct ReleaseInfo {
     std::string tag;          // e.g. "a15"
+    // b2: when the release was published (published_at, else
+    // created_at), ISO-8601 as served + parsed epoch seconds
+    // (0 = unknown). Primary key for "newest release" and
+    // for the newer-than-running test, so a future label
+    // scheme change does not break in-app updates.
+    std::string publishedAt;
+    int64_t publishedEpoch = 0;
     std::string name;         // release title
     std::string htmlUrl;      // release page
     bool draft = false;
@@ -100,12 +118,36 @@ bool parseGitHubReleaseJson(const std::string& jsonText,
                             ReleaseInfo& out, std::string& error);
 
 // Parses a GitHub "list releases" response (JSON array) and picks
-// the highest version tag that has a matching asset. Needed
-// because /releases/latest skips prereleases, and alpha/beta builds
-// are naturally published as prereleases.
+// the newest release that has a matching asset: latest
+// published_at first (b2), version label as tie-break / when
+// dates are missing. Needed because /releases/latest skips
+// prereleases, and alpha/beta builds are naturally published
+// as prereleases. A release whose tag this build cannot parse
+// is still usable when it carries a date and a matching asset
+// (future label scheme); without a date it is skipped.
+// When currentTag is given, currentPublishedEpoch (when
+// non-null) receives that tag's release date from the same
+// list (0 when the running build is not in the list), for
+// isNewerRelease.
 bool parseGitHubReleaseListJson(const std::string& jsonText,
                                 const std::string& assetPattern,
-                                ReleaseInfo& out, std::string& error);
+                                ReleaseInfo& out, std::string& error,
+                                const std::string& currentTag = "",
+                                int64_t* currentPublishedEpoch = nullptr);
+
+// b2: is `candidate` newer than the running build? Date
+// first: when both release dates are known, the later date
+// wins whatever the labels look like (equal dates fall back
+// to the label comparison, so a same-day re-publish of an
+// older label is not an update). When the running build's
+// date is unknown (not in the release list: dev build, or
+// the list was truncated), the label comparison decides; a
+// candidate whose label is unparseable AND whose date is
+// unknown never counts, and neither does the running tag
+// itself.
+bool isNewerRelease(const std::string& currentTag,
+                    int64_t currentPublishedEpoch,
+                    const ReleaseInfo& candidate);
 
 // Finds a SHA-256 hex digest in free text (release notes or a
 // .sha256 file). Prefers a hash on a line mentioning assetName,

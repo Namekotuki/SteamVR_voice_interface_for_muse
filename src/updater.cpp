@@ -140,6 +140,83 @@ bool isNewerVersion(const std::string& current, const std::string& latest) {
     return compareVersionLabels(latest, current) == 1;
 }
 
+int64_t parseIso8601Utc(const std::string& text) {
+    // "2026-12-25T02:26:00Z" (GitHub also serves fractional
+    // seconds / +00:00 offsets on some fields; both are
+    // accepted, the offset applied). Anything else -> 0.
+    std::string s = trimStr(text);
+    auto digits = [&](size_t pos, size_t n, int& out) {
+        if (pos + n > s.size()) return false;
+        out = 0;
+        for (size_t i = 0; i < n; ++i) {
+            char c = s[pos + i];
+            if (!std::isdigit((unsigned char)c)) return false;
+            out = out * 10 + (c - '0');
+        }
+        return true;
+    };
+    int year, month, day, hour, minute, second;
+    if (s.size() < 19 || s[4] != '-' || s[7] != '-' ||
+        (s[10] != 'T' && s[10] != ' ') || s[13] != ':' ||
+        s[16] != ':' || !digits(0, 4, year) ||
+        !digits(5, 2, month) || !digits(8, 2, day) ||
+        !digits(11, 2, hour) || !digits(14, 2, minute) ||
+        !digits(17, 2, second))
+        return 0;
+    if (month < 1 || month > 12 || day < 1 || day > 31 ||
+        hour > 23 || minute > 59 || second > 60)
+        return 0;
+    int64_t offset = 0;  // seconds east of UTC
+    size_t pos = 19;
+    if (pos < s.size() && s[pos] == '.') {
+        ++pos;
+        while (pos < s.size() &&
+               std::isdigit((unsigned char)s[pos]))
+            ++pos;
+    }
+    if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) {
+        int oh, om;
+        if (!digits(pos + 1, 2, oh)) return 0;
+        size_t mp = pos + 3;
+        if (mp < s.size() && s[mp] == ':') ++mp;
+        if (!digits(mp, 2, om)) return 0;
+        offset = (int64_t)(oh * 3600 + om * 60) *
+                 (s[pos] == '-' ? -1 : 1);
+    } else if (pos < s.size() && s[pos] != 'Z' && s[pos] != 'z') {
+        return 0;
+    }
+    // Days since 1970-01-01 (civil-from-days inverse,
+    // Howard Hinnant's algorithm).
+    int y = year - (month <= 2 ? 1 : 0);
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned mp = (unsigned)((month + 9) % 12);
+    unsigned doy = (153 * mp + 2) / 5 + (unsigned)day - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int64_t days = (int64_t)era * 146097 + (int64_t)doe - 719468;
+    return days * 86400 + hour * 3600 + minute * 60 + second -
+           offset;
+}
+
+bool isNewerRelease(const std::string& currentTag,
+                    int64_t currentPublishedEpoch,
+                    const ReleaseInfo& candidate) {
+    if (candidate.tag.empty() || candidate.tag == currentTag)
+        return false;
+    if (currentPublishedEpoch > 0 && candidate.publishedEpoch > 0) {
+        if (candidate.publishedEpoch != currentPublishedEpoch)
+            return candidate.publishedEpoch >
+                   currentPublishedEpoch;
+        // Same publish instant: only a higher label counts
+        // (re-published older builds must not loop updates).
+        return isNewerVersion(currentTag, candidate.tag);
+    }
+    // Running build's date unknown: label comparison only.
+    // An unparseable candidate label with no usable date
+    // reference never counts (compare returns 2).
+    return isNewerVersion(currentTag, candidate.tag);
+}
+
 bool validRepoSlug(const std::string& slug) {
     size_t slash = slug.find('/');
     if (slash == std::string::npos || slash == 0 ||
@@ -371,6 +448,11 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
     }
     out = ReleaseInfo{};
     out.tag = root["tag_name"].asString();
+    // b2: release date, the primary newer-than key.
+    out.publishedAt = root["published_at"].asString();
+    if (out.publishedAt.empty())
+        out.publishedAt = root["created_at"].asString();
+    out.publishedEpoch = parseIso8601Utc(out.publishedAt);
     out.name = root["name"].asString();
     out.htmlUrl = root["html_url"].asString();
     out.draft = root["draft"].asBool();
@@ -380,7 +462,11 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
         return false;
     }
     std::vector<int> parts;
-    if (!parseVersionLabel(out.tag, parts)) {
+    if (!parseVersionLabel(out.tag, parts) &&
+        out.publishedEpoch <= 0) {
+        // b2: an unparseable tag is only fatal without a
+        // release date to order it by. With a date it is a
+        // future label scheme and updates keep working.
         error = "unparseable release tag '" + out.tag + "'";
         return false;
     }
@@ -466,7 +552,10 @@ bool parseGitHubReleaseJson(const std::string& jsonText,
 
 bool parseGitHubReleaseListJson(const std::string& jsonText,
                                 const std::string& assetPattern,
-                                ReleaseInfo& out, std::string& error) {
+                                ReleaseInfo& out, std::string& error,
+                                const std::string& currentTag,
+                                int64_t* currentPublishedEpoch) {
+    if (currentPublishedEpoch) *currentPublishedEpoch = 0;
     Json root;
     if (!parseJson(jsonText, root) || !root.isArray()) {
         // API error payloads are objects with "message".
@@ -486,8 +575,24 @@ bool parseGitHubReleaseListJson(const std::string& jsonText,
             lastError = candidateError;
             continue;
         }
-        if (!found ||
-            compareVersionLabels(candidate.tag, out.tag) == 1) {
+        // b2: remember when the running build itself was
+        // published, so the newer test can be date-based
+        // even if the candidate's label is a future scheme.
+        if (currentPublishedEpoch && !currentTag.empty() &&
+            candidate.tag == currentTag)
+            *currentPublishedEpoch = candidate.publishedEpoch;
+        // Newest by publish date; label breaks ties and
+        // decides when dates are missing on either side.
+        bool better;
+        if (!found)
+            better = true;
+        else if (candidate.publishedEpoch > 0 &&
+                 out.publishedEpoch > 0 &&
+                 candidate.publishedEpoch != out.publishedEpoch)
+            better = candidate.publishedEpoch > out.publishedEpoch;
+        else
+            better = compareVersionLabels(candidate.tag, out.tag) == 1;
+        if (better) {
             out = candidate;
             found = true;
         }
@@ -1487,25 +1592,57 @@ void UpdateManager::workerCheck() {
         logUpdate("latest-release fetch: " + error +
                   "; trying release list");
     ReleaseInfo info;
-    if (!fetched ||
-        !parseGitHubReleaseJson(body, cfg_.assetPattern, info, error)) {
-        // /releases/latest skips prereleases (and 404s when only
-        // prereleases exist); alpha builds are naturally published
-        // as prereleases, so fall back to the release list and
-        // take the highest version tag with a matching asset.
+    int64_t currentPublishedEpoch = 0;
+    bool haveInfo = fetched &&
+        parseGitHubReleaseJson(body, cfg_.assetPattern, info, error);
+    if (!haveInfo)
         logUpdate("latest-release check: " + error +
                   "; trying release list");
+    {
+        // b2: always read the release list too. /releases/latest
+        // skips prereleases (beta builds may be prereleases),
+        // and the list is where the running build's own
+        // publish date comes from for the date-based newer
+        // test. per_page=30 keeps older running builds
+        // findable across many releases. A list failure only
+        // fails the check when /latest gave nothing either.
         std::string listUrl = "https://api.github.com/repos/" +
-                              cfg_.repo + "/releases?per_page=10";
-        std::string listBody;
-        if (!fetchHttps(listUrl, true, "", listBody, nullptr, error) ||
-            !parseGitHubReleaseListJson(listBody, cfg_.assetPattern,
-                                        info, error)) {
+                              cfg_.repo + "/releases?per_page=30";
+        std::string listBody, listError;
+        ReleaseInfo listInfo;
+        if (fetchHttps(listUrl, true, "", listBody, nullptr,
+                       listError) &&
+            parseGitHubReleaseListJson(
+                listBody, cfg_.assetPattern, listInfo, listError,
+                currentVersion_, &currentPublishedEpoch)) {
+            // Prefer whichever release is newer by date
+            // (label tie-break), so a prerelease newer than
+            // /latest still wins.
+            if (!haveInfo ||
+                (listInfo.publishedEpoch > 0 &&
+                 info.publishedEpoch > 0 &&
+                 listInfo.publishedEpoch > info.publishedEpoch) ||
+                (listInfo.publishedEpoch == info.publishedEpoch &&
+                 compareVersionLabels(listInfo.tag, info.tag) == 1))
+                info = listInfo;
+            haveInfo = true;
+        } else if (!haveInfo) {
             setStatus(UpdateState::Error, "UPDATE: CHECK FAILED");
-            logUpdate("check failed: " + error);
+            logUpdate("check failed: " + listError);
             return;
+        } else {
+            logUpdate("release list check: " + listError +
+                      "; using latest-release result");
         }
     }
+    logUpdate("check: current " + currentVersion_ +
+              " published=" +
+              (currentPublishedEpoch > 0
+                   ? std::to_string(currentPublishedEpoch)
+                   : std::string("unknown")) +
+              " candidate " + info.tag + " published=" +
+              (info.publishedAt.empty() ? std::string("unknown")
+                                       : info.publishedAt));
     {
         std::lock_guard<std::mutex> lock(mutex_);
         release_ = info;
@@ -1513,7 +1650,8 @@ void UpdateManager::workerCheck() {
         status_.latestVersion = info.tag;
         status_.totalBytes = info.assetSize;
     }
-    if (isNewerVersion(currentVersion_, info.tag)) {
+    if (isNewerRelease(currentVersion_, currentPublishedEpoch,
+                       info)) {
         setStatus(UpdateState::UpdateAvailable,
                   "UPDATE: " + info.tag + " AVAILABLE (NOW " +
                       currentVersion_ + ")");

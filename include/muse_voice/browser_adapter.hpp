@@ -114,6 +114,11 @@ struct BrowserConfig {
     // the whole thing off (generic mark always).
     std::string avatarSelector;
     bool detectAvatar = true;  // browser_detect_avatar
+    // b2: call-audio volume percent 0-100 (Call tab /
+    // call_volume_percent). The probe applies it to the
+    // page's call media elements on every state poll; the
+    // shell updates it live via IAdapter::setCallVolume.
+    int volumePercent = 100;
     // a25: chat-log popup. chatSelector optionally points at
     // the transcript container (or one message element) when
     // the heuristic message scan misses; detectChat=false
@@ -217,6 +222,13 @@ struct BrowserStatus {
     // not kept here (it may be signed); the worker tracks it
     // privately only to notice changes.
     AvatarImagePtr avatar;
+    // b2: live (animated) call-screen avatar frame, captured
+    // ~4x/s while a call is up for the chat-log overlay's
+    // left column only. Null when not in a call / capture
+    // fails; the shell then shows the still avatar. Never
+    // cached, never used for panel/dashboard icons.
+    AvatarImagePtr liveAvatar;
+    std::string liveAvatarSource;  // "live-video" etc.
     bool avatarProvisional = false;  // b1: fetched pre-name
     std::string avatarSource;  // "selector"|"img"|"talk-button"|...
     std::string avatarDiag;    // "AVATAR: OK (IMG)" etc.
@@ -407,6 +419,15 @@ bool browserPageLooksUsable(const BrowserPageState& page);
 // cross-origin load may taint the canvas, which is reported
 // as an error instead of silently showing nothing).
 std::string buildBrowserAvatarFetchJs(const std::string& url);
+// b2: builds the in-page JS that captures ONE frame of the
+// call screen's moving avatar (video / canvas / animated
+// img element, cover-cropped to 96x96 raw RGBA, same JSON
+// shape as the avatar fetch). Synchronous and cheap; the
+// workers run it about 4x/s while a call is up and only
+// for the chat-log overlay column. Failure (no such
+// element, tainted canvas) returns {ok:false} and the
+// shell falls back to the still avatar.
+std::string buildBrowserLiveAvatarJs(const BrowserConfig& cfg);
 // a24 avatar fetch policy (pure, unit-tested): whether a fetch
 // may start now for the wanted URL, given what was already
 // fetched/tried. Retries are capped and spaced so a broken or
@@ -495,6 +516,14 @@ public:
     AvatarImagePtr museAvatar() const override {
         return status().avatar;
     }
+    AvatarImagePtr liveAvatar() const override {
+        BrowserStatus s = status();
+        return s.inCall ? s.liveAvatar : nullptr;
+    }
+    void setCallVolume(int percent) override {
+        volumePercent_ = percent < 0 ? 0
+                         : percent > 100 ? 100 : percent;
+    }
     bool museAvatarProvisional() const override {
         return status().avatarProvisional;
     }
@@ -532,6 +561,7 @@ private:
     std::thread worker_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> relaunchRequested_{false};
+    std::atomic<int> volumePercent_{100};  // b2, see cfg_
     std::mutex mutex_;
     std::condition_variable cv_;
     std::queue<AdapterEvent> queue_;

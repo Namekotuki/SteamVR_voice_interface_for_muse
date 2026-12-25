@@ -18,6 +18,10 @@
 #endif
 
 namespace muse_voice {
+
+int clampCallVolumePercent(int percent) {
+    return std::clamp(percent, kCallVolumeMin, kCallVolumeMax);
+}
 namespace {
 
 // a35: the config now lives under %LOCALAPPDATA%, whose path
@@ -98,6 +102,16 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         if (key == "display_name") cfg.displayName = val;
         else if (key == "language") cfg.language = parseLanguage(val);
         else if (key == "talk_mode") cfg.talkMode = parseTalkMode(val);
+        // b2: call-audio volume 0-100 (default 100). A
+        // malformed value keeps the default instead of
+        // failing the whole config load.
+        else if (key == "call_volume_percent") {
+            try {
+                cfg.callVolumePercent =
+                    clampCallVolumePercent(std::stoi(val));
+            } catch (...) {
+            }
+        }
         else if (key == "chat_log_enabled")
             cfg.chatLogEnabled = (val == "true" || val == "1");
         else if (key == "chat_log_seconds")
@@ -460,6 +474,9 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
     return saveKeyValues(path,
                          {{"language", languageCode(cfg.language)},
                           {"talk_mode", talkModeCode(cfg.talkMode)},
+                          {"call_volume_percent",
+                           std::to_string(clampCallVolumePercent(
+                               cfg.callVolumePercent))},
                           {"chat_log_enabled",
                            cfg.chatLogEnabled ? "true" : "false"},
                           {"chat_log_seconds",

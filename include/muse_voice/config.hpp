@@ -31,6 +31,10 @@ struct Config {
     // Also switchable from the settings UI; saved back
     // automatically. Default hold = classic push-to-talk.
     TalkMode talkMode = TalkMode::Hold;
+    // b2: call-audio volume, 0-100 percent (call_volume_percent).
+    // Applied to the page's call media elements by the probe;
+    // 100 is the pre-b2 behaviour. Adjustable on the Call tab.
+    int callVolumePercent = 100;
     // a25: chat-log popup above the wrist panel. Also
     // switchable from the settings UI; saved back automatically.
     bool chatLogEnabled = true;
@@ -125,6 +129,13 @@ struct Config {
     bool hasSavedChatHmdOffset = false;
     Transform savedChatHmdOffset = Transform::identity();
 };
+
+// b2: call volume bounds/step shared by UI, config clamp
+// and tests (Call tab -/+ buttons step by 5).
+constexpr int kCallVolumeMin = 0;
+constexpr int kCallVolumeMax = 100;
+constexpr int kCallVolumeStep = 5;
+int clampCallVolumePercent(int percent);
 
 // Loads a simple key=value config file. Missing file => defaults.
 // Returns false only on a malformed hotkey value (message in `error`).

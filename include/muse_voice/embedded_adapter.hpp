@@ -125,6 +125,9 @@ std::string buildEmbeddedActionJs(const std::string& action,
 // (buildBrowserAvatarFetchJs), so the embedded connection can
 // fetch the connected Muse's avatar exactly like the CDP one.
 std::string buildEmbeddedAvatarFetchJs(const std::string& url);
+// b2: same wrapping for the live call-screen avatar frame
+// capture (buildBrowserLiveAvatarJs).
+std::string buildEmbeddedLiveAvatarJs(const BrowserConfig& cfg);
 
 // True when this build/platform can actually host the embedded
 // browser (Windows + WebView2 SDK compiled in). The dashboard
@@ -247,6 +250,14 @@ public:
     AvatarImagePtr museAvatar() const override {
         return status().avatar;
     }
+    AvatarImagePtr liveAvatar() const override {
+        BrowserStatus s = status();
+        return s.inCall ? s.liveAvatar : nullptr;
+    }
+    void setCallVolume(int percent) override {
+        volumePercent_ = percent < 0 ? 0
+                         : percent > 100 ? 100 : percent;
+    }
     bool museAvatarProvisional() const override {
         return status().avatarProvisional;
     }
@@ -282,6 +293,7 @@ public:
 private:
     BrowserConfig browser_;
     EmbeddedConfig embedded_;
+    std::atomic<int> volumePercent_{100};  // b2
     std::thread worker_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> showRequested_{false};

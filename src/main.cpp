@@ -322,6 +322,7 @@ struct App {
         DashboardView v;
         v.language = cfg.language;
         v.talkMode = cfg.talkMode;
+        v.callVolumePercent = cfg.callVolumePercent;  // b2
         v.chatLogEnabled = cfg.chatLogEnabled;
         v.chatLogSeconds = cfg.chatLogSeconds;
         v.chatLogKeepExpanded = cfg.chatLogKeepExpanded;
@@ -434,7 +435,13 @@ struct App {
                         cfg.chatLogFollowTarget != "hmd";
         v.grabbing = chatPlacement.grabbing();
         v.showAvatar = !cfg.chatLogDocked && cfg.chatLogShowAvatar;
+        // b2: during a call the chat-log column shows the
+        // call screen's moving avatar when capture works;
+        // still avatar otherwise. Panel/settings icons are
+        // unaffected (they use museAvatar() directly).
         v.avatar = museAvatar();
+        if (adapter && adapter->liveAvatar())
+            v.avatar = adapter->liveAvatar();
         return v;
     }
 };
@@ -442,10 +449,15 @@ struct App {
 std::unique_ptr<IAdapter> makeAdapter(const Config& cfg) {
     if (cfg.adapter == "hotkey")
         return std::make_unique<HotkeyAdapter>(cfg.hotkeys);
+    // b2: the Call-tab volume rides in BrowserConfig so a
+    // recreated adapter (connection/kind switch) starts at
+    // the saved volume; live changes go via setCallVolume.
+    BrowserConfig browser = cfg.browser;
+    browser.volumePercent = cfg.callVolumePercent;
     if (cfg.adapter == "browser")
-        return std::make_unique<BrowserAdapter>(cfg.browser);
+        return std::make_unique<BrowserAdapter>(browser);
     if (cfg.adapter == "embedded")
-        return std::make_unique<EmbeddedAdapter>(cfg.browser,
+        return std::make_unique<EmbeddedAdapter>(browser,
                                                  cfg.embedded);
     return std::make_unique<LoggingAdapter>();
 }
@@ -2043,6 +2055,23 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 break;
             }
+            case DashboardButton::VolumeDown:
+            case DashboardButton::VolumeUp: {
+                int dir = btn == DashboardButton::VolumeUp
+                              ? kCallVolumeStep
+                              : -kCallVolumeStep;
+                int vol = clampCallVolumePercent(
+                    app.cfg.callVolumePercent + dir);
+                if (vol != app.cfg.callVolumePercent) {
+                    app.cfg.callVolumePercent = vol;
+                    if (app.adapter)
+                        app.adapter->setCallVolume(vol);
+                    logPrintf("[muse-voice] call volume: %d%%\n",
+                              vol);
+                    saveSettings();
+                }
+                break;
+            }
             case DashboardButton::ToggleChatLog:
                 app.cfg.chatLogEnabled = !app.cfg.chatLogEnabled;
                 logPrintf("[muse-voice] chat log popup: %s\n",
@@ -2759,7 +2788,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     leftPx = std::min(leftPx, grab.x);
                     rightPx = std::max(rightPx, grab.x + grab.w);
                 }
-                if (cv.showAvatar) {
+                if (cv.showAvatar && !layout.empty()) {
                     leftPx = std::min(leftPx, 16);
                     top = std::min(top, texH - 160);
                     bottomPx = std::max(bottomPx, texH - 8);

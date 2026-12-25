@@ -99,6 +99,10 @@ std::string buildEmbeddedAvatarFetchJs(const std::string& url) {
     return wrapEmbeddedScript(buildBrowserAvatarFetchJs(url));
 }
 
+std::string buildEmbeddedLiveAvatarJs(const BrowserConfig& cfg) {
+    return wrapEmbeddedScript(buildBrowserLiveAvatarJs(cfg));
+}
+
 double embeddedScriptTimeoutSeconds(bool avatarFetch) {
     // Probe/click scripts settle in well under a second (the
     // click path waits 400-900 ms in-page); the avatar fetch
@@ -269,6 +273,7 @@ bool embeddedBrowserSupported() {
 EmbeddedAdapter::EmbeddedAdapter(BrowserConfig browser,
                                  EmbeddedConfig embedded)
     : browser_(std::move(browser)), embedded_(std::move(embedded)) {
+    volumePercent_ = browser_.volumePercent;
     status_.browserName = "WEBVIEW2";
     status_.error = "STARTING";
     worker_ = std::thread(&EmbeddedAdapter::workerMain, this);

@@ -181,6 +181,7 @@ struct UiStrings {
     const char* chatExpandButtonOff;
     const char* sectionChatPosition;
     const char* chatResetPos;
+    const char* volumeLabel;  // b2 Call tab volume
 };
 
 const UiStrings& uiStrings(Language lang);

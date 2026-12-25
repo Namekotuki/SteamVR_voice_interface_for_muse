@@ -76,6 +76,9 @@ enum class DashboardButton {
     // a23: talk button behaviour selector (Call tab).
     TalkHold,    // push-to-talk: open while held
     TalkToggle,  // each press flips talking on/off
+    // b2: call-audio volume -/+ (Call tab, 0-100%, step 5).
+    VolumeDown,
+    VolumeUp,
     // a25: chat-log popup settings (Chat Log tab since a47).
     ToggleChatLog,       // show/hide popups
     ChatLogSecondsDown,  // shorter display time (presets)
@@ -248,6 +251,7 @@ struct DashboardView {
     DashboardButton hover = DashboardButton::None;
     Language language = Language::English;  // a21: UI language
     TalkMode talkMode = TalkMode::Hold;  // a23: talk selector
+    int callVolumePercent = 100;  // b2: Call tab volume
     // a25: chat-log popup settings + acquisition diagnostics.
     bool chatLogEnabled = true;
     int chatLogSeconds = 8;

@@ -117,25 +117,109 @@ std::string normalizeText(const std::string& in) {
         // probe caps at 1500 chars; see browser_adapter.cpp).
         if (out.size() >= 4500) break;
     }
-    // Do not split a UTF-8 sequence at the cap.
-    while (!out.empty() &&
-           ((unsigned char)out.back() & 0xC0) == 0x80)
-        out.pop_back();
-    if (!out.empty() && (unsigned char)out.back() >= 0xC0)
-        out.pop_back();
+    // Do not split a UTF-8 sequence at the cap: drop only
+    // an incomplete trailing sequence, never a complete
+    // final character. (b2: the old code removed the last
+    // multibyte character of every message.)
+    {
+        size_t i = out.size();
+        size_t cont = 0;
+        while (i > 0 &&
+               ((unsigned char)out[i - 1] & 0xC0) == 0x80) {
+            --i;
+            ++cont;
+        }
+        if (i > 0 && (unsigned char)out[i - 1] >= 0xC0) {
+            unsigned char lead = (unsigned char)out[i - 1];
+            size_t want = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : 1;
+            if (cont < want) out.resize(i - 1);
+        } else if (cont > 0) {
+            out.resize(i);  // stray continuation bytes
+        }
+    }
     return out;
+}
+
+// b2: speaker labels the page may prefix to a transcript
+// turn. Self labels first (they also infer the user role).
+const char* kSelfPrefixes[] = {"自分", "あなた", "ユーザー",
+                               "you", "user"};
+const char* kOtherPrefixes[] = {"muse", "assistant", "ai"};
+bool startsWithNoCase(const std::string& s, const char* prefix) {
+    size_t n = std::strlen(prefix);
+    if (s.size() < n) return false;
+    for (size_t i = 0; i < n; ++i) {
+        char a = s[i], b = prefix[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (a != b) return false;
+    }
+    return true;
+}
+// Length of "<label>[:：] " at the head of text, or 0. The
+// label may carry a said/の発言 tail ("You said:").
+size_t speakerPrefixLength(const std::string& text,
+                           const char* const* labels, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (!startsWithNoCase(text, labels[i])) continue;
+        size_t pos = std::strlen(labels[i]);
+        auto skipSpaces = [&]() {
+            while (pos < text.size() && text[pos] == ' ') ++pos;
+        };
+        skipSpaces();
+        if (startsWithNoCase(text.substr(pos), "said"))
+            pos += 4;
+        else if (text.compare(pos, 9, "の発言") == 0)
+            pos += 9;
+        skipSpaces();
+        if (pos < text.size() && text[pos] == ':') {
+            ++pos;
+        } else if (text.compare(pos, 3, "：") == 0) {
+            pos += 3;
+        } else {
+            continue;  // word without a colon: real text
+        }
+        skipSpaces();
+        return pos;
+    }
+    return 0;
+}
+}  // namespace
+
+std::string stripChatSpeakerPrefix(const std::string& text) {
+    size_t n = speakerPrefixLength(
+        text, kSelfPrefixes,
+        sizeof(kSelfPrefixes) / sizeof(kSelfPrefixes[0]));
+    if (!n)
+        n = speakerPrefixLength(
+            text, kOtherPrefixes,
+            sizeof(kOtherPrefixes) / sizeof(kOtherPrefixes[0]));
+    return n ? text.substr(n) : text;
+}
+
+bool chatSpeakerPrefixIsSelf(const std::string& text) {
+    return speakerPrefixLength(
+               text, kSelfPrefixes,
+               sizeof(kSelfPrefixes) / sizeof(kSelfPrefixes[0])) > 0;
 }
 
 std::vector<ChatMessage> normalizeAll(
     const std::vector<ChatMessage>& in) {
     std::vector<ChatMessage> out;
     for (const ChatMessage& m : in) {
-        std::string t = normalizeText(m.text);
+        std::string raw = normalizeText(m.text);
+        // b2: strip the page's speaker label (自分： etc.)
+        // here too, not only in the probe, so no path
+        // (caption fallback included) can show it. A self
+        // label also settles an unknown role as the user.
+        std::string role = m.role;
+        if (role.empty() && chatSpeakerPrefixIsSelf(raw))
+            role = "user";
+        std::string t = stripChatSpeakerPrefix(raw);
         if (t.empty()) continue;
-        if (!out.empty() && out.back().role == m.role &&
+        if (!out.empty() && out.back().role == role &&
             out.back().text == t)
             continue;  // exact duplicate neighbour
-        out.push_back({m.role, t});
+        out.push_back({role, t});
     }
     // Only the tail matters for popups; capping also keeps the
     // diff cheap when a long history is on the page.
@@ -166,7 +250,6 @@ bool sameStreamingMessage(const ChatMessage& a, const ChatMessage& b) {
     return l.compare(0, s.size(), s) == 0;
 }
 
-}  // namespace
 
 bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
                            double now) {
@@ -893,13 +976,16 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
     lastBubbles_ = std::move(newLast);
     animating_ = moving && !snap;
 
-    // a48: separated-log avatar at the left of the bubbles
-    // (aligned with the newest bubble, or low in the strip
-    // when nothing is showing yet so the setting is visible
-    // while positioning). Generic mark until fetched.
-    if (v.showAvatar) {
+    // a48: separated-log avatar at the left of the bubbles,
+    // aligned with the newest bubble. Generic mark until
+    // fetched. b2: only while a bubble is actually showing
+    // -- with an empty log the avatar hides too (the a48
+    // always-on positioning placeholder is gone; the
+    // position-adjustment / settings-tab preview carries
+    // entries, so placement can still be judged there).
+    if (v.showAvatar && !layouts.empty()) {
         int cy = height_ - 96 - (v.showGrabBar ? kGrabBarReserveH : 0);
-        if (!layouts.empty()) {
+        {
             const ChatBubbleLayout& newest = layouts.back();
             cy = newest.y + newest.h / 2;
         }

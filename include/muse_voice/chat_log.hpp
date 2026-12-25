@@ -40,6 +40,18 @@ constexpr int kChatLogSecondsMin = 3;
 constexpr int kChatLogSecondsMax = 60;
 constexpr int kChatLogSecondsDefault = 8;
 int clampChatLogSeconds(int seconds);
+// b2: drop a leading speaker label ("自分：", "あなた：",
+// "You said:", ...) from message text. The page transcript
+// prefixes the user's own turns with 自分：, which a49's
+// label-row removal did not cover (the probe's strip list
+// missed 自分), so own bubbles still showed it. Returns the
+// text unchanged when no known label leads it; a genuine
+// message merely starting with one of these words but no
+// colon is kept. Exposed for tests.
+std::string stripChatSpeakerPrefix(const std::string& text);
+// True when the stripped label was a self label (自分 /
+// あなた / ユーザー / you / user), for role inference.
+bool chatSpeakerPrefixIsSelf(const std::string& text);
 // Next preset above/below `seconds` (wraps at the ends is NOT
 // done: the UI buttons just stop at min/max presets).
 int chatLogSecondsStep(int seconds, int direction);  // +1 / -1
@@ -198,6 +210,10 @@ struct ChatPopupView {
     // bar under the bubbles (separated + hand following);
     // showAvatar draws the Muse avatar at the left of the
     // bubbles (separated only, either follow target).
+    // b2: the avatar is drawn only while at least one bubble
+    // is showing -- an empty log shows no avatar either
+    // (HMD following included; the positioning preview has
+    // entries, so it still shows there).
     bool showGrabBar = false;
     bool grabbing = false;
     bool showAvatar = false;

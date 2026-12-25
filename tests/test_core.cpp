@@ -4018,6 +4018,216 @@ static void testB1() {
     }
 }
 
+static void testB2() {
+    // 1) Release-date based update judgement: a future
+    // label scheme this build cannot parse still counts as
+    // newer when published after the running build.
+    CHECK(parseIso8601Utc("1970-01-01T00:00:00Z") == 0 + 0 ||
+          parseIso8601Utc("1970-01-01T00:00:01Z") == 1);
+    CHECK(parseIso8601Utc("2026-12-25T02:26:00Z") ==
+          parseIso8601Utc("2026-12-25T11:26:00+09:00"));
+    CHECK(parseIso8601Utc("2026-12-25T02:26:00.500Z") ==
+          parseIso8601Utc("2026-12-25T02:26:00Z"));
+    CHECK(parseIso8601Utc("") == 0);
+    CHECK(parseIso8601Utc("banana") == 0);
+    CHECK(parseIso8601Utc("2026-13-01T00:00:00Z") == 0);
+    {
+        ReleaseInfo cand;
+        cand.tag = "release-2027";  // unparseable future scheme
+        cand.publishedEpoch =
+            parseIso8601Utc("2027-01-10T00:00:00Z");
+        int64_t cur = parseIso8601Utc("2026-12-25T02:26:00Z");
+        CHECK(isNewerRelease("b2", cur, cand));
+        // Older date never counts, whatever the label says.
+        cand.tag = "b99";
+        cand.publishedEpoch =
+            parseIso8601Utc("2026-12-01T00:00:00Z");
+        CHECK(!isNewerRelease("b2", cur, cand));
+        // Same instant: label decides (no update loop on a
+        // re-published older build).
+        cand.publishedEpoch = cur;
+        CHECK(isNewerRelease("b2", cur, cand));   // b99 > b2
+        cand.tag = "b1";
+        CHECK(!isNewerRelease("b2", cur, cand));
+        // Running date unknown: label fallback only.
+        cand.tag = "b3";
+        cand.publishedEpoch = 0;
+        CHECK(isNewerRelease("b2", 0, cand));
+        cand.tag = "release-2027";
+        CHECK(!isNewerRelease("b2", 0, cand));
+        // Own tag is never an update.
+        cand.tag = "b2";
+        cand.publishedEpoch = cur + 86400;
+        CHECK(!isNewerRelease("b2", cur, cand));
+    }
+    // Release list: newest by date wins over label order,
+    // the running build's date is reported, and an
+    // unparseable tag with a date is usable.
+    {
+        auto rel = [](const char* tag, const char* date) {
+            return std::string("{\"tag_name\":\"") + tag +
+                   "\",\"published_at\":\"" + date +
+                   "\",\"draft\":false,\"assets\":[{\"name\":"
+                   "\"steamvr-voice-interface-for-muse-win64-" +
+                   tag +
+                   ".zip\",\"size\":1,\"browser_download_url\":"
+                   "\"https://github.com/o/r/x.zip\"}]}";
+        };
+        std::string list = "[" +
+            rel("b9", "2026-12-20T00:00:00Z") + "," +
+            rel("b2", "2026-12-25T02:26:00Z") + "," +
+            rel("release-2027", "2027-01-10T00:00:00Z") + "]";
+        ReleaseInfo info;
+        std::string err;
+        int64_t curEpoch = -1;
+        CHECK(parseGitHubReleaseListJson(
+            list, "steamvr-voice-interface-for-muse-win64-*.zip",
+            info, err, "b2", &curEpoch));
+        CHECK(info.tag == "release-2027");
+        CHECK(curEpoch ==
+              parseIso8601Utc("2026-12-25T02:26:00Z"));
+        CHECK(isNewerRelease("b2", curEpoch, info));
+        // Without dates the label order still decides.
+        std::string noDates = "[" + rel("b2", "") + "," +
+                              rel("b10", "") + "]";
+        CHECK(parseGitHubReleaseListJson(
+            noDates,
+            "steamvr-voice-interface-for-muse-win64-*.zip",
+            info, err));
+        CHECK(info.tag == "b10");
+    }
+    // 2) Speaker prefix stripping: 自分： and friends.
+    CHECK(stripChatSpeakerPrefix("自分：こんにちは") ==
+          "こんにちは");
+    CHECK(stripChatSpeakerPrefix("自分: こんにちは") ==
+          "こんにちは");
+    CHECK(stripChatSpeakerPrefix("あなた：やあ") == "やあ");
+    CHECK(stripChatSpeakerPrefix("You said: hello") == "hello");
+    CHECK(stripChatSpeakerPrefix("自分は思う") == "自分は思う");
+    CHECK(stripChatSpeakerPrefix("普通の文") == "普通の文");
+    CHECK(chatSpeakerPrefixIsSelf("自分：やあ"));
+    CHECK(!chatSpeakerPrefixIsSelf("Muse：やあ"));
+    {
+        ChatLogPopups popups;
+        popups.update({{"user", "最初の発言"}}, 0.0);
+        popups.update({{"user", "最初の発言"},
+                       {"", "自分：二つ目"}},
+                      1.0);
+        CHECK(popups.entries().size() == 1);
+        CHECK(popups.entries()[0].text == "二つ目");
+        CHECK(popups.entries()[0].role == "user");
+    }
+    // Probe carries the 自分 strip + role hint, the volume
+    // value, and the close-up avatar preference.
+    {
+        BrowserConfig bc;
+        bc.volumePercent = 35;
+        std::string js = buildBrowserActionJs("state", bc);
+        CHECK(js.find("自分") != std::string::npos);
+        CHECK(js.find("volume:0.35") != std::string::npos);
+        CHECK(js.find("tagged-closeup") != std::string::npos);
+        CHECK(js.find("-fullbody") != std::string::npos);
+        std::string fetch = buildBrowserAvatarFetchJs(
+            "https://example.invalid/a.png");
+        CHECK(fetch.find("viaElement") != std::string::npos);
+        CHECK(fetch.find("objectFit") != std::string::npos);
+        std::string live = buildBrowserLiveAvatarJs(bc);
+        CHECK(live.find("no-live-avatar") != std::string::npos);
+        CHECK(live.find("live-tagged") != std::string::npos);
+    }
+    // 3) Empty log hides the left avatar; a showing bubble
+    // brings it back (separated view, no grab bar).
+    {
+        ChatPopupView v;
+        v.now = 100.0;
+        v.seconds = 60;
+        v.showAvatar = true;
+        v.avatar = makePreviewAvatarImage();
+        ChatPopupPanel panel;
+        panel.render(v);
+        bool anyPixel = false;
+        for (int i = 0; i < panel.width() * panel.height(); ++i)
+            if (panel.data()[i * 4 + 3] > 0) anyPixel = true;
+        CHECK(!anyPixel);
+        v.entries = {{"muse", "こんにちは", 95.0, 95.0}};
+        panel.render(v);
+        bool avatarPixel = false;
+        for (int y = 0; y < panel.height(); ++y)
+            for (int x = 0; x < 112; ++x)
+                if (panel.data()[(y * panel.width() + x) * 4 + 3] >
+                    0)
+                    avatarPixel = true;
+        CHECK(avatarPixel);
+    }
+    // 4) Call volume: clamp, config round-trip, dashboard
+    // buttons on the Call tab.
+    CHECK(clampCallVolumePercent(-5) == 0);
+    CHECK(clampCallVolumePercent(0) == 0);
+    CHECK(clampCallVolumePercent(55) == 55);
+    CHECK(clampCallVolumePercent(100) == 100);
+    CHECK(clampCallVolumePercent(250) == 100);
+    {
+        const char* path = "muse_voice_test_b2.cfg";
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("call_volume_percent = 35\n", f);
+            std::fclose(f);
+        }
+        Config cfg;
+        std::string err;
+        CHECK(loadConfig(path, cfg, err));
+        CHECK(cfg.callVolumePercent == 35);
+        cfg.callVolumePercent = 0;
+        CHECK(saveSettingsToConfig(path, cfg));
+        Config cfg2;
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.callVolumePercent == 0);
+        // Out-of-range / malformed values never break load.
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("call_volume_percent = 999\n", f);
+            std::fclose(f);
+        }
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.callVolumePercent == 100);
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("call_volume_percent = loud\n", f);
+            std::fclose(f);
+        }
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.callVolumePercent == 100);
+        std::remove(path);
+    }
+    {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::Call;
+        Panel::Rect down =
+            DashboardPanel::rectFor(DashboardButton::VolumeDown);
+        Panel::Rect up =
+            DashboardPanel::rectFor(DashboardButton::VolumeUp);
+        CHECK(down.w > 0 && up.w > 0);
+        CHECK(DashboardPanel::hitTest(down.x + down.w / 2,
+                                      down.y + down.h / 2,
+                                      ctx) ==
+              DashboardButton::VolumeDown);
+        CHECK(DashboardPanel::hitTest(up.x + up.w / 2,
+                                      up.y + up.h / 2, ctx) ==
+              DashboardButton::VolumeUp);
+        CHECK(DashboardPanel::tabFor(DashboardButton::VolumeUp) ==
+              SettingsTab::Call);
+        DashboardView v;
+        v.tab = SettingsTab::Call;
+        v.language = Language::Japanese;
+        v.callVolumePercent = 35;
+        DashboardPanel dash;
+        CHECK(dash.render(v));
+        v.callVolumePercent = 100;
+        CHECK(dash.render(v));  // bar/value changed pixels
+    }
+}
+
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -4045,6 +4255,7 @@ int main() {
     testA48();
     testA49();
     testB1();
+    testB2();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

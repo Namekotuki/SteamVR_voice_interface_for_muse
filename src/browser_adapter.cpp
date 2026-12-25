@@ -105,6 +105,9 @@ std::string buildBrowserActionJs(const std::string& action,
           ",chat:" + jsonEscape(cfg.chatSelector) +
           ",thinking:" + jsonEscape(cfg.thinkingSelector) +
           ",detectChat:" + (cfg.detectChat ? "true" : "false") +
+          // b2: call-audio volume 0..1 (see audioDiag).
+          ",volume:" +
+          std::to_string(std::clamp(cfg.volumePercent, 0, 100) / 100.0) +
           ",login:" + jsonEscape(cfg.loginSelector) + "};";
     js += "var PAT={start:" + jsStringArray(cfg.startPatterns) +
           ",end:" + jsStringArray(cfg.endPatterns) +
@@ -720,7 +723,27 @@ function avatarCandidateScan(){
       var tu=imgUrlOf(te);
       if(!tu){ tagRej.nourl++; continue; }
       tagOk++;
-      consider(tu,95,'tagged');
+      // b2: prefer the close-up (face) rendering over a
+      // full-body one. On device the adopted avatar was a
+      // full-body figure, hard to read at icon size, while
+      // a close-up sits above the task-detail list. Shape
+      // and place are the tells, design-agnostic: a
+      // square-ish, moderately sized element in the upper
+      // part of the page (the header above that list) beats
+      // a tall full-body figure; a lone tall candidate
+      // still passes as the fallback.
+      var tscore=70,tsrc='tagged';
+      if(ratio>=0.85&&ratio<=1.18){ tscore+=25; tsrc='tagged-closeup'; }
+      else if(ratio>=0.7&&ratio<=1.4) tscore+=10;
+      else if(ratio<0.7) tscore-=20;  // tall: full body
+      else tscore-=10;
+      if(tr.width>=36&&tr.width<=180) tscore+=15;
+      else if(tr.width<=300) tscore+=5;
+      else tscore-=10;
+      var vh=window.innerHeight||0,vw=window.innerWidth||0;
+      if(vh&&tr.top<vh*0.35){ tscore+=10; if(tsrc==='tagged-closeup') tsrc='tagged-closeup-top'; }
+      if(vw&&tr.left>vw*0.55) tscore+=5;
+      consider(tu,tscore,tsrc);
     }
     tagDiag='tagged='+tagged.length+' ok='+tagOk+
       ' rej[hidden='+tagRej.hidden+' size='+tagRej.size+
@@ -763,6 +786,16 @@ function avatarCandidateScan(){
     if(ar>=0.75&&ar<=1.34){ score+=20; why.push('+square'); }
     else if(ar>=0.6&&ar<=1.67){ score+=8; why.push('+near-square'); }
     else { score-=25; why.push('-aspect'); }
+    // b2: close-up preference (see tagged scoring). The
+    // natural aspect separates a face crop from a full-body
+    // figure even when CSS displays both square; an upper
+    // position matches the close-up above the task list.
+    var nar=(im.naturalWidth&&im.naturalHeight)?
+      im.naturalWidth/im.naturalHeight:0;
+    if(nar&&nar<0.7){ score-=25; why.push('-fullbody'); }
+    else if(nar>=0.8&&nar<=1.25){ score+=15; why.push('+closeup'); }
+    var vh2=window.innerHeight||0;
+    if(vh2&&r.top<vh2*0.35){ score+=10; why.push('+upper'); }
     if(r.width>=28&&r.width<=180){ score+=20; why.push('+size'); }
     else if(r.width<=340){ score+=8; why.push('+big'); }
     else { score-=30; why.push('-huge'); }
@@ -889,7 +922,10 @@ function chatRoleInfo(el,text){
   // Speaker labels: visible prefix or a short aria-label on
   // the element / a descendant (screen-reader "You said:").
   var t=(text||'').toLowerCase();
-  if(/^(you|user|あなた|ユーザー)\s*(said|の発言)?\s*[:：]/.test(t))
+  // b2: 自分 is the page's own label for the user's turns
+  // (on-device report: bubbles still showed 自分： because
+  // this list and chatTextOf's strip list both missed it).
+  if(/^(you|user|あなた|ユーザー|自分)\s*(said|の発言)?\s*[:：]/.test(t))
     addU(90,'speaker');
   else if(/^(muse|assistant|ai)\s*(said|の発言)?\s*[:：]/.test(t))
     addM(90,'speaker');
@@ -900,7 +936,7 @@ function chatRoleInfo(el,text){
       var al=(labelled[j].getAttribute('aria-label')||'')
         .toLowerCase().trim();
       if(al.length>40) continue;
-      if(/^(you|user|あなた|ユーザー)\b/.test(al)) addU(70,'speaker');
+      if(/^(you|user|あなた|ユーザー|自分)\b/.test(al)) addU(70,'speaker');
       else if(/^(muse|assistant)\b/.test(al)) addM(70,'speaker');
     }
   }catch(e){}
@@ -966,7 +1002,7 @@ function chatTextOf(el){
   var t=(el.textContent||'').replace(/\s+/g,' ').trim();
   // Drop a speaker prefix the role probe already used, so
   // the bubble does not repeat "You said:" as its text.
-  t=t.replace(/^(you|user|muse|assistant|ai|あなた|ユーザー)\s*(said|の発言)?\s*[:：]\s*/i,'');
+  t=t.replace(/^(you|user|muse|assistant|ai|あなた|ユーザー|自分)\s*(said|の発言)?\s*[:：]\s*/i,'');
   return t;
 }
 function chatMessages(){
@@ -1117,12 +1153,25 @@ function audioDiag(inCall){
     installAudioHook();
     var parts=[];
     var els=document.querySelectorAll('audio,video');
+    // b2: call-audio volume from the Call tab (0..1). Only
+    // call media is touched: <audio> elements and stream
+    // (srcObject) elements, which is what carries the voice
+    // (a39). Plain <video> (avatar animation etc.) is left
+    // alone. At 0% the element volume is 0 and the a38
+    // unmute repair must not fight the user's silence; the
+    // output-mute button repair is likewise skipped by the
+    // worker at 0%.
+    var vol=(typeof SEL.volume==='number')?SEL.volume:1;
     for(var i=0;i<els.length&&i<8;i++){
       var el=els[i],fixed='';
-      if(inCall&&(el.muted||el.volume===0)){
+      var callMedia=el.tagName==='AUDIO'||!!el.srcObject;
+      if(callMedia&&Math.abs((el.volume||0)-vol)>0.001){
+        try{ el.volume=vol; fixed+='+vol'; }catch(e){}
+      }
+      if(inCall&&vol>0&&(el.muted||el.volume===0)){
         el.muted=false;
-        if(el.volume===0) el.volume=1;
-        fixed='+unmuted';
+        if(el.volume===0) el.volume=vol;
+        fixed+='+unmuted';
       }
       var extra='';
       try{
@@ -1483,12 +1532,95 @@ function viaImg(src,cors){
     im.src=src;
   });
 }
-var work=viaFetch().catch(function(e1){
+function viaElement(){
+  // b2: the same image file is often shown twice -- full
+  // body in one place, close-up (CSS-cropped) above the
+  // task-detail list. Fetching the URL alone always yields
+  // the full figure, so when a page element displays this
+  // URL, render THAT element's visible crop instead:
+  // object-fit/object-position decide which part of the
+  // natural image is on screen. Prefer the close-up-shaped
+  // element (square, upper page) when several match.
+  var imgs=document.images||[],best=null,bestScore=-1e9;
+  for(var i=0;i<imgs.length;i++){
+    var im=imgs[i];
+    if((im.currentSrc||im.src||'')!==URL_) continue;
+    if(!im.naturalWidth||!im.getClientRects||
+       !im.getClientRects().length) continue;
+    var r=im.getBoundingClientRect();
+    if(r.width<20||r.height<20) continue;
+    var ratio=r.width/Math.max(1,r.height),sc=0;
+    if(ratio>=0.85&&ratio<=1.18) sc+=25;
+    else if(ratio<0.7) sc-=20;
+    if(r.width>=36&&r.width<=180) sc+=15;
+    var vh=window.innerHeight||0;
+    if(vh&&r.top<vh*0.35) sc+=10;
+    if(sc>bestScore){ bestScore=sc; best=im; }
+  }
+  if(!best) return null;
+  var W=best.naturalWidth,H=best.naturalHeight;
+  var rect=best.getBoundingClientRect();
+  var fit='fill',pos='50% 50%';
+  try{
+    var cs=window.getComputedStyle(best);
+    if(cs){ fit=cs.objectFit||fit; pos=cs.objectPosition||pos; }
+  }catch(e){}
+  if(fit==='fill'){
+    // Displayed squished into the element box: match it.
+    var cv0=document.createElement('canvas');
+    cv0.width=SIZE; cv0.height=SIZE;
+    var cx0=cv0.getContext('2d');
+    cx0.drawImage(best,0,0,W,H,0,0,SIZE,SIZE);
+    return encode(cv0);
+  }
+  var sx=0,sy=0,sw=W,sh=H;
+  if(fit==='cover'&&rect.width>0&&rect.height>0){
+    var scale=Math.max(rect.width/W,rect.height/H);
+    sw=rect.width/scale; sh=rect.height/scale;
+    var parts=String(pos).split(/\s+/);
+    var fx=posFrac(parts[0],0.5),fy=posFrac(parts[1],0.5);
+    sx=(W-sw)*fx; sy=(H-sh)*fy;
+  }
+  var side=Math.min(sw,sh);
+  var cv=document.createElement('canvas');
+  cv.width=SIZE; cv.height=SIZE;
+  var ctx=cv.getContext('2d');
+  ctx.drawImage(best,sx+(sw-side)/2,sy+(sh-side)/2,side,side,
+                0,0,SIZE,SIZE);
+  return encode(cv);
+}
+function posFrac(t,dflt){
+  if(!t) return dflt;
+  t=String(t).toLowerCase();
+  if(t==='left'||t==='top') return 0;
+  if(t==='right'||t==='bottom') return 1;
+  if(t==='center') return 0.5;
+  var v=parseFloat(t);
+  if(isNaN(v)) return dflt;
+  return Math.max(0,Math.min(1,v/100));
+}
+function encode(cv){
+  var data=cv.getContext('2d')
+    .getImageData(0,0,SIZE,SIZE).data;
+  var bin='';
+  for(var i=0;i<data.length;i+=8192)
+    bin+=String.fromCharCode.apply(null,
+      data.subarray(i,Math.min(i+8192,data.length)));
+  return JSON.stringify({ok:true,w:SIZE,h:SIZE,rgba:btoa(bin),
+    crop:'element'});
+}
+var work=Promise.resolve().then(function(){
+  var v=viaElement();  // throws when tainted: fall through
+  if(v) return v;
+  throw new Error('no-element');
+}).catch(function(e0){
+  return viaFetch().catch(function(e1){
   return viaImg(URL_,true).catch(function(e2){
     return viaImg(URL_,false).catch(function(e3){
       throw new Error('fetch:'+(e1.message||e1)+
         ' cors:'+(e2.message||e2)+' plain:'+(e3.message||e3));
     });
+  });
   });
 });
 var timeout=new Promise(function(resolve){
@@ -1496,6 +1628,131 @@ var timeout=new Promise(function(resolve){
 });
 return Promise.race([work.then(function(v){return v;},fail),
                      timeout]);
+})()
+)JS";
+    return js;
+}
+
+std::string buildBrowserLiveAvatarJs(const BrowserConfig& cfg) {
+    // b2: one frame of the call screen's moving avatar.
+    // The call UI animates the Muse (video / canvas /
+    // animated image); capturing the element itself --
+    // not its URL -- is what makes the frame move. Only
+    // the chat-log overlay column uses this; panel and
+    // settings icons stay on the still avatar. Design-
+    // agnostic scoring like avatarCandidateScan: tagged
+    // avatar elements and drawable media, square-ish,
+    // reasonably sized, near the page centre (call UI),
+    // upper area as a weaker hint. A stream <video> that
+    // is tiny/hidden is the audio carrier (a39), not the
+    // avatar, and is skipped by the size gate.
+    std::string js = "(function(){var SEL_AVATAR=" +
+                     jsonEscape(cfg.avatarSelector) +
+                     ";var DETECT=" +
+                     (cfg.detectAvatar ? "true" : "false") + ";";
+    js += R"JS(
+var SIZE=96;
+function fail(e){ return JSON.stringify({ok:false,
+  error:String(e&&e.message||e).slice(0,60)}); }
+try{
+  if(!DETECT) return fail('off');
+  function drawableOf(el){
+    if(!el) return null;
+    var t=el.tagName||'';
+    if(t==='IMG'||t==='VIDEO'||t==='CANVAS') return el;
+    if(el.querySelector)
+      return el.querySelector('video,canvas,img');
+    return null;
+  }
+  function natSize(el){
+    var t=el.tagName||'';
+    if(t==='VIDEO') return [el.videoWidth||0,el.videoHeight||0];
+    if(t==='IMG') return [el.naturalWidth||0,el.naturalHeight||0];
+    return [el.width||0,el.height||0];
+  }
+  var cands=[];
+  function add(el,base,src){
+    var d=drawableOf(el);
+    if(!d||cands.indexOf(d)>=0) return;
+    cands.push(d); d.__mvBase=base; d.__mvSrc=src;
+  }
+  if(SEL_AVATAR){
+    try{ add(document.querySelector(SEL_AVATAR),200,'live-selector'); }
+    catch(e){}
+  }
+  var tagged=document.querySelectorAll(
+    '[class*="avatar" i],[class*="profile-pic" i],'+
+    '[class*="profilepic" i],[data-testid*="avatar" i]');
+  for(var i=0;i<tagged.length&&i<40;i++)
+    add(tagged[i],60,'live-tagged');
+  var media=document.querySelectorAll('video,canvas');
+  for(var j=0;j<media.length&&j<40;j++)
+    add(media[j],30,'live-media');
+  var best=null,bestScore=0,bestSrc='';
+  var vw=window.innerWidth||0,vh=window.innerHeight||0;
+  for(var k=0;k<cands.length;k++){
+    var el=cands[k];
+    if(!el.getClientRects||!el.getClientRects().length) continue;
+    var r=el.getBoundingClientRect();
+    if(r.width<40||r.height<40||r.width>720||r.height>720)
+      continue;
+    var ns=natSize(el);
+    if(!ns[0]||!ns[1]) continue;
+    var score=el.__mvBase||0,src=el.__mvSrc||'live';
+    var t=el.tagName||'';
+    if(t==='VIDEO'||t==='CANVAS'){ score+=30; src+='-'+t.toLowerCase(); }
+    var ratio=r.width/Math.max(1,r.height);
+    if(ratio>=0.75&&ratio<=1.34) score+=20;
+    else if(ratio<0.6||ratio>1.67) score-=25;
+    if(r.width>=64&&r.width<=420) score+=15;
+    if(vw&&vh){
+      var dx=(r.left+r.width/2)-vw/2,dy=(r.top+r.height/2)-vh/2;
+      var dist=Math.sqrt(dx*dx+dy*dy)/Math.max(vw,vh);
+      if(dist<0.25) score+=15;
+      else if(dist<0.45) score+=5;
+      if(r.top<vh*0.35) score+=5;
+    }
+    if(score>bestScore){ bestScore=score; best=el; bestSrc=src; }
+  }
+  if(!best||bestScore<70) return fail('no-live-avatar');
+  var ns2=natSize(best),W=ns2[0],H=ns2[1];
+  var rect=best.getBoundingClientRect();
+  var sx=0,sy=0,sw=W,sh=H;
+  // Respect an object-fit:cover crop on img/video, like
+  // the still fetch (b2 close-up): the visible part is
+  // what the user sees moving.
+  try{
+    var cs=window.getComputedStyle(best);
+    if(cs&&cs.objectFit==='cover'&&rect.width>0&&rect.height>0){
+      var scale=Math.max(rect.width/W,rect.height/H);
+      sw=rect.width/scale; sh=rect.height/scale;
+      var parts=String(cs.objectPosition||'50% 50%').split(/\s+/);
+      function frac(t2){
+        if(!t2) return 0.5;
+        t2=String(t2).toLowerCase();
+        if(t2==='left'||t2==='top') return 0;
+        if(t2==='right'||t2==='bottom') return 1;
+        if(t2==='center') return 0.5;
+        var v=parseFloat(t2);
+        return isNaN(v)?0.5:Math.max(0,Math.min(1,v/100));
+      }
+      sx=(W-sw)*frac(parts[0]); sy=(H-sh)*frac(parts[1]);
+    }
+  }catch(e){}
+  var side=Math.min(sw,sh);
+  var cv=document.createElement('canvas');
+  cv.width=SIZE; cv.height=SIZE;
+  var ctx=cv.getContext('2d');
+  ctx.drawImage(best,sx+(sw-side)/2,sy+(sh-side)/2,side,side,
+                0,0,SIZE,SIZE);
+  var data=ctx.getImageData(0,0,SIZE,SIZE).data;
+  var bin='';
+  for(var m=0;m<data.length;m+=8192)
+    bin+=String.fromCharCode.apply(null,
+      data.subarray(m,Math.min(m+8192,data.length)));
+  return JSON.stringify({ok:true,w:SIZE,h:SIZE,rgba:btoa(bin),
+    source:bestSrc});
+}catch(e){ return fail(e); }
 })()
 )JS";
     return js;
@@ -2539,6 +2796,7 @@ std::string asciiUpperTruncate(const std::string& s, size_t maxLen) {
 // enqueues so the render/input loop never blocks on the browser.
 // ---------------------------------------------------------------
 BrowserAdapter::BrowserAdapter(BrowserConfig cfg) : cfg_(std::move(cfg)) {
+    volumePercent_ = cfg_.volumePercent;
     status_.error = "STARTING";
     worker_ = std::thread(&BrowserAdapter::workerMain, this);
 }
@@ -2741,6 +2999,7 @@ void BrowserAdapter::workerMain() {
         st.pageFound = true;
         st.loginLikely = page.loginLikely;
         st.inCall = page.inCall;
+        if (!page.inCall) st.liveAvatar.reset();  // b2
         st.mutedKnown = page.mutedKnown;
         st.muted = page.muted;
         st.outputMutedKnown = page.outputMutedKnown;
@@ -2959,6 +3218,7 @@ void BrowserAdapter::workerMain() {
     };
 
     auto runAction = [&](const std::string& action) -> bool {
+        cfg_.volumePercent = volumePercent_;  // b2 live volume
         std::string value, error;
         if (!cdp.evaluate(buildBrowserActionJs(action, cfg_), value,
                           error)) {
@@ -3032,6 +3292,51 @@ void BrowserAdapter::workerMain() {
                         "fetch failed: %s (attempt %d); generic "
                         "mark shown\n",
                         why.c_str(), avatarAttempts);
+        }
+        std::fflush(stdout);
+        setStatus(st);
+    };
+
+    // b2: live call-screen avatar frame for the chat-log
+    // column. ~4 fps (the worker loop cadence), 96x96 raw
+    // RGBA; failure clears the frame so the shell falls
+    // back to the still avatar. Logged on transitions only.
+    auto lastLiveAvatar = std::chrono::steady_clock::now() -
+                          std::chrono::seconds(10);
+    bool liveAvatarOk = false;
+    auto runLiveAvatar = [&]() {
+        lastLiveAvatar = std::chrono::steady_clock::now();
+        std::string value, error;
+        if (!cdp.evaluate(buildBrowserLiveAvatarJs(cfg_), value,
+                          error)) {
+            if (liveAvatarOk)
+                logPrintf("[muse-voice][adapter:browser] live "
+                          "avatar capture failed: %s\n",
+                          error.c_str());
+            liveAvatarOk = false;
+            st.liveAvatar.reset();
+            setStatus(st);
+            return;
+        }
+        AvatarImage img;
+        std::string why;
+        if (parseAvatarFetchResult(value, img, &why)) {
+            st.liveAvatar = std::make_shared<const AvatarImage>(
+                std::move(img));
+            if (!liveAvatarOk)
+                logPrintf("[muse-voice][adapter:browser] live "
+                          "avatar capturing (%dx%d)\n",
+                          st.liveAvatar->width,
+                          st.liveAvatar->height);
+            liveAvatarOk = true;
+        } else {
+            if (liveAvatarOk)
+                logPrintf("[muse-voice][adapter:browser] live "
+                          "avatar unavailable: %s (still avatar "
+                          "shown)\n",
+                          why.c_str());
+            liveAvatarOk = false;
+            st.liveAvatar.reset();
         }
         std::fflush(stdout);
         setStatus(st);
@@ -3558,6 +3863,7 @@ void BrowserAdapter::workerMain() {
             // unmute it (a38 could leave it muted; see probe
             // isOutputMute). Capped like mic enforcement.
             if (st.outputMutedKnown && st.outputMuted &&
+                volumePercent_ > 0 &&  // b2: 0% means silence
                 outputAttempts < 3 &&
                 now - lastOutputEnforce >
                     std::chrono::milliseconds(700)) {
@@ -3571,6 +3877,15 @@ void BrowserAdapter::workerMain() {
                 runAction("output-unmute");
             }
         }
+
+        // b2: live avatar frame, lowest priority in the
+        // loop (after call/mute enforcement), ~4 fps while
+        // a call is up. Never during login wait.
+        if (cdp.ws.isOpen() && st.inCall && !st.loginLikely &&
+            cfg_.detectAvatar &&
+            now - lastLiveAvatar >=
+                std::chrono::milliseconds(250))
+            runLiveAvatar();
     }
     cdp.ws.close();
 }

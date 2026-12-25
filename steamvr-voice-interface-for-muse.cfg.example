@@ -55,6 +55,14 @@ language = en
 # mic -- talk again to reopen it.
 talk_mode = hold
 
+# Call audio volume (b2): 0-100 percent, default 100.
+# Adjusts the volume of the Muse web page's call-audio
+# elements (both connections). Also switchable in the
+# settings UI (Call tab: CALL VOLUME -/+ in 5% steps,
+# Japanese: 通話音量); saved back here. At 0 the app does
+# not auto-unmute the page output either.
+call_volume_percent = 100
+
 # Chat-log popup above the wrist panel (a25): new chat
 # messages pop up in bubbles above the panel and fade out
 # after chat_log_seconds (3-60, default 8) from their last
@@ -146,6 +154,14 @@ browser_detect_name = true
 # and shown from the next start until a fresh fetch replaces
 # it. Delete that file to forget the saved avatar.
 # browser_detect_avatar = false also hides the saved cache.
+# b2: a close-up (face) avatar shown near the top of the
+# page is preferred over a full-body image, including its
+# displayed crop (object-fit); the log names the adopted
+# candidate (e.g. tagged-closeup). During a call, the
+# separated chat log's left avatar shows the moving call
+# avatar (chat log overlay only; panel/settings stay
+# still), falling back to the still image when capture
+# fails, and hidden while the log itself is empty.
 browser_detect_avatar = true
 # a48: "thinking" centre line. Shown only when the page shows
 # a typing/generating indicator (aria-busy, typing classes,

@@ -312,6 +312,10 @@ struct EmbeddedAdapter::Impl {
     std::string lastAvatarDiagLog;
     std::string lastNameDiagLog;  // a49: title -> name verdict
     bool avatarRescanPending = false;  // a49: usable-edge rescan
+    // b2: live call-screen avatar frame (chat-log column).
+    std::chrono::steady_clock::time_point lastLiveAvatar =
+        std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    bool liveAvatarOk = false;
     bool avatarNameKnown = false;  // b1: see browser adapter
     // a32: navigation / white-screen tracking. pageUsable
     // becomes true once a page-state poll has succeeded; only
@@ -1338,6 +1342,7 @@ struct EmbeddedAdapter::Impl {
         st.pageFound = true;
         st.loginLikely = page.loginLikely;
         st.inCall = page.inCall;
+        if (!page.inCall) st.liveAvatar.reset();  // b2
         st.mutedKnown = page.mutedKnown;
         st.muted = page.muted;
         st.outputMutedKnown = page.outputMutedKnown;
@@ -1569,6 +1574,32 @@ struct EmbeddedAdapter::Impl {
                 }
                 if (inner.empty()) return S_OK;  // not settled yet
                 awaitingResult = false;
+                if (pendingAction == "live-avatar") {
+                    // b2: settled live-frame capture. Failure
+                    // clears the frame (still avatar fallback)
+                    // and logs only on transitions.
+                    AvatarImage img;
+                    std::string why;
+                    if (parseAvatarFetchResult(inner, img, &why)) {
+                        st.liveAvatar =
+                            std::make_shared<const AvatarImage>(
+                                std::move(img));
+                        if (!liveAvatarOk)
+                            log("live avatar capturing (%dx%d)",
+                                st.liveAvatar->width,
+                                st.liveAvatar->height);
+                        liveAvatarOk = true;
+                    } else {
+                        if (liveAvatarOk)
+                            log("live avatar unavailable: %s "
+                                "(still avatar shown)",
+                                why.c_str());
+                        liveAvatarOk = false;
+                        st.liveAvatar.reset();
+                    }
+                    a->setStatus(st);
+                    return S_OK;
+                }
                 if (pendingAction == "avatar") {
                     // a24: settled avatar fetch result.
                     AvatarImage img;
@@ -1625,9 +1656,22 @@ struct EmbeddedAdapter::Impl {
     bool runAction(const std::string& action) {
         if (!webview || scriptInFlight || awaitingResult)
             return false;
+        a->browser_.volumePercent = a->volumePercent_;  // b2
         pendingAction = action;
         return runScript(
             buildEmbeddedActionJs(action, a->browser_), true);
+    }
+
+    // b2: capture one live avatar frame (lowest priority;
+    // tick() only calls this with the script slot free,
+    // after call/mute enforcement).
+    bool runLiveAvatar() {
+        if (!webview || scriptInFlight || awaitingResult)
+            return false;
+        lastLiveAvatar = std::chrono::steady_clock::now();
+        pendingAction = "live-avatar";
+        return runScript(buildEmbeddedLiveAvatarJs(a->browser_),
+                         true);
     }
 
     // a24: fetch the wanted avatar's pixels through the page.
@@ -1979,7 +2023,8 @@ struct EmbeddedAdapter::Impl {
         // chimes stayed audible; see probe isOutputMute).
         if (!st.loginLikely && st.inCall && !scriptInFlight &&
             !awaitingResult && st.outputMutedKnown &&
-            st.outputMuted && outputAttempts < 3 &&
+            st.outputMuted && a->volumePercent_ > 0 &&
+            outputAttempts < 3 &&
             now - lastOutputEnforce >
                 std::chrono::milliseconds(700)) {
             lastOutputEnforce = now;
@@ -2037,6 +2082,14 @@ struct EmbeddedAdapter::Impl {
                     now - lastAvatarTry)
                     .count()))
             runAvatarFetch();
+        // b2: live avatar frame ~4 fps while in a call
+        // (tick cadence), after everything above so call /
+        // mute control always wins the script slot.
+        if (!st.loginLikely && st.inCall && !scriptInFlight &&
+            !awaitingResult && a->browser_.detectAvatar &&
+            now - lastLiveAvatar >=
+                std::chrono::milliseconds(250))
+            runLiveAvatar();
     }
 
     void shutdown() {

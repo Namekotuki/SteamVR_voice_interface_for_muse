@@ -97,6 +97,7 @@ const UiStrings& uiStrings(Language lang) {
         "EXPAND BUTTON: ON", "EXPAND BUTTON: OFF",
         "CHAT LOG POSITION (MOVE CM / ROTATE DEG)",
         "RESET CHAT LOG POSITION",
+        "CALL VOLUME (0-100%)",
     };
     static const UiStrings ja = {
         "SteamVR音声インターフェース", "Muse用SteamVR音声",
@@ -185,6 +186,7 @@ const UiStrings& uiStrings(Language lang) {
         "全文表示ボタン：ON", "全文表示ボタン：OFF",
         "チャットログ位置の調整（移動cm・回転度）",
         "チャットログ位置をリセット",
+        "通話音量（0〜100%）",
     };
     return lang == Language::Japanese ? ja : en;
 }

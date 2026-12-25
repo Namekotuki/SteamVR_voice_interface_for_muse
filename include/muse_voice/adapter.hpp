@@ -45,6 +45,14 @@ public:
     // It is re-fetched once the name is known; until then it
     // must not be persisted to the avatar cache.
     virtual bool museAvatarProvisional() const { return false; }
+    // b2: live animated avatar frame from the call screen,
+    // for the chat-log overlay's left column ONLY (panel /
+    // settings / dashboard icons stay on the still avatar).
+    // Null outside a call or when capture fails.
+    virtual AvatarImagePtr liveAvatar() const { return nullptr; }
+    // b2: call-audio volume 0-100 percent (Call tab). Web
+    // adapters apply it to the page's call media elements.
+    virtual void setCallVolume(int /*percent*/) {}
     // a48: page shows a typing/generating indicator. False
     // unless positively seen, so the panel reads standby
     // rather than thinking whenever nothing is prepared.

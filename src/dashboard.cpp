@@ -32,6 +32,9 @@ Rect browserKind2Rect() { return {148, 448, 112, 44}; }
 Rect browserChromeRect() { return {268, 448, 108, 44}; }
 Rect browserEdgeRect() { return {384, 448, 108, 44}; }
 Rect openBrowserTabRect() { return {548, 272, 420, 44}; }
+// b2: call volume row under the connection rows.
+Rect volumeDownRect() { return {32, 560, 64, 52}; }
+Rect volumeUpRect() { return {428, 560, 64, 52}; }
 
 // Display+Input tab (a47), left column.
 Rect followLeftRect() { return {32, 184, 148, 44}; }
@@ -219,6 +222,8 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::BrowserEdge:
         case DashboardButton::TalkHold:
         case DashboardButton::TalkToggle:
+        case DashboardButton::VolumeDown:
+        case DashboardButton::VolumeUp:
         case DashboardButton::OpenBrowserTab:
             return SettingsTab::Call;
         case DashboardButton::TabDisplayInput:
@@ -323,6 +328,8 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
         case DashboardButton::BrowserEdge: return browserEdgeRect();
         case DashboardButton::TalkHold: return talkHoldRect();
         case DashboardButton::TalkToggle: return talkToggleRect();
+        case DashboardButton::VolumeDown: return volumeDownRect();
+        case DashboardButton::VolumeUp: return volumeUpRect();
         case DashboardButton::OpenBrowserTab:
             return openBrowserTabRect();
         case DashboardButton::FollowLeft: return followLeftRect();
@@ -449,6 +456,7 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
         DashboardButton::BrowserFirefox,
         DashboardButton::BrowserChrome,      DashboardButton::BrowserEdge,
         DashboardButton::TalkHold,           DashboardButton::TalkToggle,
+        DashboardButton::VolumeDown,         DashboardButton::VolumeUp,
         DashboardButton::OpenBrowserTab,
         DashboardButton::FollowLeft,         DashboardButton::FollowRight,
         DashboardButton::FollowHmd,
@@ -747,6 +755,23 @@ bool DashboardPanel::render(const DashboardView& v) {
                 line(32, 516, ui.firefoxNote, kDanger);
         } else {
             line(32, 448, ui.browserTabNote, kAccent);
+        }
+
+        // b2: call-audio volume 0-100% (step 5). The probe
+        // applies it to the page's call media elements.
+        sectionLabel(32, 540, ui.volumeLabel);
+        button(DashboardButton::VolumeDown, "-", false);
+        button(DashboardButton::VolumeUp, "+", false);
+        {
+            int vol = std::clamp(v.callVolumePercent, 0, 100);
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "%d%%", vol);
+            valueBox({108, 560, 308, 52}, buf);
+            c.roundedRect(32, 624, 460, 12, 6,
+                          Color{23, 32, 48, 255});
+            if (vol > 0)
+                c.roundedRect(32, 624, 460 * vol / 100, 12, 6,
+                              kAccent);
         }
 
         int y = infoBox(524, 164, 468, 168, ui.infoConnection);
