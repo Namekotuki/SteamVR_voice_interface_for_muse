@@ -120,6 +120,27 @@ int browserDebugPort(const BrowserConfig& cfg, BrowserKind resolved) {
     return cfg.debugPort + offset;
 }
 
+std::string flatpakAppIdForKind(BrowserKind kind) {
+    // Only the kinds SteamOS actually ships as Flatpaks
+    // get a fallback; Edge/Firefox/Custom stay native-only
+    // (Firefox is not drivable anyway).
+    switch (kind) {
+        case BrowserKind::Chromium: return "org.chromium.Chromium";
+        case BrowserKind::Chrome: return "com.google.Chrome";
+        default: return "";
+    }
+}
+
+std::vector<std::string> flatpakAppCandidateDirs(
+    const std::string& appId, const std::string& homeDir) {
+    std::vector<std::string> out;
+    if (appId.empty()) return out;
+    if (!homeDir.empty())
+        out.push_back(homeDir + "/.local/share/flatpak/app/" + appId);
+    out.push_back("/var/lib/flatpak/app/" + appId);
+    return out;
+}
+
 namespace {
 
 // Profiles live under the project-name data folder (see
@@ -134,8 +155,10 @@ fs::path defaultProfileBase() {
 
 // Candidate executable paths for one kind, most likely first.
 // Windows: well-known install locations. Linux/SteamOS: PATH lookup
-// plus the usual absolute locations (SteamOS ships /usr/bin/chromium;
-// desktop mode may also have flatpak-style names on PATH).
+// plus the usual absolute locations. Note SteamOS on the Steam
+// Frame standalone has NO native chromium executable at all --
+// Chromium there is the Flatpak app org.chromium.Chromium, which
+// findBrowser() below falls back to.
 std::vector<fs::path> candidatesFor(BrowserKind kind) {
     std::vector<fs::path> out;
 #ifdef _WIN32
@@ -227,6 +250,73 @@ std::string findExecutable(BrowserKind kind) {
     return "";
 }
 
+#ifndef _WIN32
+// Locate a bare program name on PATH, then the usual
+// absolute locations (same search shape as candidatesFor).
+std::string findNamedExecutable(const std::string& name) {
+    std::error_code ec;
+    const char* pathEnv = std::getenv("PATH");
+    if (pathEnv) {
+        std::string paths = pathEnv;
+        size_t pos = 0;
+        while (pos <= paths.size()) {
+            size_t colon = paths.find(':', pos);
+            std::string dir = paths.substr(
+                pos, colon == std::string::npos ? std::string::npos
+                                                : colon - pos);
+            if (!dir.empty()) {
+                fs::path p = fs::path(dir) / name;
+                if (fs::exists(p, ec)) return p.string();
+            }
+            if (colon == std::string::npos) break;
+            pos = colon + 1;
+        }
+    }
+    for (const char* dir : {"/usr/bin", "/usr/local/bin"}) {
+        fs::path p = fs::path(dir) / name;
+        if (fs::exists(p, ec)) return p.string();
+    }
+    return "";
+}
+
+// Filesystem-only Flatpak detection (no subprocess): an
+// installed app has a directory under the per-user or the
+// system flatpak app dir.
+bool flatpakAppInstalled(const std::string& appId) {
+    const char* home = std::getenv("HOME");
+    std::error_code ec;
+    for (const std::string& dir :
+         flatpakAppCandidateDirs(appId, home ? home : ""))
+        if (fs::is_directory(dir, ec)) return true;
+    return false;
+}
+#endif  // !_WIN32
+
+// Find a launchable browser for one kind: native executable
+// first, then (Linux/SteamOS) the kind's Flatpak app when
+// installed and the flatpak binary is available. On success
+// executable/flatpakAppId describe how to launch it (see
+// ResolvedBrowser); on failure both are left empty.
+bool findBrowser(BrowserKind kind, std::string& executable,
+                 std::string& flatpakAppId) {
+    executable = findExecutable(kind);
+    flatpakAppId.clear();
+    if (!executable.empty()) return true;
+#ifndef _WIN32
+    std::string appId = flatpakAppIdForKind(kind);
+    if (!appId.empty() && flatpakAppInstalled(appId)) {
+        std::string flatpak = findNamedExecutable("flatpak");
+        if (!flatpak.empty()) {
+            executable = flatpak;
+            flatpakAppId = appId;
+            return true;
+        }
+    }
+#endif
+    executable.clear();
+    return false;
+}
+
 }  // namespace
 
 std::string browserProfileDir(const BrowserConfig& cfg,
@@ -274,17 +364,16 @@ ResolvedBrowser resolveBrowser(const BrowserConfig& cfg) {
                      : wanted;
     } else if (wanted != BrowserKind::Auto) {
         r.kind = wanted;
-        r.executable = findExecutable(wanted);
+        findBrowser(wanted, r.executable, r.flatpakAppId);
     } else {
-        // Auto: first kind in platform priority that is installed.
+        // Auto: first kind in platform priority that is installed
+        // (native executable, or its Flatpak app on SteamOS).
         // If none is, report the top priority kind so the error
         // message and port/profile still make sense.
         r.kind = browserKindPriority().front();
         for (BrowserKind kind : browserKindPriority()) {
-            std::string exe = findExecutable(kind);
-            if (!exe.empty()) {
+            if (findBrowser(kind, r.executable, r.flatpakAppId)) {
                 r.kind = kind;
-                r.executable = exe;
                 break;
             }
         }
@@ -342,6 +431,40 @@ std::vector<std::string> browserLaunchArgs(
     return args;
 }
 
+std::vector<std::string> browserLaunchArgv(
+    const BrowserConfig& cfg, const ResolvedBrowser& browser) {
+    std::vector<std::string> args = browserLaunchArgs(cfg, browser);
+    std::vector<std::string> argv;
+    if (!browser.isFlatpak()) {
+        argv.push_back(browser.executable);
+        argv.insert(argv.end(), args.begin(), args.end());
+        return argv;
+    }
+    // Flatpak: `flatpak run [--filesystem=<dir>] <app-id>
+    // <chromium args...>`. The filesystem grant must come
+    // before the app id. Granting the profile's parent
+    // directory makes --user-data-dir work even when the
+    // app has no general home access, and also covers the
+    // recovery profile sitting next to the normal one.
+    // No --no-sandbox: Flatpak Chromium runs its zygote
+    // sandbox inside the Flatpak sandbox, and CDP does not
+    // need it disabled. The debug port stays reachable
+    // because Flatpak shares the host network namespace by
+    // default, so 127.0.0.1 CDP works as with a native
+    // browser.
+    argv.push_back(browser.executable.empty() ? "flatpak"
+                                              : browser.executable);
+    argv.push_back("run");
+    std::string parent =
+        fs::path(browser.profileDir).parent_path().string();
+    const std::string& grant =
+        parent.empty() ? browser.profileDir : parent;
+    if (!grant.empty()) argv.push_back("--filesystem=" + grant);
+    argv.push_back(browser.flatpakAppId);
+    argv.insert(argv.end(), args.begin(), args.end());
+    return argv;
+}
+
 bool launchBrowserProcess(const BrowserConfig& cfg,
                           const ResolvedBrowser& browser,
                           std::string& error) {
@@ -356,13 +479,13 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
     }
     std::error_code ec;
     fs::create_directories(browser.profileDir, ec);
-    std::vector<std::string> args = browserLaunchArgs(cfg, browser);
     logPrintf("[muse-voice][adapter:browser] launching %s (%s, profile "
                 "%s, debug port %d)\n",
-                browser.label().c_str(), browser.executable.c_str(),
+                browser.label().c_str(), browser.describe().c_str(),
                 browser.profileDir.c_str(), browser.debugPort);
     std::fflush(stdout);
 #ifdef _WIN32
+    std::vector<std::string> args = browserLaunchArgs(cfg, browser);
     auto quote = [](const std::string& s) { return "\"" + s + "\""; };
     std::string cmd = quote(browser.executable);
     for (const std::string& a : args) cmd += " " + quote(a);
@@ -390,9 +513,12 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
     }
     if (pid == 0) {
         setsid();
+        // Full argv: native executable, or
+        // `flatpak run --filesystem=... <app-id> ...`.
+        std::vector<std::string> fullArgv =
+            browserLaunchArgv(cfg, browser);
         std::vector<char*> argv;
-        argv.push_back(const_cast<char*>(browser.executable.c_str()));
-        for (std::string& a : args) argv.push_back(a.data());
+        for (std::string& a : fullArgv) argv.push_back(a.data());
         argv.push_back(nullptr);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) {
@@ -401,7 +527,7 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
         }
         // execvp so a bare name from the environment override or
         // browser_executable also works via PATH.
-        execvp(browser.executable.c_str(), argv.data());
+        execvp(fullArgv[0].c_str(), argv.data());
         _exit(127);
     }
     return true;

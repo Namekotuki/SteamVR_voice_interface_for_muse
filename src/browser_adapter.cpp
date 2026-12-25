@@ -2977,7 +2977,8 @@ void BrowserAdapter::workerMain() {
     logPrintf("[muse-voice][adapter:browser] kind=%s resolved=%s "
                 "exe=%s profile=%s port=%d\n",
                 cfg_.kind.c_str(), browser.label().c_str(),
-                browser.found() ? browser.executable.c_str() : "(none)",
+                browser.found() ? browser.describe().c_str()
+                                : "(none)",
                 browser.profileDir.c_str(), browser.debugPort);
     std::fflush(stdout);
     // Firefox is not drivable (needs a WebDriver BiDi

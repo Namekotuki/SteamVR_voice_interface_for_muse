@@ -1088,6 +1088,15 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // from a19 and earlier do not carry over (one-time reset).
     std::string vrmanifest =
         findAsset(exeDir, manifestRelPath());
+    if (!vrmanifest.empty()) {
+        // Canonical absolute path: findAsset only makes the
+        // path absolute, so symlink / ".." components could
+        // remain. SteamVR persists this path and compares
+        // registrations by it, so hand it the resolved form.
+        std::error_code cec;
+        fs::path canon = fs::canonical(vrmanifest, cec);
+        if (!cec) vrmanifest = canon.string();
+    }
     if (!vrmanifest.empty() && vr::VRApplications()) {
         // b7: SteamVR keeps the first manifest registered
         // for an app_key; when a newer copy runs from a
@@ -1174,11 +1183,60 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                       storedBinary, storedWorkDir,
                       oldManifest.c_str(), (int)re);
         }
-        auto e = vr::VRApplications()->AddApplicationManifest(
-            vrmanifest.c_str(), false);
-        logPrintf("[muse-voice] AddApplicationManifest(%s) -> %d\n",
-                  vrmanifest.c_str(), (int)e);
-        if (stale && autoLaunchBefore) {
+        // Register, then verify SteamVR actually knows the
+        // app. On the Steam Frame standalone (SteamOS) the
+        // permanent add reported success yet the app stayed
+        // unknown (installed=0, identify=104): it never
+        // appeared in the dashboard launch list and
+        // auto-launch could not work. The permanent add only
+        // guarantees the manifest path is persisted for
+        // future app-list builds ("list to load when
+        // building the list of installed applications"); a
+        // temporary add loads it into this session. So: add
+        // permanently, and if the app is still unknown, add
+        // temporarily as well. If it is STILL unknown, retry
+        // once with remove + re-add so a half-registered
+        // entry cannot wedge it, logging every step.
+        auto addManifest = [&](bool temporary) {
+            auto e = vr::VRApplications()->AddApplicationManifest(
+                vrmanifest.c_str(), temporary);
+            logPrintf("[muse-voice] AddApplicationManifest(%s, "
+                      "temporary=%d) -> %d\n",
+                      vrmanifest.c_str(), temporary ? 1 : 0, (int)e);
+            return e;
+        };
+        auto appKnown = []() {
+            return vr::VRApplications()->IsApplicationInstalled(
+                steamVrAppKey());
+        };
+        bool registrationReplaced = stale;
+        addManifest(false);
+        bool installed = appKnown();
+        if (!installed) {
+            logPrintf("[muse-voice] application not known after "
+                      "permanent manifest add; adding "
+                      "temporarily for this session\n");
+            addManifest(true);
+            installed = appKnown();
+        }
+        if (!installed) {
+            logPrintf("[muse-voice] application still not known; "
+                      "retrying once with remove + re-add\n");
+            auto re = vr::VRApplications()
+                          ->RemoveApplicationManifest(
+                              vrmanifest.c_str());
+            logPrintf("[muse-voice] RemoveApplicationManifest(%s) "
+                      "-> %d\n",
+                      vrmanifest.c_str(), (int)re);
+            registrationReplaced = true;
+            addManifest(false);
+            installed = appKnown();
+            if (!installed) {
+                addManifest(true);
+                installed = appKnown();
+            }
+        }
+        if (registrationReplaced && autoLaunchBefore && installed) {
             auto ae = vr::VRApplications()
                           ->SetApplicationAutoLaunch(
                               steamVrAppKey(), true);
@@ -1202,8 +1260,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #endif
         auto ie = vr::VRApplications()->IdentifyApplication(
             pid, steamVrAppKey());
-        bool installed = vr::VRApplications()->IsApplicationInstalled(
-            steamVrAppKey());
+        installed = appKnown();
+        // Log everything SteamVR stored for the app, so a
+        // registration that silently did not take (unknown
+        // app, wrong binary, internal/hidden flags) is
+        // visible in muse-voice.log from one run.
         char prop[512] = "";
         vr::EVRApplicationError perr = vr::VRApplicationError_None;
         vr::VRApplications()->GetApplicationPropertyString(
@@ -1212,14 +1273,46 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             sizeof(prop), &perr);
         char nowBinary[1024] = "";
         char nowWorkDir[1024] = "";
+        char nowName[256] = "";
+        char nowSource[256] = "";
+        char nowLaunchType[256] = "";
         readProp(vr::VRApplicationProperty_BinaryPath_String,
                  nowBinary, sizeof(nowBinary));
         readProp(vr::VRApplicationProperty_WorkingDirectory_String,
                  nowWorkDir, sizeof(nowWorkDir));
+        readProp(vr::VRApplicationProperty_Name_String, nowName,
+                 sizeof(nowName));
+        readProp(vr::VRApplicationProperty_Source_String, nowSource,
+                 sizeof(nowSource));
+        readProp(vr::VRApplicationProperty_LaunchType_String,
+                 nowLaunchType, sizeof(nowLaunchType));
+        vr::EVRApplicationError berr = vr::VRApplicationError_None;
+        bool isDashboard = vr::VRApplications()
+                               ->GetApplicationPropertyBool(
+                                   steamVrAppKey(),
+                                   vr::VRApplicationProperty_IsDashboardOverlay_Bool,
+                                   &berr);
+        bool isHidden = vr::VRApplications()
+                            ->GetApplicationPropertyBool(
+                                steamVrAppKey(),
+                                vr::VRApplicationProperty_IsHidden_Bool,
+                                &berr);
+        bool isInternal = vr::VRApplications()
+                              ->GetApplicationPropertyBool(
+                                  steamVrAppKey(),
+                                  vr::VRApplicationProperty_IsInternal_Bool,
+                                  &berr);
         logPrintf("[muse-voice] application %s installed=%d "
-                    "identify=%d actionManifest=%s (err=%d) "
+                    "identify=%d name=%s source=%s launchType=%s "
+                    "dashboardOverlay=%d hidden=%d internal=%d "
+                    "actionManifest=%s (err=%d) "
                     "binary=%s workDir=%s autoLaunch=%d\n",
                     steamVrAppKey(), installed ? 1 : 0, (int)ie,
+                    nowName[0] ? nowName : "(none)",
+                    nowSource[0] ? nowSource : "(none)",
+                    nowLaunchType[0] ? nowLaunchType : "(none)",
+                    isDashboard ? 1 : 0, isHidden ? 1 : 0,
+                    isInternal ? 1 : 0,
                     prop[0] ? prop : "(none)", (int)perr,
                     nowBinary[0] ? nowBinary : "(none)",
                     nowWorkDir[0] ? nowWorkDir : "(none)",
@@ -1228,6 +1321,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                 steamVrAppKey())
                         ? 1
                         : 0);
+        if (!installed)
+            logPrintf("[muse-voice] WARNING: SteamVR does not "
+                      "know this application after manifest "
+                      "registration; it will not appear in the "
+                      "dashboard launch list and auto-launch "
+                      "cannot work. Manifest: %s\n",
+                      vrmanifest.c_str());
     } else {
         logPrintf("[muse-voice] WARNING: vrmanifest not found; "
                     "SteamVR binding UI will not list this app\n");

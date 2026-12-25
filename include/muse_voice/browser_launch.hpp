@@ -27,7 +27,10 @@ namespace muse_voice {
 //    because Edge ships with Windows and existing users already
 //    have a signed-in dedicated Edge profile from a8/a9 that must
 //    not be thrown away. Linux/SteamOS: Chromium first, because
-//    that is the system browser on the Steam Frame standalone.
+//    that is the system browser on the Steam Frame standalone
+//    (there it exists only as the Flatpak app
+//    org.chromium.Chromium, so discovery falls back to Flatpak
+//    when no native executable is present).
 //  - Each browser kind gets its own dedicated profile directory
 //    and its own CDP debug port (base + offset). Switching kind
 //    therefore never connects to the previous browser by mistake,
@@ -83,12 +86,46 @@ std::string browserProfileDir(const BrowserConfig& cfg,
 
 struct ResolvedBrowser {
     BrowserKind kind = BrowserKind::Custom;  // never Auto
-    std::string executable;  // empty when nothing was found
+    // Native executable path. For a Flatpak browser this is
+    // the flatpak binary itself and flatpakAppId names the
+    // app to run. Empty when nothing was found.
+    std::string executable;
+    // Non-empty when the browser is a Flatpak app
+    // (Linux/SteamOS only; see flatpakAppIdForKind).
+    std::string flatpakAppId;
     std::string profileDir;
     int debugPort = 0;
-    bool found() const { return !executable.empty(); }
+    bool found() const {
+        return !executable.empty() || !flatpakAppId.empty();
+    }
+    bool isFlatpak() const { return !flatpakAppId.empty(); }
     std::string label() const { return browserKindLabel(kind); }
+    // Human-readable launch target for log lines:
+    // "/usr/bin/chromium", or
+    // "flatpak:org.chromium.Chromium (/usr/bin/flatpak)".
+    std::string describe() const {
+        if (flatpakAppId.empty()) return executable;
+        return "flatpak:" + flatpakAppId + " (" +
+               (executable.empty() ? std::string("flatpak")
+                                   : executable) +
+               ")";
+    }
 };
+
+// Flatpak app id for a kind, or "" when the kind has no
+// Flatpak fallback. On SteamOS (Steam Frame standalone)
+// Chromium ships only as the Flatpak app
+// org.chromium.Chromium -- there is no native chromium
+// executable -- so discovery must know about it. Chrome's
+// Flatpak is com.google.Chrome. Pure function, for tests.
+std::string flatpakAppIdForKind(BrowserKind kind);
+
+// Directories whose existence means a Flatpak app is
+// installed: the per-user install under homeDir and the
+// system install. homeDir may be empty (then only the
+// system directory is returned). Pure function, for tests.
+std::vector<std::string> flatpakAppCandidateDirs(
+    const std::string& appId, const std::string& homeDir);
 
 // a11 recovery fallback: when the dedicated profile is held by a
 // browser process that was started WITHOUT a debug port (window
@@ -109,6 +146,18 @@ ResolvedBrowser resolveBrowser(const BrowserConfig& cfg);
 // (dedicated profile, loopback-only CDP port, no throttling).
 // Pure function, exposed for tests.
 std::vector<std::string> browserLaunchArgs(const BrowserConfig& cfg,
+                                           const ResolvedBrowser& browser);
+
+// Full argv for launching the resolved browser, argv[0]
+// included. Native: {executable, browserLaunchArgs...}.
+// Flatpak: {flatpak, "run", "--filesystem=<profile parent>",
+// appId, browserLaunchArgs...} -- the filesystem grant
+// (which must precede the app id) makes the dedicated
+// profile under ~/.local/share reachable inside the
+// sandbox even if the app has no general home access, and
+// granting the parent also covers the recovery profile
+// next to it. Pure function, exposed for tests.
+std::vector<std::string> browserLaunchArgv(const BrowserConfig& cfg,
                                            const ResolvedBrowser& browser);
 
 // Spawn the browser process (detached; it outlives this app so the

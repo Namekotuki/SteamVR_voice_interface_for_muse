@@ -1920,6 +1920,89 @@ static void testBrowserLaunch() {
     // while CDP was unreachable); the tab is opened once over CDP.
     CHECK(!has(cfg.url));
 
+    // Flatpak fallback (SteamOS: Chromium exists only as the
+    // Flatpak app org.chromium.Chromium, no native executable).
+    CHECK(flatpakAppIdForKind(BrowserKind::Chromium) ==
+          "org.chromium.Chromium");
+    CHECK(flatpakAppIdForKind(BrowserKind::Chrome) ==
+          "com.google.Chrome");
+    CHECK(flatpakAppIdForKind(BrowserKind::Edge).empty());
+    CHECK(flatpakAppIdForKind(BrowserKind::Firefox).empty());
+    CHECK(flatpakAppIdForKind(BrowserKind::Auto).empty());
+    CHECK(flatpakAppIdForKind(BrowserKind::Custom).empty());
+    {
+        std::vector<std::string> dirs = flatpakAppCandidateDirs(
+            "org.chromium.Chromium", "/home/steamos");
+        CHECK(dirs.size() == 2);
+        CHECK(dirs[0] ==
+              "/home/steamos/.local/share/flatpak/app/"
+              "org.chromium.Chromium");
+        CHECK(dirs[1] ==
+              "/var/lib/flatpak/app/org.chromium.Chromium");
+        // No HOME: system install dir only.
+        dirs = flatpakAppCandidateDirs("com.google.Chrome", "");
+        CHECK(dirs.size() == 1);
+        CHECK(dirs[0] == "/var/lib/flatpak/app/com.google.Chrome");
+        CHECK(flatpakAppCandidateDirs("", "/home/steamos").empty());
+    }
+    // Native argv is executable + launch args, unchanged.
+    {
+        std::vector<std::string> argv = browserLaunchArgv(cfg, fake);
+        CHECK(argv.size() == args.size() + 1);
+        CHECK(argv[0] == "/usr/bin/chromium");
+        CHECK(argv[1] == "--remote-debugging-address=127.0.0.1");
+        CHECK(!fake.isFlatpak());
+        CHECK(fake.describe() == "/usr/bin/chromium");
+    }
+    // Flatpak argv: flatpak run, filesystem grant for the
+    // profile parent BEFORE the app id, then the usual
+    // Chromium args (loopback CDP, dedicated profile).
+    {
+        ResolvedBrowser fp;
+        fp.kind = BrowserKind::Chromium;
+        fp.executable = "/usr/bin/flatpak";
+        fp.flatpakAppId = "org.chromium.Chromium";
+        fp.profileDir =
+            "/home/steamos/.local/share/"
+            "steamvr-voice-interface-for-muse/"
+            "browser-profile-chromium";
+        fp.debugPort = 9335;
+        CHECK(fp.found());
+        CHECK(fp.isFlatpak());
+        CHECK(fp.describe().find("org.chromium.Chromium") !=
+              std::string::npos);
+        std::vector<std::string> argv = browserLaunchArgv(cfg, fp);
+        CHECK(argv.size() >= 5);
+        CHECK(argv[0] == "/usr/bin/flatpak");
+        CHECK(argv[1] == "run");
+        CHECK(argv[2] ==
+              "--filesystem=/home/steamos/.local/share/"
+              "steamvr-voice-interface-for-muse");
+        CHECK(argv[3] == "org.chromium.Chromium");
+        auto argvHas = [&](const std::string& a) {
+            for (const std::string& x : argv)
+                if (x == a) return true;
+            return false;
+        };
+        CHECK(argvHas("--remote-debugging-address=127.0.0.1"));
+        CHECK(argvHas("--remote-debugging-port=9335"));
+        CHECK(argvHas("--user-data-dir=" + fp.profileDir));
+        // Chromium's sandbox stays on inside Flatpak.
+        CHECK(!argvHas("--no-sandbox"));
+        CHECK(!argvHas(cfg.url));
+        // Recovery profile (sibling dir) is covered by the
+        // same parent grant.
+        ResolvedBrowser rec = fp;
+        rec.profileDir = browserRecoveryProfileDir(fp);
+        std::vector<std::string> recArgv =
+            browserLaunchArgv(cfg, rec);
+        CHECK(recArgv[2] == argv[2]);
+        // No flatpak binary recorded: bare name via PATH.
+        fp.executable.clear();
+        CHECK(fp.found());
+        CHECK(browserLaunchArgv(cfg, fp)[0] == "flatpak");
+    }
+
     // browser_kind persists through saveSettingsToConfig;
     // a leftover firefox value loads back as auto (b7).
     const char* path = "muse_voice_test_browser_kind.cfg";
