@@ -124,8 +124,16 @@ PCにストリーミングせず、Steam Frame単体でそのまま動く版で�
 
 ### インストール
 
-Steam FrameのデスクトップモードでKonsoleを開き、
-次のコマンドを実行してください。
+インストールにはKonsole（ターミナル）を使います。
+Konsoleは開発者モードを有効にしないと表示されないため、
+最初に一度だけ、Steamの設定「システム」から
+「開発者モードを有効にする」をオンにしてください。
+このアプリのインストールにユーザーパスワードの設定や
+管理者権限（sudo）は不要です。
+
+次に、ダッシュボード下部の「＋」（プログラムの起動）から
+Konsoleを開き、次のコマンドを実行してください。
+デスクトップモードへの切り替えは不要です。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/install-linux-arm64.sh | bash
@@ -168,8 +176,10 @@ curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_
 
 ### アンインストール
 
-アプリを終了し、SteamVRを起動したまま、デスクトップモードの
-Konsoleで次のコマンドを実行してください。
+アプリを終了し、SteamVRを起動したまま、ダッシュボード
+下部の「＋」からKonsoleを開き、次のコマンドを実行して
+ください（開発者モードの有効化が必要です。
+デスクトップモードへの切り替えは不要です）。
 ダッシュボードのプログラム起動一覧への登録解除
 （自動起動の解除を含む）、アプリのフォルダ、デスクトップ
 エントリの削除までをまとめて行います。
@@ -312,6 +322,10 @@ Viveコントローラー用の既定割り当ては同梱していません。
 - **SmartScreenの警告（Windows版）**：
   未署名バイナリのため表示される場合があります。
   「詳細情報」→「実行」で起動できます。
+- **Konsoleが見つからない（単体版）**：
+  開発者モードが無効だと、ダッシュボード下部の「＋」に
+  Konsoleが表示されません。Steamの設定「システム」から
+  「開発者モードを有効にする」をオンにしてください。
 - **Chromiumが見つからない（単体版）**：
   システムブラウザーのChromium
   （Flatpak版 `org.chromium.Chromium`）が入っているか

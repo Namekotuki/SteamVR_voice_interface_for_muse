@@ -128,7 +128,15 @@ only.
 
 ### Install
 
-Open Konsole in desktop mode on the Steam Frame and run:
+Installation uses Konsole (a terminal). Konsole does not
+appear unless Developer Mode is enabled, so first turn on
+"Enable Developer Mode" once, under Steam Settings >
+System. Installing this app does not require setting a
+user password or administrator rights (sudo).
+
+Then open Konsole from the "+" (Launch Program) button on
+the dashboard's bottom bar and run the following.
+Switching to Desktop Mode is not required.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/install-linux-arm64.sh | bash
@@ -169,8 +177,10 @@ command once first.
 
 ### Uninstalling
 
-Quit the app, keep SteamVR running, and run the following
-in Konsole in desktop mode. It removes the dashboard
+Quit the app, keep SteamVR running, open Konsole from the
+"+" button on the dashboard's bottom bar (Developer Mode
+must be enabled; switching to Desktop Mode is not
+required), and run the following. It removes the dashboard
 program-list registration (including auto-start), the app
 folder, and the desktop entry together:
 
@@ -313,6 +323,10 @@ Assign them in SteamVR's bindings screen if needed.
 - **SmartScreen warning (Windows)**: shown because the
   binary is unsigned. "More info" then "Run anyway"
   starts it.
+- **Konsole not found (standalone)**: with Developer Mode
+  disabled, Konsole does not appear under the "+" button
+  on the dashboard's bottom bar. Turn on "Enable Developer
+  Mode" under Steam Settings > System.
 - **Chromium not found (standalone)**: check that the
   system Chromium (Flatpak `org.chromium.Chromium`) is
   installed. Detection results are written to the log.
