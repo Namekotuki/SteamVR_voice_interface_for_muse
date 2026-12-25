@@ -3,8 +3,8 @@
 # headless tests, and produce versioned zips.
 #
 # Version label comes from the VERSION file at the project root
-# (alpha stage: "a" + number, e.g. a1). To release the next alpha,
-# bump VERSION (a1 -> a2), then run this script again.
+# (beta stage since b1: "b" + number; alpha was "a" + number).
+# To release the next beta, bump VERSION (b1 -> b2), then run again.
 #
 # Outputs (in the project root / parent dir):
 #   steamvr-voice-interface-for-muse-win64-<version>.zip
@@ -25,8 +25,8 @@ cd "$(dirname "$0")/.."
 BASE="steamvr-voice-interface-for-muse"
 
 VERSION="$(tr -d '[:space:]' < VERSION)"
-if ! [[ "$VERSION" =~ ^a[0-9]+$ ]]; then
-  echo "VERSION must look like a<number> (got '$VERSION')" >&2
+if ! [[ "$VERSION" =~ ^[ab][0-9]+$ ]]; then
+  echo "VERSION must look like a<number> or b<number> (got '$VERSION')" >&2
   exit 1
 fi
 echo "Packaging SteamVR Voice Interface for Muse $VERSION"

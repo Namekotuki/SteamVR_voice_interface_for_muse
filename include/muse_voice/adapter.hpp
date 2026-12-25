@@ -39,6 +39,12 @@ public:
     // Null when not connected / not fetched yet / fetch failed:
     // the UI then shows the generic Muse mark instead.
     virtual AvatarImagePtr museAvatar() const { return nullptr; }
+    // b1: the fetched avatar is provisional -- grabbed on
+    // the first screen before the connected Muse's name was
+    // known, where the page may still show a default avatar.
+    // It is re-fetched once the name is known; until then it
+    // must not be persisted to the avatar cache.
+    virtual bool museAvatarProvisional() const { return false; }
     // a48: page shows a typing/generating indicator. False
     // unless positively seen, so the panel reads standby
     // rather than thinking whenever nothing is prepared.
@@ -109,8 +115,6 @@ struct HotkeyConfig {
     Hotkey talk;
     // Tapped on ConversationStarted / ConversationStopped.
     Hotkey toggleConversation;
-    // Tapped on MuteOn / MuteOff.
-    Hotkey toggleMute;
 };
 
 // Sends OS-level hotkeys. Real SendInput implementation on Windows;

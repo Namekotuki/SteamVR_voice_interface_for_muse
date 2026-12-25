@@ -490,7 +490,6 @@ inline Color statusColor(Status s) {
     switch (s) {
         case Status::Listening: return kTalkActive;
         case Status::Speaking: return kAccent;
-        case Status::Muted: return kDanger;
         case Status::InCall: return kTalk;
         case Status::Idle: return kMutedText;
     }

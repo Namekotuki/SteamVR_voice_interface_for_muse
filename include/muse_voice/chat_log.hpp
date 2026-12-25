@@ -136,9 +136,14 @@ public:
     // (controller-button full text, for HMD following where
     // the arrow cannot be clicked). Only entries that
     // actually wrap past the collapsed lines are touched,
-    // so short entries are not pinned forever. Defined
-    // after ChatPopupView below; returns how many expanded.
-    int expandAllCollapsed(const struct ChatPopupView& view);
+    // so short entries are not pinned forever. b1: the
+    // button toggles -- when nothing expandable is collapsed
+    // (all already full text), pressing again folds them
+    // all back and restarts their display timers. Defined
+    // after ChatPopupView below; returns +n expanded or
+    // -n collapsed (0 = nothing expandable visible).
+    int toggleAllCollapsed(const struct ChatPopupView& view,
+                           double now);
 
     // Feed the latest message snapshot. Returns true when the
     // visible popups changed (new/updated entry). While
@@ -230,13 +235,15 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
     const ChatPopupView& view);
 
 // a49: the obvious test sentences the settings preview shows,
-// shared verbatim with the in-VR position-adjustment preview:
-// while the chat-log position is being adjusted (settings
-// +/- rows, reset, grab-bar drag) the real strip shows these
-// same entries, so placement can be judged against the same
-// bubbles the preview promised. `now` is the caller's clock;
-// entries are stamped a few seconds in the past so they are
-// fully faded in and do not slide.
+// shared verbatim with the in-VR preview (position adjustment
+// and, since b1, the whole time the Chat Log settings tab is
+// showing): the real strip shows these same entries, so
+// placement and folding can be judged against the same
+// bubbles the preview promised. The Muse entry is long
+// enough to wrap past the collapsed lines (b1), so the
+// fold / full-text arrow is visible in the preview. `now`
+// is the caller's clock; entries are stamped a few seconds
+// in the past so they are fully faded in and do not slide.
 std::vector<ChatPopupEntry> chatLogPreviewEntries(Language language,
                                                   double now);
 // How long the adjustment preview stays up after the last

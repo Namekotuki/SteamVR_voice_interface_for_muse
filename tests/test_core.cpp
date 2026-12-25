@@ -59,22 +59,12 @@ static void testStateMachine() {
     CHECK(std::string(toString(s.status())) == "IN CALL");
     CHECK(!s.apply(UiEvent::TalkReleased, out));
 
-    // Mute blocks talk and wins over other statuses.
-    CHECK(s.apply(UiEvent::ToggleMute, out));
-    CHECK(out == AdapterEvent::MuteOn);
-    CHECK(s.status() == Status::Muted);
-    CHECK(!s.apply(UiEvent::TalkPressed, out));
-    CHECK(s.apply(UiEvent::ToggleMute, out));
-    // a23: clearing the mute latch re-asserts the closed talk
-    // gate (TalkStopped), it does not open the mic (MuteOff).
+    // b1: no explicit mute operation; talk is the only gate.
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(out == AdapterEvent::TalkStarted);
+    CHECK(s.apply(UiEvent::TalkReleased, out));
     CHECK(out == AdapterEvent::TalkStopped);
     CHECK(!s.talkHeld());
-
-    // Muting mid-talk releases talk.
-    CHECK(s.apply(UiEvent::TalkPressed, out));
-    CHECK(s.apply(UiEvent::ToggleMute, out));
-    CHECK(!s.talkHeld());
-    CHECK(s.apply(UiEvent::ToggleMute, out));
 
     // Speaking feedback does not emit adapter events.
     CHECK(!s.apply(UiEvent::AdapterSpeakingStarted, out));
@@ -122,18 +112,13 @@ static void testTalkToggleMode() {
     CHECK(s.status() == Status::InCall);
     CHECK(!s.apply(UiEvent::TalkReleased, out));
 
-    // Explicit mute wins: muting while toggled on cancels talk,
-    // talk presses are blocked while muted, and unmuting does
-    // not reopen the mic -- the next talk press starts cleanly.
+    // b1: toggling talk off closes the gate; the next press
+    // opens it again (no separate mute latch in between).
     CHECK(s.apply(UiEvent::TalkPressed, out));
-    CHECK(s.apply(UiEvent::ToggleMute, out));
-    CHECK(out == AdapterEvent::MuteOn);
-    CHECK(s.muted() && !s.talkHeld());
-    CHECK(s.status() == Status::Muted);
-    CHECK(!s.apply(UiEvent::TalkPressed, out));
-    CHECK(s.apply(UiEvent::ToggleMute, out));
-    CHECK(out == AdapterEvent::TalkStopped);  // gate stays closed
-    CHECK(!s.muted() && !s.talkHeld());
+    CHECK(out == AdapterEvent::TalkStarted);
+    CHECK(s.apply(UiEvent::TalkPressed, out));
+    CHECK(out == AdapterEvent::TalkStopped);
+    CHECK(!s.talkHeld());
     CHECK(s.apply(UiEvent::TalkPressed, out));
     CHECK(out == AdapterEvent::TalkStarted);
 
@@ -192,8 +177,6 @@ static void testTalkToggleMode() {
                        "MUSE") == "あなたが発言中");
     CHECK(subtitleText(Language::Japanese, Status::Speaking, true,
                        "MUSE") == "MUSEが発言中");
-    CHECK(subtitleText(Language::Japanese, Status::Muted, true,
-                       "MUSE") == "ミュート中");
     CHECK(subtitleText(Language::English, Status::Idle, false,
                        "MUSE") == "STANDBY");
     CHECK(subtitleText(Language::English, Status::Listening, true,
@@ -401,9 +384,8 @@ static void testHoverAndFrameGate() {
     CHECK(!p.render(v));
     v.hover = PanelButton::None;
     CHECK(p.render(v));    // highlight gone
-    v.status = Status::Muted;
-    v.muted = true;
-    v.subtitle = "MIC MUTED - TAP MIC TO UNMUTE";
+    v.status = Status::InCall;
+    v.subtitle = "IN CALL";
     CHECK(p.render(v));
     CHECK(!p.render(v));
     // a4: corner version label is a visible change, then stable.
@@ -426,7 +408,6 @@ static void testAdapters() {
     hk.onEvent(AdapterEvent::TalkStarted);
     hk.onEvent(AdapterEvent::TalkStopped);
     hk.onEvent(AdapterEvent::ConversationStarted);
-    hk.onEvent(AdapterEvent::MuteOn);
     HotkeyAdapter empty(HotkeyConfig{});
     empty.onEvent(AdapterEvent::TalkStarted);
 }
@@ -1387,7 +1368,7 @@ static void testBrowserAdapter() {
     CHECK(dash.render(v));
 
     // a13 PTT mute gate: entering a call starts muted, talk hold
-    // opens the mic, release mutes again, explicit mute wins, and
+    // opens the mic, release mutes again, and
     // enforcement converges (with a retry cap) instead of leaving
     // the mic open when the call UI appears late.
     {
@@ -1417,8 +1398,6 @@ static void testBrowserAdapter() {
               MuteAction::ClickUnmute);
         gate.onEvent(AdapterEvent::TalkStopped, true, true);
         CHECK(gate.desiredMuted);
-        gate.onEvent(AdapterEvent::MuteOff, true, true);
-        CHECK(!gate.desiredMuted);
         gate.onEvent(AdapterEvent::ConversationStopped, true, true);
         CHECK(!gate.desiredKnown);
         // Call started in the browser window: still starts muted
@@ -1429,13 +1408,12 @@ static void testBrowserAdapter() {
         CHECK(!gate.desiredKnown);
         gate.onCallAppeared(true, false);
         CHECK(!gate.desiredKnown);
-        // PTT mode off: talk events do not drive the gate, but
-        // explicit mute still does.
+        // PTT mode off: talk events do not drive the gate.
         MuteGate gate2;
         gate2.onEvent(AdapterEvent::TalkStopped, false, true);
         CHECK(!gate2.desiredKnown);
-        gate2.onEvent(AdapterEvent::MuteOn, false, true);
-        CHECK(gate2.desiredKnown && gate2.desiredMuted);
+        gate2.onEvent(AdapterEvent::TalkStarted, false, true);
+        CHECK(!gate2.desiredKnown);
     }
 
     // a38 call gate: a start/end press is a desired state,
@@ -2080,6 +2058,17 @@ static void testUpdater() {
     CHECK(isNewerVersion("a14", "va15"));
     CHECK(isNewerVersion("1.2.3", "1.2.4"));
     CHECK(!isNewerVersion("a14", "banana"));
+    // b1 beta scheme: every beta is newer than every alpha,
+    // numbers compare numerically (b2 < b10).
+    CHECK(isNewerVersion("a49", "b1"));
+    CHECK(isNewerVersion("a49", "vb1"));
+    CHECK(!isNewerVersion("b1", "a49"));
+    CHECK(isNewerVersion("b1", "b2"));
+    CHECK(isNewerVersion("b2", "b10"));
+    CHECK(!isNewerVersion("b1", "b1"));
+    CHECK(!isNewerVersion("b1", "banana"));
+    CHECK(compareVersionLabels("a49", "b1") == -1);
+    CHECK(compareVersionLabels("b10", "b2") == 1);
     CHECK(compareVersionLabels("a14", "a14") == 0);
     CHECK(compareVersionLabels("a14", "x") == 2);
 
@@ -3733,7 +3722,8 @@ void testA48() {
     CHECK(defaultChatFollowOffset(defaultConfig(), "hmd")
               .position.z < 0);
 
-    // Expand-all: only collapsed (expandable) entries.
+    // b1 expand toggle: first press expands collapsed
+    // entries, second folds them back; short entries untouched.
     ChatLogPopups pops;
     pops.setEnabled(true);
     pops.setSeconds(60);
@@ -3747,10 +3737,17 @@ void testA48() {
     cv.seconds = 60;
     cv.language = Language::Japanese;
     cv.entries = pops.entries();
-    CHECK(pops.expandAllCollapsed(cv) == 1);
+    CHECK(pops.toggleAllCollapsed(cv, 101.0) == 1);
     CHECK(!pops.entries()[0].expanded);
     CHECK(pops.entries()[1].expanded);
-    CHECK(pops.expandAllCollapsed(cv) == 0);
+    cv.entries = pops.entries();
+    CHECK(pops.toggleAllCollapsed(cv, 102.0) == -1);
+    CHECK(!pops.entries()[1].expanded);
+    // Folding restarts the display timer.
+    CHECK(pops.entries()[1].updatedAt == 102.0);
+    cv.entries = pops.entries();
+    CHECK(pops.toggleAllCollapsed(cv, 103.0) == 1);
+    CHECK(pops.entries()[1].expanded);
 
     // Separated layout: avatar column shifts bubbles right,
     // grab bar reserves the bottom and is hittable.
@@ -3943,6 +3940,84 @@ static void testA49() {
     }
 }
 
+
+static void testB1() {
+    // 1) Preview long sentence folds past 3 lines (ja + en),
+    // so the fold/expand behaviour is visible in preview.
+    for (Language lang : {Language::Japanese, Language::English}) {
+        ChatPopupView cv;
+        cv.now = 100.0;
+        cv.seconds = 60;
+        cv.language = lang;
+        cv.entries = chatLogPreviewEntries(lang, 100.0);
+        auto layout = chatPopupLayout(cv);
+        CHECK(layout.size() == 2);
+        CHECK(layout[1].expandable);
+        CHECK(layout[1].lines.size() == 3);
+        cv.entries[1].expanded = true;
+        layout = chatPopupLayout(cv);
+        CHECK(layout[1].lines.size() > 3);
+    }
+    // 2) Avatar stage labels (early may be the default
+    // avatar; named is the re-fetch after the name is known).
+    CHECK(std::string(avatarStageLabel(false)) == "early");
+    CHECK(std::string(avatarStageLabel(true)) == "named");
+    // 3) Old config with the removed mute hotkey still loads,
+    // and saving drops the dead key.
+    {
+        const char* path = "muse_voice_test_b1.cfg";
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("toggle_mute_hotkey = ctrl+shift+m\n"
+                       "talk_mode = toggle\n",
+                       f);
+            std::fclose(f);
+        }
+        Config cfg;
+        std::string err;
+        CHECK(loadConfig(path, cfg, err));
+        CHECK(cfg.talkMode == TalkMode::Toggle);
+        CHECK(saveSettingsToConfig(path, cfg));
+        std::ifstream in(path);
+        std::string body((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+        CHECK(body.find("toggle_mute_hotkey") ==
+              std::string::npos);
+        std::remove(path);
+    }
+    // 4) Update cleanup across the alpha->beta boundary:
+    // running b1 removes a49/b1 leftovers, keeps pending b2.
+    {
+        namespace fs = std::filesystem;
+        std::string base = "muse_voice_test_b1_cleanup";
+        fs::remove_all(base);
+        auto touch = [](const std::string& path) {
+            fs::create_directories(
+                fs::path(path).parent_path());
+            std::ofstream(path) << "x";
+        };
+        touch(base + "/updates/"
+                     "steamvr-voice-interface-for-muse-win64-"
+                     "a49.zip");
+        touch(base + "/updates/"
+                     "steamvr-voice-interface-for-muse-win64-"
+                     "b1.zip");
+        touch(base + "/updates/b1/staged.txt");
+        touch(base + "/updates/"
+                     "steamvr-voice-interface-for-muse-win64-"
+                     "b2.zip");  // pending
+        touch(base + "/updates/b2/staged.txt");
+        touch(base + "/updates/keep.txt");
+        CHECK(cleanupUpdateArtifacts(base, "b1") == 3);
+        CHECK(fs::exists(base + "/updates/"
+                                "steamvr-voice-interface-for-"
+                                "muse-win64-b2.zip"));
+        CHECK(fs::exists(base + "/updates/b2/staged.txt"));
+        CHECK(fs::exists(base + "/updates/keep.txt"));
+        fs::remove_all(base);
+    }
+}
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -3969,6 +4044,7 @@ int main() {
     testChatLog();
     testA48();
     testA49();
+    testB1();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

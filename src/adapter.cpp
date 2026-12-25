@@ -143,10 +143,6 @@ void HotkeyAdapter::onEvent(AdapterEvent ev) {
         case AdapterEvent::ConversationStopped:
             tap(cfg_.toggleConversation, toString(ev));
             break;
-        case AdapterEvent::MuteOn:
-        case AdapterEvent::MuteOff:
-            tap(cfg_.toggleMute, toString(ev));
-            break;
     }
 }
 

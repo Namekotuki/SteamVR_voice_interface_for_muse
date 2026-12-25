@@ -84,21 +84,29 @@ bool parseVersionLabel(const std::string& label, std::vector<int>& parts) {
     std::string s = trimStr(label);
     if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s = s.substr(1);
     if (s.empty()) return false;
-    // Alpha scheme: a<number> (the VERSION file format). The "a"
-    // may be upper-case in a tag; the number is what matters.
-    if ((s[0] == 'a' || s[0] == 'A') && s.size() > 1 &&
-        std::isdigit((unsigned char)s[1])) {
+    // Stage scheme (VERSION file format): alpha a<number>
+    // through a49, beta b<number> from b1. The letter may be
+    // upper-case in a tag. Stage ranks first, then the number
+    // numerically, so a49 < b1 < b2 < b10 (b1: before this,
+    // only a<number> parsed and the number alone compared,
+    // which would have made b1 unparseable / older than a49).
+    if ((s[0] == 'a' || s[0] == 'A' || s[0] == 'b' ||
+         s[0] == 'B') &&
+        s.size() > 1 && std::isdigit((unsigned char)s[1])) {
         std::string num = s.substr(1);
         if (!std::all_of(num.begin(), num.end(), [](char c) {
                 return std::isdigit((unsigned char)c) != 0;
             }))
             return false;
+        parts.push_back((s[0] == 'b' || s[0] == 'B') ? 1 : 0);
         parts.push_back(std::stoi(num));
         return true;
     }
     // Dotted numeric: 1, 1.2, 1.2.3 (a "-suffix" is ignored).
+    // Ranked after beta, as a future release scheme.
     size_t dash = s.find('-');
     if (dash != std::string::npos) s = s.substr(0, dash);
+    parts.push_back(2);
     size_t pos = 0;
     while (pos < s.size()) {
         size_t dot = s.find('.', pos);
@@ -991,13 +999,23 @@ bool isUpdateTempName(const std::string& name) {
 }
 
 // Version embedded in a downloaded asset name, e.g.
-// "steamvr-voice-interface-for-muse-win64-a48.zip" -> "a48".
-// "" when the name carries no trailing "-a<number>.zip".
+// "steamvr-voice-interface-for-muse-win64-a48.zip" -> "a48",
+// "...-win64-b1.zip" -> "b1" (beta since b1). "" when the
+// name carries no trailing "-a<number>.zip" / "-b<number>.zip".
 std::string versionFromAssetName(const std::string& name) {
     std::string low = lowerStr(name);
     if (!endsWith(low, ".zip")) return "";
     std::string stem = low.substr(0, low.size() - 4);
-    size_t pos = stem.rfind("-a");
+    size_t pos = std::string::npos;
+    char stage = 0;
+    for (char c : {'a', 'b'}) {
+        size_t at = stem.rfind(std::string("-") + c);
+        if (at != std::string::npos &&
+            (pos == std::string::npos || at > pos)) {
+            pos = at;
+            stage = c;
+        }
+    }
     if (pos == std::string::npos) return "";
     std::string num = stem.substr(pos + 2);
     if (num.empty() ||
@@ -1005,7 +1023,7 @@ std::string versionFromAssetName(const std::string& name) {
             return std::isdigit((unsigned char)c) != 0;
         }))
         return "";
-    return "a" + num;
+    return std::string(1, stage) + num;
 }
 
 }  // namespace

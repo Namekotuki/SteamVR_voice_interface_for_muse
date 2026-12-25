@@ -27,7 +27,7 @@ const UiStrings& uiStrings(Language lang) {
         "PANEL SIZE", "PLACEMENT / VISIBILITY",
         "AUTO START", "SETTINGS WINDOW",
         "START CALL STATE", "END CALL STATE",
-        "MUTE", "UNMUTE", "EXTERNAL BROWSER", "EMBEDDED", "AUTO",
+        "UNMUTE", "EXTERNAL BROWSER", "EMBEDDED", "AUTO",
         "LEFT HAND", "RIGHT HAND", "HMD",
         "PANEL CONTROL OFF WHILE FOLLOWING HMD",
         "RESET POSITION", "PANEL: ON", "PANEL: OFF",
@@ -44,11 +44,11 @@ const UiStrings& uiStrings(Language lang) {
         "BUTTON BINDINGS (DEFAULT)",
         "L BUMPER HOLD   TALK TO ",
         "L DPAD UP       START / END CALL",
-        "L DPAD DOWN     MUTE",
+        "L DPAD RIGHT    FULL TEXT / FOLD",
         "R TRIGGER       GRAB GRIP BAR",
         "CHANGE IN STEAMVR BINDING SETTINGS",
         "INPUT DIAGNOSTICS",
-        "PUSH TO TALK", "START / END CALL", "MUTE        ",
+        "PUSH TO TALK", "START / END CALL", "FULL TEXT   ",
         "ACTIVE", "INACTIVE", "PRESSED",
         "DASH: ", "OPEN", "CLOSED",
         "LAST: ",
@@ -111,7 +111,7 @@ const UiStrings& uiStrings(Language lang) {
         "パネルのサイズ", "パネルの配置と表示",
         "自動起動", "設定画面の表示先",
         "通話状態を起動", "通話状態を終了",
-        "ミュート", "ミュート解除", "外部ブラウザー", "内蔵ブラウザー",
+        "ミュート解除", "外部ブラウザー", "内蔵ブラウザー",
         "自動選択",
         "左手", "右手", "HMD",
         "HMDに追従中はパネルの直接操作が無効になります",
@@ -130,11 +130,11 @@ const UiStrings& uiStrings(Language lang) {
         "ボタン割り当て（初期設定）",
         "左バンパー長押し　話しかける：",
         "左十字キー上　通話の開始／終了",
-        "左十字キー下　ミュート切り替え",
+        "左十字キー右　全文表示／折りたたみ",
         "右トリガー　バーをつかむ",
         "SteamVRバインド設定で変更できます",
         "入力の診断",
-        "話すボタン", "通話の開始／終了", "ミュート",
+        "話すボタン", "通話の開始／終了", "全文表示",
         "有効", "無効", "押している",
         "ダッシュボード：", "表示中", "非表示",
         "直近の入力：",
@@ -196,7 +196,6 @@ const char* statusText(Language lang, Status s) {
             case Status::InCall: return "通話中";
             case Status::Listening: return "聞き取り中";
             case Status::Speaking: return "発話中";
-            case Status::Muted: return "ミュート中";
         }
         return "?";
     }
@@ -209,7 +208,7 @@ std::string subtitleText(Language lang, Status s, bool conversationActive,
     // a39: the wrist-panel centre line shows state only, in a
     // small fixed vocabulary the user asked for:
     //   待機中 / <name>が思考中 / <name>が発言中 /
-    //   あなたが発言中 / ミュート中
+    //   あなたが発言中
     // a48: "thinking" needs positive page evidence (typing /
     // generating indicator). An open call by itself is
     // standby: before a48 every in-call idle moment read as
@@ -219,7 +218,6 @@ std::string subtitleText(Language lang, Status s, bool conversationActive,
     std::string name = museName.empty() ? "MUSE" : museName;
     if (lang == Language::Japanese) {
         switch (s) {
-            case Status::Muted: return "ミュート中";
             case Status::Speaking: return name + "が発言中";
             case Status::Listening: return "あなたが発言中";
             case Status::InCall:
@@ -229,7 +227,6 @@ std::string subtitleText(Language lang, Status s, bool conversationActive,
         return "待機中";
     }
     switch (s) {
-        case Status::Muted: return "MUTED";
         case Status::Speaking: return name + " IS SPEAKING";
         case Status::Listening: return "YOU ARE SPEAKING";
         case Status::InCall:

@@ -7,7 +7,7 @@ namespace muse_voice {
 // InCall (a11): conversation session open but nobody is talking
 // right now. Before a11 this read IDLE while the button said END,
 // which looked like a state bug on the settings screen.
-enum class Status { Idle, InCall, Listening, Speaking, Muted };
+enum class Status { Idle, InCall, Listening, Speaking };
 
 // a23: how the talk button opens the mic gate.
 //   Hold   = push-to-talk: open while held, closed on release.
@@ -24,7 +24,6 @@ enum class UiEvent {
     ToggleConversation,  // start or end the voice conversation
     TalkPressed,         // push-to-talk button went down
     TalkReleased,        // push-to-talk button went up
-    ToggleMute,
     AdapterSpeakingStarted,  // feedback from a real voice backend (future)
     AdapterSpeakingStopped,
     Reset
@@ -35,9 +34,7 @@ enum class AdapterEvent {
     ConversationStarted,
     ConversationStopped,
     TalkStarted,   // user started talking to Muse
-    TalkStopped,   // user stopped talking
-    MuteOn,
-    MuteOff
+    TalkStopped    // user stopped talking
 };
 
 const char* toString(Status s);
@@ -70,7 +67,6 @@ public:
     // and clears speaking, like ToggleConversation does.
     bool syncConversationActive(bool active);
     bool talkHeld() const { return talkHeld_; }
-    bool muted() const { return muted_; }
     bool speaking() const { return speaking_; }
     // Short ASCII status line for the panel subtitle area.
     std::string subtitle() const;
@@ -79,10 +75,10 @@ private:
     bool active_ = false;    // voice conversation session is open
     TalkMode talkMode_ = TalkMode::Hold;
     // Talk gate open (held in Hold mode, latched on in Toggle
-    // mode). The mic is open only while this is true AND the
-    // explicit mute latch below is off.
+    // mode). The mic is open only while this is true; outside
+    // talking it stays muted (b1: the separate explicit-mute
+    // operation and its latch were removed).
     bool talkHeld_ = false;
-    bool muted_ = false;  // explicit mute latch (wins over talk)
     bool speaking_ = false;  // Muse is speaking (adapter feedback)
 };
 

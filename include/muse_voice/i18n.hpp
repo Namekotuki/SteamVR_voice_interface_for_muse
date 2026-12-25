@@ -46,7 +46,6 @@ struct UiStrings {
     const char* sectionDesktopSettings;
     const char* callStateStart;
     const char* callStateEnd;
-    const char* mute;
     const char* unmute;
     const char* browser;
     const char* embedded;
@@ -77,13 +76,13 @@ struct UiStrings {
     const char* infoBindings;
     const char* bindTalk;
     const char* bindStartEnd;
-    const char* bindMute;
+    const char* bindExpand;
     const char* bindGrab;
     const char* bindChange;
     const char* infoDiagnostics;
     const char* diagTalk;
     const char* diagStartEnd;
-    const char* diagMute;
+    const char* diagExpand;
     const char* active;
     const char* inactive;
     const char* pressed;

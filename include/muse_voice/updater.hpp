@@ -53,10 +53,15 @@ struct UpdateConfig {
 };
 
 // ---- version labels -------------------------------------------------
-// Alpha labels "a<number>" (optionally "v"-prefixed, as in a git
-// tag) compare numerically. Dotted numeric labels ("1.2.3") also
-// parse, so a future non-alpha scheme keeps working. Anything else
-// is unparseable and never counts as newer.
+// Stage labels "a<number>" (alpha, through a49) and
+// "b<number>" (beta, from b1), optionally "v"-prefixed as in
+// a git tag, compare by stage then numerically: a49 < b1 <
+// b2 < b10. Dotted numeric labels ("1.2.3") also parse and
+// rank after beta, so a future release scheme keeps working.
+// Anything else is unparseable and never counts as newer.
+// Note: a49 binaries predate the b scheme and cannot parse
+// b1, so a49 -> b1 needs one manual install; b1 onward
+// updates in-app again.
 bool parseVersionLabel(const std::string& label, std::vector<int>& parts);
 // -1 / 0 / 1, or 2 when either side is unparseable.
 int compareVersionLabels(const std::string& a, const std::string& b);
@@ -96,7 +101,7 @@ bool parseGitHubReleaseJson(const std::string& jsonText,
 
 // Parses a GitHub "list releases" response (JSON array) and picks
 // the highest version tag that has a matching asset. Needed
-// because /releases/latest skips prereleases, and alpha builds
+// because /releases/latest skips prereleases, and alpha/beta builds
 // are naturally published as prereleases.
 bool parseGitHubReleaseListJson(const std::string& jsonText,
                                 const std::string& assetPattern,

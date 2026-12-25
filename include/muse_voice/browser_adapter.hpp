@@ -217,6 +217,7 @@ struct BrowserStatus {
     // not kept here (it may be signed); the worker tracks it
     // privately only to notice changes.
     AvatarImagePtr avatar;
+    bool avatarProvisional = false;  // b1: fetched pre-name
     std::string avatarSource;  // "selector"|"img"|"talk-button"|...
     std::string avatarDiag;    // "AVATAR: OK (IMG)" etc.
     std::string error;         // last error, empty when healthy
@@ -421,6 +422,10 @@ bool avatarFetchDue(const std::string& wantedUrl,
 // becomes fetchable) once more of the page renders, so
 // giving up after a few tries left the generic mark up.
 int avatarRetryDelaySeconds(int attempts);
+// b1: fetch stage label for logs/diag. "early" = first
+// screen, name not known yet (may be a default avatar);
+// "named" = after the name was detected on the chat page.
+const char* avatarStageLabel(bool nameKnown);
 // Effective state-probe interval (seconds), clamped to sane ranges.
 // Login wait never polls faster than 5s, whatever the config says:
 // the whole point is to leave the sign-in form alone.
@@ -489,6 +494,9 @@ public:
     }
     AvatarImagePtr museAvatar() const override {
         return status().avatar;
+    }
+    bool museAvatarProvisional() const override {
+        return status().avatarProvisional;
     }
     bool museThinking() const override {
         return status().thinking;

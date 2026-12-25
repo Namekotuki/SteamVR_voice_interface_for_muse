@@ -29,15 +29,6 @@
         {
           "inputs": {
             "click": {
-              "output": "/actions/muse_voice/in/toggle_mute"
-            }
-          },
-          "mode": "button",
-          "path": "/user/hand/left/input/x"
-        },
-        {
-          "inputs": {
-            "click": {
               "output": "/actions/muse_voice/in/expand_chat_log"
             }
           },

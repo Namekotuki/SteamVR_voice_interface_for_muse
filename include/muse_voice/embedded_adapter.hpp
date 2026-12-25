@@ -247,6 +247,9 @@ public:
     AvatarImagePtr museAvatar() const override {
         return status().avatar;
     }
+    bool museAvatarProvisional() const override {
+        return status().avatarProvisional;
+    }
     bool museThinking() const override {
         return status().thinking;
     }

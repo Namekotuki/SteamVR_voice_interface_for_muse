@@ -775,7 +775,8 @@ bool DashboardPanel::render(const DashboardView& v) {
         };
         stateRow(y, ui.currentCall, st);
         stateRow(y + 28, ui.currentMic,
-                 v.muted ? ui.micMutedHint : ui.micOpenHint);
+                 v.talkHeld ? ui.micOpenHint
+                            : ui.micMutedHint);
         stateRow(y + 56, ui.currentAudio,
                  !v.browserDetail.empty()
                      ? v.browserDetail
@@ -919,7 +920,7 @@ bool DashboardPanel::render(const DashboardView& v) {
                      (v.museName.empty() ? std::string("MUSE")
                                          : v.museName.substr(0, 12)));
         bindLine(y + 21, ui.bindStartEnd);
-        bindLine(y + 42, ui.bindMute);
+        bindLine(y + 42, ui.bindExpand);
         bindLine(y + 63, ui.bindPointer);
         line(548, y + 84, truncChars(ui.bindChange, boxChars),
              kMutedText);
@@ -938,8 +939,8 @@ bool DashboardPanel::render(const DashboardView& v) {
                  v.input.talkPressed);
         diagLine(y + 22, ui.diagStartEnd, v.input.toggleActive,
                  v.input.togglePressed);
-        diagLine(y + 44, ui.diagMute, v.input.muteActive,
-                 v.input.mutePressed);
+        diagLine(y + 44, ui.diagExpand, v.input.expandActive,
+                 v.input.expandPressed);
         line(548, y + 66,
              truncChars((ja ? std::string(ui.lastPrefix) +
                                   v.input.lastEvent.substr(0, 12)

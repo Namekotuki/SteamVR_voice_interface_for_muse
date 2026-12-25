@@ -156,8 +156,7 @@ bool Panel::render(const PanelView& v) {
 
     // Big talk button
     Rect t = talkRect();
-    Color talkBase = v.muted ? Color{71, 85, 105, 255}
-                     : v.talkHeld ? kTalkActive : kTalk;
+    Color talkBase = v.talkHeld ? kTalkActive : kTalk;
     bool hover = (v.hover == PanelButton::Talk);
     c.roundedRect(t.x, t.y, t.w, t.h, 24, hover && !v.talkHeld
                                                ? Color{34, 197, 94, 255}
@@ -171,7 +170,7 @@ bool Panel::render(const PanelView& v) {
     // mic input. HMD (display-only): muted / mic input.
     // Hold vs toggle is the small badge at the top-right,
     // so the mode is visible in both layouts.
-    bool micOpen = v.talkHeld && !v.muted;
+    bool micOpen = v.talkHeld;
     c.textCentered(t.x + t.w / 2 + 30, t.y + t.h / 2 - 14,
                    micOpen ? ui.micInput
                            : v.followHmd ? ui.micMutedState

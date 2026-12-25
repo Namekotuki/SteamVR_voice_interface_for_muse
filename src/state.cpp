@@ -16,7 +16,6 @@ const char* toString(Status s) {
         case Status::InCall: return "IN CALL";
         case Status::Listening: return "LISTENING";
         case Status::Speaking: return "SPEAKING";
-        case Status::Muted: return "MUTED";
     }
     return "?";
 }
@@ -27,14 +26,11 @@ const char* toString(AdapterEvent e) {
         case AdapterEvent::ConversationStopped: return "ConversationStopped";
         case AdapterEvent::TalkStarted: return "TalkStarted";
         case AdapterEvent::TalkStopped: return "TalkStopped";
-        case AdapterEvent::MuteOn: return "MuteOn";
-        case AdapterEvent::MuteOff: return "MuteOff";
     }
     return "?";
 }
 
 Status ConversationState::status() const {
-    if (muted_) return Status::Muted;
     if (speaking_) return Status::Speaking;
     if (talkHeld_) return Status::Listening;
     if (active_) return Status::InCall;
@@ -42,7 +38,6 @@ Status ConversationState::status() const {
 }
 
 std::string ConversationState::subtitle() const {
-    if (muted_) return "MIC MUTED - TAP MIC TO UNMUTE";
     if (speaking_) return "MUSE IS SPEAKING...";
     if (talkHeld_)
         return talkMode_ == TalkMode::Toggle
@@ -87,9 +82,6 @@ bool ConversationState::apply(UiEvent ev, AdapterEvent& out) {
                           : AdapterEvent::ConversationStopped;
             return true;
         case UiEvent::TalkPressed:
-            // Explicit mute wins in both modes: talk never opens
-            // the mic while the mute latch is on. Unmute first.
-            if (muted_) return false;
             if (talkMode_ == TalkMode::Toggle && talkHeld_) {
                 talkHeld_ = false;
                 out = AdapterEvent::TalkStopped;
@@ -107,25 +99,6 @@ bool ConversationState::apply(UiEvent ev, AdapterEvent& out) {
             if (!talkHeld_) return false;
             talkHeld_ = false;
             out = AdapterEvent::TalkStopped;
-            return true;
-        case UiEvent::ToggleMute:
-            muted_ = !muted_;
-            if (muted_) {
-                // Muting cancels talk in both modes, so unmuting
-                // later cannot resume an open mic by surprise.
-                talkHeld_ = false;
-                out = AdapterEvent::MuteOn;
-            } else {
-                // a23: clearing the explicit mute latch does not
-                // open the mic by itself; the talk gate is closed
-                // (muting cancelled it), so re-assert the closed
-                // gate instead of MuteOff. The mic opens again
-                // only via talk (hold or toggle press). Before
-                // a23 this sent MuteOff, which opened the mic
-                // even with no talk held and desynced toggle
-                // talk from the actual mic state.
-                out = AdapterEvent::TalkStopped;
-            }
             return true;
         case UiEvent::AdapterSpeakingStarted:
             speaking_ = true;

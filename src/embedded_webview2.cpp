@@ -312,6 +312,7 @@ struct EmbeddedAdapter::Impl {
     std::string lastAvatarDiagLog;
     std::string lastNameDiagLog;  // a49: title -> name verdict
     bool avatarRescanPending = false;  // a49: usable-edge rescan
+    bool avatarNameKnown = false;  // b1: see browser adapter
     // a32: navigation / white-screen tracking. pageUsable
     // becomes true once a page-state poll has succeeded; only
     // before that may the watchdog retry navigation or show
@@ -1384,10 +1385,24 @@ struct EmbeddedAdapter::Impl {
             }
         }
         if (!page.museName.empty() &&
-            page.museName != st.museName)
+            page.museName != st.museName) {
             log("connected Muse name: %s (via %s)",
                 page.museName.c_str(),
                 page.museNameSource.c_str());
+            // b1: name known (or changed): rescan and
+            // re-fetch the avatar (see browser adapter).
+            avatarNameKnown = true;
+            if (a->browser_.detectAvatar) {
+                avatarRescanPending = true;
+                avatarFetchedUrl.clear();
+                avatarTriedUrl.clear();
+                avatarAttempts = 0;
+                lastPoll = std::chrono::steady_clock::now() -
+                           std::chrono::seconds(10);
+                log("avatar re-fetch at named stage (early "
+                    "fetch may be the default avatar)");
+            }
+        }
         if (!page.museName.empty()) {
             st.museName = page.museName;
             st.thinking = page.thinking;
@@ -1401,8 +1416,10 @@ struct EmbeddedAdapter::Impl {
                 avatarWantedUrl = page.avatarUrl;
                 avatarWantedSource = page.avatarSource;
                 avatarAttempts = 0;
-                log("avatar candidate via %s (%s); fetching",
+                log("avatar candidate via %s stage=%s (%s); "
+                    "fetching",
                     page.avatarSource.c_str(),
+                    avatarStageLabel(avatarNameKnown),
                     page.avatarDiag.c_str());
             } else if (page.avatarUrl.empty() &&
                        avatarWantedUrl.empty() && !st.avatar) {
@@ -1561,13 +1578,21 @@ struct EmbeddedAdapter::Impl {
                         st.avatar =
                             std::make_shared<const AvatarImage>(
                                 std::move(img));
+                        st.avatarProvisional = !avatarNameKnown;
                         st.avatarSource = avatarWantedSource;
-                        st.avatarDiag = "AVATAR: OK (" +
-                                        avatarWantedSource + ")";
-                        log("avatar fetched via %s (%dx%d); icon "
-                            "updated",
+                        st.avatarDiag =
+                            "AVATAR: OK (" + avatarWantedSource +
+                            ", " +
+                            avatarStageLabel(avatarNameKnown) +
+                            ")";
+                        log("avatar fetched via %s stage=%s "
+                            "(%dx%d); icon updated%s",
                             avatarWantedSource.c_str(),
-                            st.avatar->width, st.avatar->height);
+                            avatarStageLabel(avatarNameKnown),
+                            st.avatar->width, st.avatar->height,
+                            st.avatarProvisional
+                                ? " (provisional, not cached)"
+                                : "");
                     } else {
                         st.avatarDiag =
                             "AVATAR: FETCH FAILED (" + why + ")";
@@ -1659,8 +1684,6 @@ struct EmbeddedAdapter::Impl {
                 }
                 break;
             case AdapterEvent::TalkStopped:
-            case AdapterEvent::MuteOn:
-            case AdapterEvent::MuteOff:
                 break;  // gate enforcement in tick()
         }
         syncCallGateStatus();

@@ -21,11 +21,6 @@
       "type": "boolean"
     },
     {
-      "name": "/actions/muse_voice/in/toggle_mute",
-      "requirement": "optional",
-      "type": "boolean"
-    },
-    {
       "name": "/actions/muse_voice_panel/in/grab_panel",
       "requirement": "suggested",
       "type": "boolean"
@@ -75,7 +70,6 @@
       "/actions/muse_voice": "Muse Voice",
       "/actions/muse_voice/in/push_to_talk": "Push to talk to Muse (hold)",
       "/actions/muse_voice/in/toggle_conversation": "Start / end conversation",
-      "/actions/muse_voice/in/toggle_mute": "Toggle microphone mute",
       "language_tag": "en_us",
       "/actions/muse_voice_panel/in/grab_panel": "Grab panel (hold, point at grip bar)",
       "/actions/muse_voice_panel/in/reset_placement": "Reset panel position to default",
@@ -83,13 +77,12 @@
       "/actions/muse_voice_panel": "Muse Voice (panel)",
       "/actions/muse_voice_panel/in/pointer_click": "Click panel (own laser)",
       "/actions/muse_voice_panel/in/pointer_grip": "Click / grab panel (grip)",
-      "/actions/muse_voice/in/expand_chat_log": "Expand all collapsed chat log entries"
+      "/actions/muse_voice/in/expand_chat_log": "Toggle chat log full text / fold"
     },
     {
       "/actions/muse_voice": "Muse音声",
       "/actions/muse_voice/in/push_to_talk": "Museに話しかける（長押し）",
       "/actions/muse_voice/in/toggle_conversation": "通話の開始／終了",
-      "/actions/muse_voice/in/toggle_mute": "マイクのミュート切り替え",
       "language_tag": "ja_jp",
       "/actions/muse_voice_panel/in/grab_panel": "パネルを掴む（長押し、グリップバーをポイント）",
       "/actions/muse_voice_panel/in/reset_placement": "パネル位置を既定に戻す",
@@ -97,7 +90,7 @@
       "/actions/muse_voice_panel": "Muse音声（パネル操作）",
       "/actions/muse_voice_panel/in/pointer_click": "パネルを押す（独自レーザー）",
       "/actions/muse_voice_panel/in/pointer_grip": "パネルを押す／つかむ（グリップ）",
-      "/actions/muse_voice/in/expand_chat_log": "チャットログの折りたたみを全て全文表示"
+      "/actions/muse_voice/in/expand_chat_log": "チャットログの全文表示／折りたたみ切り替え"
     }
   ]
 }

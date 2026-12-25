@@ -10,8 +10,8 @@ namespace muse_voice {
 
 // a43: no mute button on the wrist panel -- outside talking
 // the mic is always muted (PTT gate), so it was redundant.
-// Mute toggling stays on the controller button and in the
-// settings UI (Call tab).
+// b1: the controller mute operation is gone too; talking
+// (hold / toggle) is the only way the mic opens.
 enum class PanelButton {
     None,
     Talk,
@@ -34,7 +34,6 @@ struct PanelView {
     Status status = Status::Idle;
     bool conversationActive = false;
     bool talkHeld = false;
-    bool muted = false;
     std::string subtitle;
     PanelButton hover = PanelButton::None;  // button under the laser
     bool grabbing = false;  // panel is being dragged by its grip bar

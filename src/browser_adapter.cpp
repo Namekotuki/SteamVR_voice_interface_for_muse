@@ -1516,6 +1516,10 @@ bool avatarFetchDue(const std::string& wantedUrl,
     return secondsSinceLastTry >= avatarRetryDelaySeconds(attempts);
 }
 
+const char* avatarStageLabel(bool nameKnown) {
+    return nameKnown ? "named" : "early";
+}
+
 int avatarRetryDelaySeconds(int attempts) {
     if (attempts <= 0) return 0;
     if (attempts == 1) return 20;
@@ -1554,14 +1558,6 @@ void MuteGate::onEvent(AdapterEvent ev, bool pttMuteMode,
                 desiredKnown = true;
                 desiredMuted = true;
             }
-            break;
-        case AdapterEvent::MuteOn:
-            desiredKnown = true;
-            desiredMuted = true;
-            break;
-        case AdapterEvent::MuteOff:
-            desiredKnown = true;
-            desiredMuted = false;
             break;
         case AdapterEvent::ConversationStopped:
             desiredKnown = false;
@@ -2707,6 +2703,12 @@ void BrowserAdapter::workerMain() {
     std::string lastNameDiagLog;  // a49: title -> name verdict
     bool pageWasUsable = false;   // a49: usable-edge rescan
     bool avatarRescanPending = false;
+    // b1: avatar fetch stage. The first screen (title still
+    // plain "Muse") can show a default avatar; fetching
+    // there and caching it fixed the wrong picture (a49 log
+    // 2026-12-25). Once the name is known (chat page), rescan
+    // and re-fetch even if the candidate URL is unchanged.
+    bool avatarNameKnown = false;
 
     auto applyPageState = [&](const BrowserPageState& page,
                               const std::string& detail) {
@@ -2794,6 +2796,23 @@ void BrowserAdapter::workerMain() {
                         page.museName.c_str(),
                         page.museNameSource.c_str());
             std::fflush(stdout);
+            // b1: name known (or changed to another Muse):
+            // the avatar fetched on the first screen may be
+            // the default one, so rescan and re-fetch now.
+            avatarNameKnown = true;
+            if (cfg_.detectAvatar) {
+                avatarRescanPending = true;
+                avatarFetchedUrl.clear();
+                avatarTriedUrl.clear();
+                avatarAttempts = 0;
+                lastPoll = std::chrono::steady_clock::now() -
+                           std::chrono::seconds(10);
+                logPrintf("[muse-voice][adapter:browser] "
+                            "avatar re-fetch at named stage "
+                            "(early fetch may be the default "
+                            "avatar)\n");
+                std::fflush(stdout);
+            }
         }
         if (!page.museName.empty()) {
             st.museName = page.museName;
@@ -2813,8 +2832,10 @@ void BrowserAdapter::workerMain() {
                 avatarWantedSource = page.avatarSource;
                 avatarAttempts = 0;
                 logPrintf("[muse-voice][adapter:browser] avatar "
-                            "candidate via %s (%s); fetching\n",
+                            "candidate via %s stage=%s (%s); "
+                            "fetching\n",
                             page.avatarSource.c_str(),
+                            avatarStageLabel(avatarNameKnown),
                             page.avatarDiag.c_str());
                 std::fflush(stdout);
             } else if (page.avatarUrl.empty() &&
@@ -2990,13 +3011,21 @@ void BrowserAdapter::workerMain() {
             avatarFetchedUrl = avatarWantedUrl;
             st.avatar = std::make_shared<const AvatarImage>(
                 std::move(img));
+            st.avatarProvisional = !avatarNameKnown;
             st.avatarSource = avatarWantedSource;
             st.avatarDiag = "AVATAR: OK (" + avatarWantedSource +
+                            ", " +
+                            avatarStageLabel(avatarNameKnown) +
                             ")";
             logPrintf("[muse-voice][adapter:browser] avatar "
-                        "fetched via %s (%dx%d); icon updated\n",
+                        "fetched via %s stage=%s (%dx%d); icon "
+                        "updated%s\n",
                         avatarWantedSource.c_str(),
-                        st.avatar->width, st.avatar->height);
+                        avatarStageLabel(avatarNameKnown),
+                        st.avatar->width, st.avatar->height,
+                        st.avatarProvisional
+                            ? " (provisional, not cached)"
+                            : "");
         } else {
             st.avatarDiag = "AVATAR: FETCH FAILED (" + why + ")";
             logPrintf("[muse-voice][adapter:browser] avatar "
@@ -3404,8 +3433,6 @@ void BrowserAdapter::workerMain() {
                     }
                     break;
                 case AdapterEvent::TalkStopped:
-                case AdapterEvent::MuteOn:
-                case AdapterEvent::MuteOff:
                     // Handled by gate enforcement below, which
                     // also covers "call UI not up yet" and clicks
                     // that did not register.

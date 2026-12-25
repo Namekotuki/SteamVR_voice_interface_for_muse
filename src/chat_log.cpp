@@ -553,8 +553,12 @@ std::vector<ChatPopupEntry> chatLogPreviewEntries(Language language,
             {"user", "これはプレビュー用のテスト発言です。",
              now - 10.0, now - 10.0},
             {"muse",
-             "プレビュー表示を確認するためのテスト返答です。"
-             "文字サイズや吹き出しの大きさを確認できます。",
+             "プレビュー表示を確認するための、少し長めの"
+             "テスト返答です。文字サイズや吹き出しの"
+             "大きさに加えて、三行を超えた文章が折り"
+             "たたまれて、下側の矢印で全文表示に切り"
+             "替わる様子も確認できます。全文表示中は"
+             "このように最後まで読めます。",
              now - 5.0, now - 5.0},
         };
     }
@@ -562,9 +566,12 @@ std::vector<ChatPopupEntry> chatLogPreviewEntries(Language language,
         {"user", "This is a test message for the preview.",
          now - 10.0, now - 10.0},
         {"muse",
-         "This is a test reply for checking the preview. "
-         "You can check the text size and the bubble size "
-         "here.",
+         "This is a somewhat longer test reply for "
+         "checking the preview. Besides the text size "
+         "and the bubble size, you can see how text "
+         "past three lines folds away and how the "
+         "arrow underneath switches it to full text, "
+         "so the whole message can be read like this.",
          now - 5.0, now - 5.0},
     };
 }
@@ -589,21 +596,32 @@ bool ChatPopupPanel::hitTestGrabBar(const ChatPopupView& view,
     return grabBarRect(view).contains(x, y);
 }
 
-int ChatLogPopups::expandAllCollapsed(const ChatPopupView& view) {
+int ChatLogPopups::toggleAllCollapsed(const ChatPopupView& view,
+                                      double now) {
     // Layout decides which visible entries are actually
-    // collapsed (wrap past 3 lines); expand exactly those.
+    // expandable (wrap past 3 lines); touch exactly those.
+    // b1 toggle: any collapsed -> expand them all; none
+    // collapsed but some expanded -> fold them all back
+    // (restarting display timers, like the arrow does).
     ChatPopupView v = view;
     v.entries = entries_;
-    int expanded = 0;
+    std::vector<int> collapsed, expandedIdx;
     for (const ChatBubbleLayout& b : chatPopupLayout(v)) {
-        if (b.expandable && !b.expanded &&
-            b.entryIndex >= 0 &&
-            b.entryIndex < (int)entries_.size()) {
-            entries_[b.entryIndex].expanded = true;
-            ++expanded;
-        }
+        if (!b.expandable || b.entryIndex < 0 ||
+            b.entryIndex >= (int)entries_.size())
+            continue;
+        (b.expanded ? expandedIdx : collapsed)
+            .push_back(b.entryIndex);
     }
-    return expanded;
+    if (!collapsed.empty()) {
+        for (int i : collapsed) entries_[i].expanded = true;
+        return (int)collapsed.size();
+    }
+    for (int i : expandedIdx) {
+        entries_[i].expanded = false;
+        entries_[i].updatedAt = now;
+    }
+    return -(int)expandedIdx.size();
 }
 
 bool ChatPopupPanel::render(const ChatPopupView& v) {

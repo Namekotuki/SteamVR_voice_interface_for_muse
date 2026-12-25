@@ -22,7 +22,7 @@ enum class SettingsTab { Call, DisplayInput, ChatLog, Browser, Other };
 // with the desktop settings window, where the Browser tab
 // hosts the embedded WebView2 page itself).
 //
-// The wrist panel is for quick talk/mute actions; everything else
+// The wrist panel is for quick talk actions; everything else
 // (connection, hand, panel size, placement reset, diagnostics) lives in
 // the SteamVR dashboard, opened with the system button, where the
 // user always has laser input focus. That also gives a reliable way
@@ -159,7 +159,7 @@ enum class DashboardButton {
 struct InputDiagnostics {
     bool talkActive = false, talkPressed = false;
     bool toggleActive = false, togglePressed = false;
-    bool muteActive = false, mutePressed = false;
+    bool expandActive = false, expandPressed = false;
     // SteamVR developer setting "Enable global input from overlays".
     bool globalInputKnown = false;
     bool globalInputOn = false;
@@ -181,7 +181,8 @@ struct InputDiagnostics {
         return talkActive == o.talkActive && talkPressed == o.talkPressed &&
                toggleActive == o.toggleActive &&
                togglePressed == o.togglePressed &&
-               muteActive == o.muteActive && mutePressed == o.mutePressed &&
+               expandActive == o.expandActive &&
+               expandPressed == o.expandPressed &&
                globalInputKnown == o.globalInputKnown &&
                globalInputOn == o.globalInputOn &&
                dashboardVisible == o.dashboardVisible &&
@@ -205,7 +206,7 @@ struct DashboardView {
     std::string version = "a0-dev";  // from VERSION file via the shell
     Status status = Status::Idle;
     bool conversationActive = false;
-    bool muted = false;
+    bool talkHeld = false;  // mic gate open (else muted)
     std::string adapter = "embedded";  // browser|embedded (UI choices)
     // Browser adapter status line ("CONNECTED IN CALL", "LOGIN
     // WAIT IN BROWSER", ...); empty when not the active adapter.

@@ -5,13 +5,13 @@ cmake_minimum_required(VERSION 3.20)
 project(steamvr-voice-interface-for-muse VERSION 0.2.2 LANGUAGES CXX)
 
 # Single source of truth for the release label: the VERSION file at the
-# project root (alpha stage: "a" + number, e.g. a1, a2, ...).
+# project root (beta stage since b1: "b" + number; alpha was "a" + number).
 # Bump the number there for each release; it flows into the startup log,
 # --version, and the packaged zip names (tools/package-release.sh).
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MUSE_VOICE_VERSION_LABEL)
 string(STRIP "${MUSE_VOICE_VERSION_LABEL}" MUSE_VOICE_VERSION_LABEL)
-if(NOT MUSE_VOICE_VERSION_LABEL MATCHES "^a[0-9]+$")
-  message(FATAL_ERROR "VERSION must look like a<number> (got '${MUSE_VOICE_VERSION_LABEL}')")
+if(NOT MUSE_VOICE_VERSION_LABEL MATCHES "^[ab][0-9]+$")
+  message(FATAL_ERROR "VERSION must look like a<number> or b<number> (got '${MUSE_VOICE_VERSION_LABEL}')")
 endif()
 message(STATUS "SteamVR Voice Interface for Muse version: ${MUSE_VOICE_VERSION_LABEL}")
 

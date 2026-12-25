@@ -63,7 +63,6 @@ Config defaultConfig() {
     Config c;
     parseHotkey("ctrl+shift+k", c.hotkeys.talk);
     parseHotkey("ctrl+shift+j", c.hotkeys.toggleConversation);
-    parseHotkey("ctrl+shift+m", c.hotkeys.toggleMute);
     return c;
 }
 
@@ -132,7 +131,13 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
                         key.c_str(), val.c_str());
         else if (key == "talk_hotkey") { if (!hotkey(cfg.hotkeys.talk)) return false; }
         else if (key == "toggle_conversation_hotkey") { if (!hotkey(cfg.hotkeys.toggleConversation)) return false; }
-        else if (key == "toggle_mute_hotkey") { if (!hotkey(cfg.hotkeys.toggleMute)) return false; }
+        // b1: the explicit mute operation was removed; an old
+        // toggle_mute_hotkey line is ignored (and dropped on
+        // the next settings save), never a load error.
+        else if (key == "toggle_mute_hotkey")
+            logPrintf("[muse-voice][config] ignoring removed "
+                      "'%s = %s' (b1: no mute operation)\n",
+                      key.c_str(), val.c_str());
         // a8 browser adapter (CDP). Selectors/patterns let a Muse
         // web redesign be fixed in config without recompiling.
         else if (key == "browser_url") cfg.browser.url = val;
@@ -495,7 +500,7 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                           {"desktop_settings_window",
                            cfg.desktopSettingsWindow ? "true" : "false"}},
                          {"input_mode", "button_input_mode",
-                          "own_laser"});
+                          "own_laser", "toggle_mute_hotkey"});
 }
 
 }  // namespace muse_voice

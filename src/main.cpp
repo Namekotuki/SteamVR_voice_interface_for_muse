@@ -102,19 +102,34 @@ struct App {
     // sentences (chatLogPreviewEntries) instead of the live
     // entries, for kChatPositionPreviewSeconds after the
     // last adjustment input and for the whole grab drag.
+    // b1: the preview also stays up for as long as the Chat
+    // Log settings tab is showing (SteamVR dashboard open or
+    // desktop settings window visible), and live entries do
+    // not replace it meanwhile; leaving the tab (or closing
+    // both settings surfaces) returns to the live log. The
+    // long preview entry can be folded/unfolded with its
+    // arrow or the expand button (chatPreviewExpanded).
     // Epoch stamps the preview entries so they stay faded in
     // and still instead of re-sliding every frame.
     double chatPreviewEpoch = -1;
     double chatPreviewUntil = -1;
+    bool chatPreviewExpanded = false;
     void showChatPositionPreview(double now) {
         if (now >= chatPreviewUntil &&
-            !chatPlacement.grabbing())
+            !chatPlacement.grabbing()) {
             chatPreviewEpoch = now;
+            chatPreviewExpanded = false;
+        }
         chatPreviewUntil = now + kChatPositionPreviewSeconds;
     }
-    bool chatPositionPreviewActive(double now) const {
+    bool chatTabPreviewActive() const {
+        return settingsTab == SettingsTab::ChatLog &&
+               (diag.dashboardVisible || desktopWindowVisible);
+    }
+    bool chatPreviewActive(double now) const {
         return chatPlacement.grabbing() ||
-               now < chatPreviewUntil;
+               now < chatPreviewUntil ||
+               chatTabPreviewActive();
     }
     PanelPlacement placement;
     // a48: separated chat-log placement (own offset/grab).
@@ -140,8 +155,15 @@ struct App {
     // a49: a fresh fetch wins, then the saved cache.
     AvatarImagePtr museAvatar() const {
         if (avatarOverride) return avatarOverride;
-        if (adapter && adapter->museAvatar())
+        if (adapter && adapter->museAvatar()) {
+            // b1: a provisional (pre-name, possibly default)
+            // fetch must not replace a previously cached
+            // named-stage avatar on screen.
+            if (adapter->museAvatarProvisional() &&
+                cachedAvatar && cfg.browser.detectAvatar)
+                return cachedAvatar;
             return adapter->museAvatar();
+        }
         if (cfg.browser.detectAvatar) return cachedAvatar;
         return nullptr;
     }
@@ -227,7 +249,6 @@ struct App {
         if (cfg.adapter == name && adapter) return;
         if (adapter) {
             if (state.talkHeld()) adapter->onEvent(AdapterEvent::TalkStopped);
-            if (state.muted()) adapter->onEvent(AdapterEvent::MuteOff);
             if (state.conversationActive())
                 adapter->onEvent(AdapterEvent::ConversationStopped);
         }
@@ -236,11 +257,10 @@ struct App {
         chatPopups.reset();  // a25: fresh baseline, no backlog
         if (state.conversationActive())
             adapter->onEvent(AdapterEvent::ConversationStarted);
-        // Hand the mic gate over as-is: explicit mute wins,
-        // otherwise an open talk gate (held or toggled on)
-        // reopens on the new connection.
-        if (state.muted()) adapter->onEvent(AdapterEvent::MuteOn);
-        else if (state.talkHeld())
+        // Hand the mic gate over as-is: an open talk gate
+        // (held or toggled on) reopens on the new connection;
+        // otherwise it stays muted.
+        if (state.talkHeld())
             adapter->onEvent(AdapterEvent::TalkStarted);
         dirty = true;
         dashDirty = true;
@@ -261,17 +281,13 @@ struct App {
         if (cfg.adapter == "browser" && adapter) {
             if (state.talkHeld())
                 adapter->onEvent(AdapterEvent::TalkStopped);
-            if (state.muted()) adapter->onEvent(AdapterEvent::MuteOff);
             if (state.conversationActive())
                 adapter->onEvent(AdapterEvent::ConversationStopped);
             adapter = makeAdapter(cfg);
             if (state.conversationActive())
                 adapter->onEvent(AdapterEvent::ConversationStarted);
-            // Hand the mic gate over as-is: explicit mute wins,
-            // otherwise an open talk gate (held or toggled on)
-            // reopens on the new connection.
-            if (state.muted()) adapter->onEvent(AdapterEvent::MuteOn);
-            else if (state.talkHeld())
+            // Hand the mic gate over as-is (see setAdapter).
+            if (state.talkHeld())
                 adapter->onEvent(AdapterEvent::TalkStarted);
         }
         dirty = true;
@@ -282,7 +298,6 @@ struct App {
         v.status = state.status();
         v.conversationActive = state.conversationActive();
         v.talkHeld = state.talkHeld();
-        v.muted = state.muted();
         v.language = cfg.language;
         v.talkMode = cfg.talkMode;
         v.museName = museNameDisplay();
@@ -326,7 +341,7 @@ struct App {
         v.version = MUSE_VOICE_VERSION_LABEL;
         v.status = state.status();
         v.conversationActive = state.conversationActive();
-        v.muted = state.muted();
+        v.talkHeld = state.talkHeld();
         v.adapter = cfg.adapter;
         if (adapter) v.browserStatus = adapter->statusLine();
         if (!browserStatusOverride.empty())
@@ -392,16 +407,20 @@ struct App {
     }
     ChatPopupView chatView(double now) const {
         ChatPopupView v;
-        // a49: adjustment preview replaces the live entries
-        // (same test bubbles as the settings preview) and
-        // does not expire mid-adjustment.
-        bool preview = chatPositionPreviewActive(now);
+        // a49/b1: preview replaces the live entries (same
+        // test bubbles as the settings preview) while
+        // adjusting the position or while the Chat Log tab
+        // is showing; live updates do not replace it.
+        bool preview = chatPreviewActive(now);
         v.entries = preview
                         ? chatLogPreviewEntries(
                               cfg.language,
                               chatPreviewEpoch < 0 ? now
                                                    : chatPreviewEpoch)
                         : chatPopups.entries();
+        if (preview && chatPreviewExpanded &&
+            v.entries.size() > 1)
+            v.entries[1].expanded = true;  // long test entry
         v.now = now;
         v.seconds = preview ? 60 : cfg.chatLogSeconds;
         v.language = cfg.language;
@@ -409,7 +428,7 @@ struct App {
         v.keepExpanded = cfg.chatLogKeepExpanded;
         v.fontSize = cfg.chatLogFontSize;  // a43
         v.popupSize = cfg.chatLogPopupSize;  // a44
-        v.hoverEntry = preview ? -1 : chatHoverEntry;
+        v.hoverEntry = chatHoverEntry;
         // a48: separated-log extras.
         v.showGrabBar = !cfg.chatLogDocked &&
                         cfg.chatLogFollowTarget != "hmd";
@@ -563,7 +582,7 @@ int runPreview(const std::string& path, const std::string& stateName,
                 return 1;
         } else {
             app.diag.talkActive = app.diag.toggleActive =
-                app.diag.muteActive = true;
+                app.diag.expandActive = true;
             app.diag.globalInputKnown = true;
             app.diag.globalInputOn = false;
             app.diag.dashboardVisible = true;
@@ -621,7 +640,11 @@ int runPreview(const std::string& path, const std::string& stateName,
     else if (stateName == "speaking") {
         app.dispatch(UiEvent::ToggleConversation);
         app.dispatch(UiEvent::AdapterSpeakingStarted);
-    } else if (stateName == "muted") app.dispatch(UiEvent::ToggleMute);
+    } else if (stateName == "in-call" || stateName == "muted") {
+        // b1: no mute operation; the muted look is simply
+        // in-call with the talk gate closed.
+        app.dispatch(UiEvent::ToggleConversation);
+    }
     else if (stateName == "grabbing") {
         app.placement.beginGrab(Transform::identity(),
                                 Transform::identity());
@@ -669,7 +692,6 @@ int runBrowserTest(const Config& cfg) {
     const AdapterEvent seq[] = {AdapterEvent::ConversationStarted,
                                 AdapterEvent::TalkStarted,
                                 AdapterEvent::TalkStopped,
-                                AdapterEvent::MuteOff,
                                 AdapterEvent::ConversationStopped};
     for (AdapterEvent ev : seq) {
         logPrintf("[muse-voice][browser-test] -> %s\n", toString(ev));
@@ -688,8 +710,7 @@ int runDemo() {
     logPrintf("[muse-voice] %s %s\n", appName(), MUSE_VOICE_VERSION_LABEL);
     logPrintf("[muse-voice] headless demo: simulated button sequence\n");
     const UiEvent seq[] = {UiEvent::ToggleConversation, UiEvent::TalkPressed,
-                           UiEvent::TalkReleased,       UiEvent::ToggleMute,
-                           UiEvent::ToggleMute,         UiEvent::TalkPressed,
+                           UiEvent::TalkReleased,       UiEvent::TalkPressed,
                            UiEvent::TalkReleased,       UiEvent::ToggleConversation};
     for (UiEvent ev : seq) {
         app.dispatch(ev);
@@ -973,7 +994,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     vr::VRActionSetHandle_t panelActionSet = vr::k_ulInvalidActionSetHandle;
     vr::VRActionHandle_t actTalk = vr::k_ulInvalidActionHandle;
     vr::VRActionHandle_t actToggle = vr::k_ulInvalidActionHandle;
-    vr::VRActionHandle_t actMute = vr::k_ulInvalidActionHandle;
     vr::VRActionHandle_t actGrab = vr::k_ulInvalidActionHandle;
     vr::VRActionHandle_t actReset = vr::k_ulInvalidActionHandle;
     vr::VRActionHandle_t actDistance = vr::k_ulInvalidActionHandle;
@@ -1001,8 +1021,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                        &actTalk);
         vr::VRInput()->GetActionHandle("/actions/muse_voice/in/toggle_conversation",
                                        &actToggle);
-        vr::VRInput()->GetActionHandle("/actions/muse_voice/in/toggle_mute",
-                                       &actMute);
         vr::VRInput()->GetActionHandle("/actions/muse_voice_panel/in/grab_panel",
                                        &actGrab);
         vr::VRInput()->GetActionHandle("/actions/muse_voice_panel/in/reset_placement",
@@ -1766,9 +1784,20 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             beginChatGrab(pointerDevice);
             return;
         }
-        // a49: preview bubbles are not live entries; their
-        // arrows (none, they are short) must not toggle one.
-        if (app.chatPositionPreviewActive(nowSec)) return;
+        // b1: preview bubbles are not live entries; their
+        // arrow folds/unfolds the long preview entry itself.
+        if (app.chatPreviewActive(nowSec)) {
+            if (ChatPopupPanel::hitTestArrow(cv, x, y) >= 0) {
+                app.chatPreviewExpanded =
+                    !app.chatPreviewExpanded;
+                logPrintf("[muse-voice] chat log preview %s\n",
+                          app.chatPreviewExpanded
+                              ? "expanded to full text"
+                              : "collapsed to 3 lines");
+                chatForceRedraw = true;
+            }
+            return;
+        }
         int hit = ChatPopupPanel::hitTestArrow(cv, x, y);
         if (hit >= 0 &&
             app.chatPopups.toggleExpanded((size_t)hit, nowSec)) {
@@ -2994,24 +3023,40 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             app.diag.toggleActive = act;
             app.diag.togglePressed = s;
             if (s && ch) app.dispatch(UiEvent::ToggleConversation);
-            readDigital(actMute, s, ch, &act, "toggle_mute");
-            app.diag.muteActive = act;
-            app.diag.mutePressed = s;
-            if (s && ch) app.dispatch(UiEvent::ToggleMute);
             // a48: controller-button full text for every
             // collapsed chat entry (the way to expand while
             // HMD-following, where arrows cannot be clicked).
-            readDigital(actExpandChat, s, ch, nullptr,
+            // b1: pressing again folds them all back; while
+            // the preview is up it folds/unfolds the preview.
+            readDigital(actExpandChat, s, ch, &act,
                         "expand_chat_log");
+            app.diag.expandActive = act;
+            app.diag.expandPressed = s;
             if (s && ch && app.cfg.chatLogExpandButton) {
                 double nowSec = std::chrono::duration<double>(
                                     now - appStart)
                                     .count();
-                int expanded = app.chatPopups.expandAllCollapsed(
-                    app.chatView(nowSec));
-                logPrintf("[muse-voice] chat log expand-all: "
-                            "%d entr%s expanded\n",
-                            expanded, expanded == 1 ? "y" : "ies");
+                if (app.chatPreviewActive(nowSec)) {
+                    app.chatPreviewExpanded =
+                        !app.chatPreviewExpanded;
+                    logPrintf("[muse-voice] chat log preview "
+                              "%s\n",
+                              app.chatPreviewExpanded
+                                  ? "expanded to full text"
+                                  : "collapsed to 3 lines");
+                } else {
+                    int toggled =
+                        app.chatPopups.toggleAllCollapsed(
+                            app.chatView(nowSec), nowSec);
+                    logPrintf("[muse-voice] chat log %s: %d "
+                              "entr%s\n",
+                              toggled >= 0 ? "expand-all"
+                                           : "collapse-all",
+                              toggled >= 0 ? toggled : -toggled,
+                              (toggled == 1 || toggled == -1)
+                                  ? "y"
+                                  : "ies");
+                }
                 chatForceRedraw = true;
             }
             if (app.diag != diagBefore) app.dashDirty = true;
@@ -3080,8 +3125,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                app.diag.talkActive);
                     dumpAction("toggle_conversation", actToggle,
                                app.diag.toggleActive);
-                    dumpAction("toggle_mute", actMute,
-                               app.diag.muteActive);
+                    dumpAction("expand_chat_log", actExpandChat,
+                               app.diag.expandActive);
                 }
             }
             // Grab / panel click: pointer click = trigger OR
@@ -3277,12 +3322,17 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             AvatarImagePtr avatar = app.museAvatar();
             // a49: persist a freshly fetched avatar (not the
             // cache itself, not a preview override) so the
-            // next start shows it immediately.
+            // next start shows it immediately. b1: only a
+            // named-stage fetch is cached; a provisional
+            // early fetch may be the default avatar and must
+            // not overwrite the cache (the named re-fetch
+            // that follows does).
             if (avatar && avatar != lastSavedAvatar &&
                 avatar != app.cachedAvatar &&
                 avatar != app.avatarOverride &&
                 app.adapter &&
                 app.adapter->museAvatar() == avatar &&
+                !app.adapter->museAvatarProvisional() &&
                 !app.avatarCacheFile.empty()) {
                 lastSavedAvatar = avatar;
                 if (saveAvatarCache(app.avatarCacheFile,
@@ -3337,17 +3387,22 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             double nowSec =
                 std::chrono::duration<double>(now - appStart).count();
             bool chatChanged = app.updateChatPopups(nowSec);
-            // a49: adjustment preview start/end swaps the
-            // strip content; force a redraw on the edge, and
-            // keep a long grab drag's preview from ageing out.
+            // a49/b1: preview start/end swaps the strip
+            // content; force a redraw on the edge, and keep
+            // a long preview (grab drag, or the Chat Log tab
+            // left open) from ageing out.
             static bool chatPreviewWasActive = false;
             bool chatPreviewActive =
-                app.chatPositionPreviewActive(nowSec);
+                app.chatPreviewActive(nowSec);
             if (chatPreviewActive != chatPreviewWasActive) {
                 chatPreviewWasActive = chatPreviewActive;
+                if (chatPreviewActive) {
+                    app.chatPreviewEpoch = nowSec;
+                    app.chatPreviewExpanded = false;
+                }
                 chatChanged = true;
             }
-            if (app.chatPlacement.grabbing() &&
+            if (chatPreviewActive &&
                 nowSec - app.chatPreviewEpoch > 30.0) {
                 app.chatPreviewEpoch = nowSec;
                 chatChanged = true;
@@ -3363,9 +3418,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // panel's visibility and stays up while enabled
             // (grab bar / avatar column / positioning), even
             // between entries. Docked keeps the old rule.
-            // a49: the adjustment preview shows even with
-            // the log itself off (it is a temporary
-            // positioning aid), docked still needs the panel.
+            // a49/b1: the preview shows even with the log
+            // itself off (it is a positioning/settings aid),
+            // docked still needs the panel.
             bool wantChat =
                 chatOverlay != vr::k_ulOverlayHandleInvalid &&
                 (app.cfg.chatLogDocked
@@ -3589,7 +3644,7 @@ int main(int argc, char** argv) {
                 "                 [--check-update]  (GitHub release check;\n"
                 "                                    needs update_repo)\n"
                 "                 [--preview out.png [--state "
-                "idle|listening|speaking|muted|grabbing|hmd|hmd-call|hmd-input|chatlog|"
+                "idle|listening|speaking|in-call|grabbing|hmd|hmd-call|hmd-input|chatlog|"
                 "chatlog-expanded|dashboard|dashboard-call|"
                 "dashboard-call-browser|dashboard-display-input|"
                 "dashboard-display-input-hmd|dashboard-chatlog|dashboard-chatlog-separated|"

@@ -91,8 +91,9 @@ chat_log_popup_size = medium
 chat_log_docked = true
 chat_log_follow = left
 chat_log_show_avatar = false
-# a48: controller button that expands every collapsed chat
-# entry to full text (SteamVR Input action expand_chat_log;
+# a48/b1: controller button that toggles every collapsed
+# chat entry between full text and folded (SteamVR Input
+# action expand_chat_log;
 # default: Frame left dpad-right, Touch/Knuckles right stick
 # click; rebindable). false disables it.
 chat_log_expand_button = true
@@ -132,7 +133,13 @@ browser_detect_name = true
 # (20s/60s/120s) instead of giving up, and a fetched avatar /
 # detected name is reflected on the panel, settings UI,
 # dashboard tab icon and separated chat log.
-# a49: the page is rescanned for the avatar as soon as it
+# a49/b1: the page is rescanned for the avatar as soon as it
+# is usable, and again once the connected Muse's name is
+# known (chat page): an avatar fetched on the first screen
+# may be the default one, so that early fetch is provisional
+# and never written to the avatar cache; the named-stage
+# re-fetch is what gets cached. The log shows the stage
+# (stage=early / stage=named).
 # becomes usable (and after sign-in), and a fetched avatar
 # is saved as avatar-cache.rgba in the per-user data folder
 # (%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\ on Windows)
@@ -195,7 +202,7 @@ browser_relaunch_cooldown_seconds = 20
 browser_ptt_mode = mute
 # a13: in PTT mode a freshly opened call starts muted, and the
 # app keeps enforcing the desired mic state (muted unless
-# talking; a23: explicit unmute alone no longer opens it).
+# talking).
 # Set false to enter calls open.
 browser_start_muted = true
 # Page-state probe cadence (a9). While the sign-in form is shown the
