@@ -26,8 +26,24 @@ BrowserKind parseBrowserKind(const std::string& s) {
     if (v == "chromium") return BrowserKind::Chromium;
     if (v == "chrome") return BrowserKind::Chrome;
     if (v == "edge") return BrowserKind::Edge;
+    if (v == "firefox") return BrowserKind::Firefox;
     if (v == "custom") return BrowserKind::Custom;
     return BrowserKind::Auto;  // "auto" and anything unknown
+}
+
+bool browserKindSupported(BrowserKind kind) {
+    return kind != BrowserKind::Firefox;
+}
+
+std::string normalizeBrowserKind(const std::string& kind,
+                                 bool windows) {
+    std::string v;
+    for (unsigned char c : kind) v += (char)std::tolower(c);
+    if (windows && v == "chromium") return "auto";
+    if (v == "auto" || v == "chromium" || v == "chrome" ||
+        v == "edge" || v == "firefox" || v == "custom")
+        return v;
+    return "auto";
 }
 
 std::string toString(BrowserKind kind) {
@@ -35,6 +51,7 @@ std::string toString(BrowserKind kind) {
         case BrowserKind::Chromium: return "chromium";
         case BrowserKind::Chrome: return "chrome";
         case BrowserKind::Edge: return "edge";
+        case BrowserKind::Firefox: return "firefox";
         case BrowserKind::Custom: return "custom";
         case BrowserKind::Auto: break;
     }
@@ -57,6 +74,8 @@ BrowserKind inferBrowserKind(const std::string& executablePath) {
         return BrowserKind::Edge;
     if (name.find("chromium") != std::string::npos)
         return BrowserKind::Chromium;
+    if (name.find("firefox") != std::string::npos)
+        return BrowserKind::Firefox;
     if (name.find("chrome") != std::string::npos)
         return BrowserKind::Chrome;
     return BrowserKind::Custom;
@@ -66,8 +85,10 @@ std::vector<BrowserKind> browserKindPriority(bool windows) {
     if (windows) {
         // Edge ships with Windows and a8/a9 users already signed in
         // to the dedicated Edge profile; do not throw that away.
-        return {BrowserKind::Edge, BrowserKind::Chrome,
-                BrowserKind::Chromium};
+        // a47: Chromium is no longer offered on Windows
+        // (Firefox takes its slot in the UI, unsupported for
+        // now), so auto never resolves to it either.
+        return {BrowserKind::Edge, BrowserKind::Chrome};
     }
     // Linux / SteamOS: Chromium is the system browser on the Steam
     // Frame standalone, so it is the primary target there.
@@ -89,6 +110,7 @@ int browserDebugPort(const BrowserConfig& cfg, BrowserKind resolved) {
         case BrowserKind::Edge: offset = 0; break;      // a8/a9 port
         case BrowserKind::Chrome: offset = 1; break;
         case BrowserKind::Chromium: offset = 2; break;
+        case BrowserKind::Firefox: offset = 4; break;
         case BrowserKind::Custom:
         case BrowserKind::Auto: break;
     }
@@ -135,6 +157,14 @@ std::vector<fs::path> candidatesFor(BrowserKind kind) {
             envPath("LOCALAPPDATA",
                     "Google\\Chrome\\Application\\chrome.exe");
             break;
+        case BrowserKind::Firefox:
+            envPath("ProgramFiles",
+                    "Mozilla Firefox\\firefox.exe");
+            envPath("ProgramFiles(x86)",
+                    "Mozilla Firefox\\firefox.exe");
+            envPath("LOCALAPPDATA",
+                    "Mozilla Firefox\\firefox.exe");
+            break;
         case BrowserKind::Chromium:
             envPath("LOCALAPPDATA", "Chromium\\Application\\chrome.exe");
             envPath("ProgramFiles", "Chromium\\Application\\chrome.exe");
@@ -155,6 +185,9 @@ std::vector<fs::path> candidatesFor(BrowserKind kind) {
             break;
         case BrowserKind::Edge:
             names = {"microsoft-edge", "microsoft-edge-stable"};
+            break;
+        case BrowserKind::Firefox:
+            names = {"firefox", "firefox-esr"};
             break;
         default:
             break;
@@ -215,7 +248,15 @@ int browserRecoveryDebugPort(const ResolvedBrowser& browser) {
 
 ResolvedBrowser resolveBrowser(const BrowserConfig& cfg) {
     ResolvedBrowser r;
-    BrowserKind wanted = parseBrowserKind(cfg.kind);
+    // a47: a leftover Windows "chromium" config falls back
+    // to auto (see normalizeBrowserKind).
+#ifdef _WIN32
+    BrowserKind wanted =
+        parseBrowserKind(normalizeBrowserKind(cfg.kind, true));
+#else
+    BrowserKind wanted =
+        parseBrowserKind(normalizeBrowserKind(cfg.kind, false));
+#endif
     std::string explicitExe =
         !cfg.executable.empty() ? cfg.executable : cfg.browserPath;
     if (explicitExe.empty()) {
@@ -301,6 +342,11 @@ std::vector<std::string> browserLaunchArgs(
 bool launchBrowserProcess(const BrowserConfig& cfg,
                           const ResolvedBrowser& browser,
                           std::string& error) {
+    if (!browserKindSupported(browser.kind)) {
+        // a47: never launch Firefox with Chromium/CDP flags.
+        error = "FIREFOX NOT SUPPORTED YET";
+        return false;
+    }
     if (!browser.found()) {
         error = browserKindLabel(browser.kind) + " NOT FOUND";
         return false;

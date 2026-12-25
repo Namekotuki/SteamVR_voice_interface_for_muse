@@ -51,11 +51,13 @@ namespace muse_voice {
 
 struct BrowserConfig {
     std::string url = "https://muse.ai";
-    // a10: which Chromium-family browser to use.
-    // "auto" (platform priority: Windows Edge>Chrome>Chromium so the
-    // signed-in a8/a9 Edge profile carries over; Linux/SteamOS
+    // a10/a47: which browser to use. "auto" (platform
+    // priority: Windows Edge>Chrome so the signed-in a8/a9
+    // Edge profile carries over; Linux/SteamOS
     // Chromium>Chrome>Edge for the Steam Frame standalone),
-    // or "chromium" | "chrome" | "edge" to pin one.
+    // or "firefox" (Windows, not supported yet) | "chrome" |
+    // "edge" | "chromium" (Linux/SteamOS) to pin one. See
+    // browser_launch.hpp.
     std::string kind = "auto";
     // Explicit executable path (any Chromium-family build). Wins
     // over kind-based detection; kind then only selects the
@@ -252,6 +254,10 @@ struct BrowserPageState {
     // first) and where they came from ("selector"|"dom"|"").
     std::vector<ChatMessage> chatMessages;
     std::string chatSource;
+    // a46: role breakdown from the probe, counts + which
+    // signals fired ("roles u=2 m=3 ?=1 [geometry:2,...]").
+    // No message text.
+    std::string chatRoleDiag;
     // a38: page-side audio output diagnostics (media elements /
     // AudioContexts: muted, volume, paused, state), so "the
     // Muse's voice is not audible" can be told apart from the
@@ -338,6 +344,13 @@ struct CallGate {
     // flip after it landed-but-not-yet-visible still guards.
     bool lastDispatchedKnown = false;
     bool lastDispatchedInCall = false;
+    // a47: once inCall=1 has been observed after a start
+    // click was dispatched for this request, never click
+    // start again for it -- a later poll flickering back to
+    // inCall=0 (call UI transition) used to re-click the
+    // start control. Cleared by the next want().
+    bool startObservedInCall = false;
+    int startObservedPollsLeft = 0;  // inCall=0 readings tolerated
     void want(bool inCall);
     void noteDispatched(bool inCall);
     // The dispatched click found no button: nothing will land.

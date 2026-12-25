@@ -1331,7 +1331,10 @@ struct EmbeddedAdapter::Impl {
                       " MSG (" +
                       (page.chatSource.empty() ? "dom"
                                                : page.chatSource) +
-                      ")";
+                      ")" +
+                      (page.chatRoleDiag.empty()
+                           ? ""
+                           : " " + page.chatRoleDiag);
         if (st.chatDiag != lastChatDiagLog) {
             lastChatDiagLog = st.chatDiag;
             log("%s", st.chatDiag.c_str());

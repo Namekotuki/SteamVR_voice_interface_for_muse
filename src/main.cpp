@@ -33,7 +33,6 @@
 #include "muse_voice/embedded_adapter.hpp"
 #include "muse_voice/config.hpp"
 #include "muse_voice/dashboard.hpp"
-#include "muse_voice/legacy_input.hpp"
 #include "muse_voice/naming.hpp"
 #include "muse_voice/panel.hpp"
 #include "muse_voice/placement.hpp"
@@ -102,11 +101,12 @@ struct App {
     InputDiagnostics diag;
     bool panelTalkHeld = false;
     bool wristVisible = true;
-    std::string runningInputMode = "actionset";  // mode this process uses
+    bool quitRequested = false;  // a47: tray Exit
     bool autoLaunch = false;
     std::string browserStatusOverride;  // preview rendering only
     std::string museNameOverride;       // preview rendering only
     AvatarImagePtr avatarOverride;      // preview rendering only
+    bool previewWindowsKinds = false;   // preview rendering only
     // a24: connected Muse's avatar (fetched by the adapter from
     // the web page); null = generic mark in the top-left icon.
     AvatarImagePtr museAvatar() const {
@@ -265,7 +265,6 @@ struct App {
         v.chatLogKeepExpanded = cfg.chatLogKeepExpanded;
         v.chatLogFontSize = cfg.chatLogFontSize;  // a43
         v.chatLogPopupSize = cfg.chatLogPopupSize;  // a44
-        v.ownLaser = cfg.ownLaser;  // a40
         v.laserPitchDegrees = cfg.laserPitchDegrees;  // a41
         v.laserYawDegrees = cfg.laserYawDegrees;
         if (adapter) v.chatDiag = adapter->chatDiag();
@@ -282,6 +281,7 @@ struct App {
         v.browserLoginWait =
             v.browserStatus.find("LOGIN WAIT") != std::string::npos;
         v.browserKind = cfg.browser.kind;
+        if (previewWindowsKinds) v.windowsBrowserKinds = true;
         if (adapter) v.browserDetail = adapter->detailLine();
         // a24: surface avatar-fetch diagnostics in the settings
         // UI when there is no more urgent detail line, so a
@@ -299,10 +299,10 @@ struct App {
         }
         if (!browserStatusOverride.empty() &&
             v.browserRunning.empty())
-            v.browserRunning = "EDGE";  // preview rendering only
-        v.inputMode = cfg.inputMode;
-        v.inputRestartNeeded = (cfg.inputMode != runningInputMode);
-        v.hand = cfg.hand;
+            v.browserRunning =
+                cfg.browser.kind == "firefox" ? "FIREFOX" : "EDGE";
+        v.followTarget = cfg.followTarget;  // a47
+        v.panelOffset = placement.offset();  // a47
         v.panelWidthMeters = cfg.panelWidthMeters;
         v.wristPanelVisible = wristVisible;
         v.autoLaunch = autoLaunch;
@@ -441,20 +441,34 @@ int runPreview(const std::string& path, const std::string& stateName,
                     path.c_str(), stateName.c_str());
         return 0;
     }
-    // a42: dashboard-<tab> previews each settings tab.
+    // a42/a47: dashboard-<tab> previews each settings tab.
+    // Extra variants: dashboard-call-browser (external
+    // browser kind row, Firefox on Windows) and
+    // dashboard-display-input-hmd (HMD follow + note).
     SettingsTab previewTab = SettingsTab::Call;
+    bool previewBrowserKind = false;
+    bool previewHmd = false;
     bool dashboardPreview = stateName == "dashboard" ||
                             stateName == "dashboard-thumb";
     if (stateName.rfind("dashboard-", 0) == 0 &&
         stateName != "dashboard-thumb") {
         std::string suffix = stateName.substr(10);
         dashboardPreview = true;
-        if (suffix == "display") previewTab = SettingsTab::Display;
-        else if (suffix == "input") previewTab = SettingsTab::Input;
+        if (suffix == "display-input" || suffix == "display" ||
+            suffix == "input")
+            previewTab = SettingsTab::DisplayInput;
+        else if (suffix == "display-input-hmd") {
+            previewTab = SettingsTab::DisplayInput;
+            previewHmd = true;
+        } else if (suffix == "chatlog")
+            previewTab = SettingsTab::ChatLog;
         else if (suffix == "browser")
             previewTab = SettingsTab::Browser;
         else if (suffix == "other") previewTab = SettingsTab::Other;
-        else if (suffix != "call") dashboardPreview = false;
+        else if (suffix == "call-browser") {
+            previewTab = SettingsTab::Call;
+            previewBrowserKind = true;
+        } else if (suffix != "call") dashboardPreview = false;
     }
     if (dashboardPreview) {
         if (stateName == "dashboard-thumb") {
@@ -472,15 +486,25 @@ int runPreview(const std::string& path, const std::string& stateName,
             app.diag.globalInputOn = false;
             app.diag.dashboardVisible = true;
             app.diag.lastEvent = "PUSH_TO_TALK PRESSED";
-            app.diag.rawPressed = "L:- R:-";
             app.diag.inputAvailable = true;
             app.diag.leftDevice = 3;
             app.diag.rightDevice = 4;
             app.diag.scenePid = 1234;
             app.diag.lastEventAgeSec = 12;
-            app.cfg.adapter = "embedded";  // a14 preview
+            app.cfg.adapter = previewBrowserKind ? "browser"
+                                                 : "embedded";
+            if (previewBrowserKind) {
+                app.cfg.browser.kind = "firefox";
+                app.previewWindowsKinds = true;
+                app.browserStatusOverride =
+                    "ERROR: FIREFOX NOT SUPPORTED YET";
+            }
+            if (previewHmd) app.cfg.followTarget = "hmd";
+            app.placement = PanelPlacement(
+                defaultFollowOffset(app.cfg, app.cfg.followTarget));
             // Generic name in the preview image (a19).
-            app.browserStatusOverride = "CONNECTED - READY";
+            if (app.browserStatusOverride.empty())
+                app.browserStatusOverride = "CONNECTED - READY";
             app.cfg.chatLogEnabled = true;
             app.cfg.chatLogSeconds = 8;
             app.settingsTab = previewTab;  // a42
@@ -771,27 +795,16 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             app.updater.checkAsync();
     }
 
-    // Input mode first: it decides which app manifest to register.
-    // a6: the vrmanifest's action_manifest_path tells SteamVR this is
-    // a SteamVR-Input app even before SetActionManifestPath is called
-    // (Valve wiki, "Action manifest"), and legacy state is not sent
-    // to action-manifest apps. a5 registered the manifest WITH
-    // action_manifest_path in legacy mode too, so SteamVR kept
-    // treating the app as an input app and the legacy lane stayed
-    // focus-gated. Legacy mode therefore registers the -legacy
-    // manifest (same app key, no action_manifest_path), which
-    // also overwrites the a1-a5 registration.
-    const bool legacyMode = (app.cfg.inputMode == "legacy");
-    app.runningInputMode = legacyMode ? "legacy" : "actionset";
-    app.diag.legacyMode = legacyMode;
-    logPrintf("[muse-voice] button input mode: %s\n",
-                app.runningInputMode.c_str());
+    // a47: SteamVR Input actions only (legacy polling was
+    // removed, along with its manifest variant).
+    logPrintf("[muse-voice] button input: SteamVR Input "
+                "actions\n");
 
     // Register app manifest (lets SteamVR show bindings when app
     // is off). a20 changed the app_key, so bindings/auto-launch
     // from a19 and earlier do not carry over (one-time reset).
     std::string vrmanifest =
-        findAsset(exeDir, manifestRelPath(legacyMode));
+        findAsset(exeDir, manifestRelPath());
     if (!vrmanifest.empty() && vr::VRApplications()) {
         auto e = vr::VRApplications()->AddApplicationManifest(
             vrmanifest.c_str(), false);
@@ -858,16 +871,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // (which needed the developer setting and stole bound buttons).
     // What actually gated input on the laser in a1-a5 was the wrist
     // panel's MakeOverlaysInteractiveIfVisible flag (see below), not
-    // the priority. Legacy polling remains available, but note the
-    // legacy lane only carries the controller profile's
-    // legacy_binding mapping, which for frame_controller may not
-    // include bumper/dpad at all.
+    // the priority. a47: this is the only button-input mode.
     std::string actions = findAsset(exeDir, "assets/input/actions.json");
-    if (legacyMode) {
-        logPrintf("[muse-voice] legacy polling: action manifest not set, "
-                    "buttons are read without consuming them (game "
-                    "keeps its buttons).\n");
-    } else if (!actions.empty() && vr::VRInput()) {
+    if (!actions.empty() && vr::VRInput()) {
         auto e = vr::VRInput()->SetActionManifestPath(actions.c_str());
         logPrintf("[muse-voice] SetActionManifestPath(%s) -> %d\n",
                     actions.c_str(), (int)e);
@@ -896,21 +902,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         logPrintf("[muse-voice] WARNING: actions.json not found; controller "
                     "buttons disabled, panel clicks still work.\n");
     }
-    // Overlay-global priority is gated by a SteamVR developer setting
-    // ("Enable global input from overlays (Experimental)" /
-    // globalActionSetPriority). openvr.h is explicit: "This system
-    // must be enabled by the ... setting in the developer section of
-    // SteamVR settings." With it OFF, SteamVR ignores the global
-    // priority band entirely and an overlay app only receives
-    // SteamVR Input while it has input focus (laser intersecting the
-    // panel) -- exactly the a2/a3 report that buttons only work
-    // while pointing at the panel, despite the global priority.
-    // There is no app-side way around that gate; the setting itself
-    // must be ON. a4 therefore (1) re-reads it periodically so the
-    // dashboard diagnostics always show the live state, and (2)
-    // offers an explicit "ENABLE GLOBAL INPUT" button in the
-    // dashboard that writes the setting via IVRSettings::SetBool.
-    // Nothing is changed unless the user taps that button.
+    // a47: global overlay input is fixed off from this
+    // app's side: the setting is only read (so an ON state
+    // can be noted in the log), never written. The action
+    // sets run at normal / priority-100 bands, which do not
+    // need the overlay-global developer setting.
     auto refreshGlobalInput = [&](bool logAlways) {
         if (!vr::VRSettings()) return;
         vr::EVRSettingsError serr = vr::VRSettingsError_None;
@@ -934,8 +930,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             "[muse-voice] NOTE: SteamVR global overlay input is ON. a6 "
             "does not need it (normal-priority actions); leaving it "
             "ON can take bound buttons away from the game in apps "
-            "that use the overlay-global priority band. You can "
-            "turn it OFF from the Muse dashboard tab.\n");
+            "that use the overlay-global priority band. This app "
+            "never changes the setting; turn it OFF in SteamVR "
+            "settings if you do not need it.\n");
 
     vr::VROverlayHandle_t overlay = vr::k_ulOverlayHandleInvalid;
     auto oerr = vr::VROverlay()->CreateOverlay(
@@ -957,9 +954,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // treated the wrist panel as the input-focus surface and only
     // delivered controller buttons (action sets AND legacy state)
     // while the laser intersected the panel -- the a1-a5 report.
-    // It is now requested only while the pointer ray actually aims
-    // at the panel (see the main loop), so buttons and the game are
-    // untouched the rest of the time.
+    // a47: it is never requested at all -- the app's own
+    // laser pointer (always on) handles panel clicks, so
+    // buttons and the game are untouched.
     vr::VROverlay()->SetOverlayFlag(
         overlay, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible,
         false);
@@ -1230,10 +1227,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             vr::VROverlay()->SetOverlayWidthInMeters(cursorOverlay,
                                                      0.016f);
         }
-        logPrintf("[muse-voice] own laser pointer: %s "
-                    "(own_laser in config / settings footer) "
-                    "angle pitch=%+.0f yaw=%+.0f\n",
-                    app.cfg.ownLaser ? "ON" : "OFF (SteamVR laser)",
+        logPrintf("[muse-voice] own laser pointer: always ON "
+                    "(a47) angle pitch=%+.0f yaw=%+.0f\n",
                     (double)app.cfg.laserPitchDegrees,
                     (double)app.cfg.laserYawDegrees);
     }
@@ -1300,7 +1295,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         app.autoLaunch =
             vr::VRApplications()->GetApplicationAutoLaunch(steamVrAppKey());
 
-    // Mutable: the dashboard can switch the wrist hand live.
+    // Mutable: the dashboard can switch the follow target
+    // live (a47: left / right controller or HMD). `role` is
+    // the followed hand (last hand while following the HMD);
+    // the pointer is always the other hand.
     vr::ETrackedControllerRole role =
         (app.cfg.hand == "right") ? vr::TrackedControllerRole_RightHand
                                   : vr::TrackedControllerRole_LeftHand;
@@ -1311,8 +1309,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     vr::TrackedDeviceIndex_t pointerDevice =
         vr::k_unTrackedDeviceIndexInvalid;
     bool prevTalk = false;
-    bool prevLegacyToggle = false, prevLegacyMute = false;
-    bool prevLegacyReset = false, prevLegacyGrab = false;
     auto appStart = std::chrono::steady_clock::now();
     auto lastInputEventAt = appStart;
     bool haveInputEvent = false;
@@ -1327,28 +1323,28 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     auto lastDashUpload = lastUpload;
     constexpr auto kMinUploadInterval = std::chrono::milliseconds(33);
 
-    // Panel always follows the wrist; grabbing adjusts its offset
-    // relative to the controller. Start from the saved offset if any.
-    app.placement = PanelPlacement(defaultWristOffset(app.cfg));
-    if (app.cfg.hasSavedOffset) {
+    // Panel follows the configured target (hand or HMD);
+    // grabbing / position rows adjust its offset relative to
+    // that target. Start from the saved offset if any (hand
+    // and HMD offsets are stored separately, a47).
+    app.placement = PanelPlacement(
+        defaultFollowOffset(app.cfg, app.cfg.followTarget));
+    if (app.cfg.followTarget == "hmd" && app.cfg.hasSavedHmdOffset) {
+        app.placement.setOffset(app.cfg.savedHmdOffset);
+        logPrintf("[muse-voice] restored saved HMD offset\n");
+    } else if (app.cfg.followTarget != "hmd" &&
+               app.cfg.hasSavedOffset) {
         app.placement.setOffset(app.cfg.savedOffset);
         logPrintf("[muse-voice] restored saved wrist offset\n");
     }
+    logPrintf("[muse-voice] overlay window follows: %s\n",
+                app.cfg.followTarget.c_str());
     app.dirty = true;  // view may differ now placement is known
     Transform lastWristPose;  // for endGrab if the pose drops out
     bool haveWristPose = false;
     bool placementDirty = true;  // (re)apply transform to the overlay
-    bool laserInteractive = false;  // laser-mouse mode requested (a6)
-    bool chatLaserInteractive = false;  // a26: same gating, chat strip
-    // a31: temporal latches + SteamVR's own laser-inside
-    // report (mouse events). The computed ray alone flickered
-    // the laser off while the user was still aiming (panel
-    // moves with the wrist; SteamVR's laser direction is not
-    // exactly controller -Z). See LaserLatch in placement.hpp.
-    LaserLatch laserLatch(2.0);
-    LaserLatch chatLaserLatch(1.2);
-    bool panelMouseInside = false;
-    bool chatMouseInside = false;
+    // a47: SteamVR laser-mouse mode is never requested (own
+    // laser only), so the a6/a31 interactive latch is gone.
     bool aimingAtChat = false;  // for the 10 s diag dump
     bool chatForceRedraw = false;       // a26: arrow hover/toggle
     // a40 own-laser state, recomputed every frame in the loop.
@@ -1365,11 +1361,22 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     vr::TrackedDeviceIndex_t grabDevice = vr::k_unTrackedDeviceIndexInvalid;
 
     auto saveOffset = [&]() {
-        if (saveOffsetToConfig(configPath, app.placement.offset()))
-            logPrintf("[muse-voice] wrist offset saved to %s\n",
-                        configPath.c_str());
+        bool hmd = app.cfg.followTarget == "hmd";
+        // Keep the in-memory saved copy in sync so switching
+        // follow target back and forth restores each offset.
+        if (hmd) {
+            app.cfg.savedHmdOffset = app.placement.offset();
+            app.cfg.hasSavedHmdOffset = true;
+        } else {
+            app.cfg.savedOffset = app.placement.offset();
+            app.cfg.hasSavedOffset = true;
+        }
+        if (saveOffsetToConfig(configPath, app.placement.offset(),
+                               hmd))
+            logPrintf("[muse-voice] %s offset saved to %s\n",
+                        hmd ? "HMD" : "wrist", configPath.c_str());
         else
-            logPrintf("[muse-voice] WARNING: could not save wrist offset "
+            logPrintf("[muse-voice] WARNING: could not save offset "
                         "to %s\n",
                         configPath.c_str());
     };
@@ -1399,6 +1406,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     };
     auto beginGrab = [&](vr::TrackedDeviceIndex_t pointerIdx,
                          GrabSource source) {
+        // a47: no direct panel operation while HMD-following.
+        if (app.cfg.followTarget == "hmd") return;
         if (app.placement.grabbing()) return;
         Transform pointer;
         if (!devicePose(pointerIdx, pointer)) {
@@ -1465,11 +1474,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     (double)app.cfg.panelWidthMeters);
     };
 
-    // a40: panel/chat click handling shared by the SteamVR laser
-    // mouse events and the own laser, so both paths behave the
-    // same (grab bar drag, talk hold, chat expand arrow).
+    // a40/a47: panel/chat click handling for the own laser
+    // (grab bar drag, talk hold, chat expand arrow). Disabled
+    // while HMD-following: the panel moves with the head, so
+    // direct laser operation is off (settings still work).
     auto panelPointerDown = [&](int x, int y,
                                 vr::TrackedDeviceIndex_t idx) {
+        if (app.cfg.followTarget == "hmd") return;
         switch (Panel::hitTest(x, y)) {
             case PanelButton::GrabBar:
                 if (idx == vr::k_unTrackedDeviceIndexInvalid)
@@ -1498,6 +1509,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         }
     };
     auto chatPointerDown = [&](int x, int y, double nowSec) {
+        if (app.cfg.followTarget == "hmd") return;
         int hit = ChatPopupPanel::hitTestArrow(app.chatView(nowSec),
                                                x, y);
         if (hit >= 0 &&
@@ -1523,9 +1535,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             case DashboardButton::ToggleConversation:
                 app.dispatch(UiEvent::ToggleConversation);
                 break;
-            case DashboardButton::ToggleMute:
-                app.dispatch(UiEvent::ToggleMute);
-                break;
             // a19: config-file-only connections; no UI button
             // reaches these cases (kept for completeness).
             case DashboardButton::AdapterLogging:
@@ -1546,6 +1555,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 break;
             case DashboardButton::BrowserAuto:
             case DashboardButton::BrowserChromium:
+            case DashboardButton::BrowserFirefox:
             case DashboardButton::BrowserChrome:
             case DashboardButton::BrowserEdge: {
                 std::string kind =
@@ -1553,9 +1563,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         ? "auto"
                         : btn == DashboardButton::BrowserChromium
                               ? "chromium"
-                              : btn == DashboardButton::BrowserChrome
-                                    ? "chrome"
-                                    : "edge";
+                              : btn == DashboardButton::BrowserFirefox
+                                    ? "firefox"
+                                    : btn == DashboardButton::BrowserChrome
+                                          ? "chrome"
+                                          : "edge";
                 app.setBrowserKind(kind);
                 saveSettings();
                 break;
@@ -1581,20 +1593,26 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 if (app.adapter) app.adapter->relaunchBrowser();
                 break;
-            case DashboardButton::HandLeft:
-            case DashboardButton::HandRight: {
-                std::string hand =
-                    btn ==
-                            DashboardButton::HandLeft
+            case DashboardButton::FollowLeft:
+            case DashboardButton::FollowRight:
+            case DashboardButton::FollowHmd: {
+                std::string target =
+                    btn == DashboardButton::FollowLeft
                         ? "left"
-                        : "right";
-                if (hand != app.cfg.hand) {
-                    app.cfg.hand = hand;
-                    role = hand == "right"
+                        : btn == DashboardButton::FollowRight
+                              ? "right"
+                              : "hmd";
+                if (target != app.cfg.followTarget) {
+                    // Save the current offset under the old
+                    // target, then restore the new target's.
+                    saveOffset();
+                    app.cfg.followTarget = target;
+                    if (target != "hmd") app.cfg.hand = target;
+                    role = app.cfg.hand == "right"
                                ? vr::TrackedControllerRole_RightHand
                                : vr::TrackedControllerRole_LeftHand;
                     pointerRole =
-                        hand == "right"
+                        app.cfg.hand == "right"
                             ? vr::TrackedControllerRole_LeftHand
                             : vr::TrackedControllerRole_RightHand;
                     device = vr::k_unTrackedDeviceIndexInvalid;
@@ -1602,11 +1620,27 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         vr::k_unTrackedDeviceIndexInvalid;
                     lastDeviceCheck =
                         std::chrono::steady_clock::now() -
-                                            std::chrono::seconds(2);
+                        std::chrono::seconds(2);
+                    app.placement.setDefaultOffset(
+                        defaultFollowOffset(app.cfg, target));
+                    if (target == "hmd" &&
+                        app.cfg.hasSavedHmdOffset)
+                        app.placement.setOffset(
+                            app.cfg.savedHmdOffset);
+                    else if (target != "hmd" &&
+                             app.cfg.hasSavedOffset)
+                        app.placement.setOffset(app.cfg.savedOffset);
+                    else
+                        app.placement.setOffset(
+                            defaultFollowOffset(app.cfg, target));
+                    pointerGate.reset();
+                    app.hover.clear();
+                    app.chatHoverEntry = -1;
                     placementDirty = true;
+                    app.dirty = true;
                     logPrintf(
-                        "[muse-voice] wrist panel hand: %s\n",
-                        hand.c_str());
+                        "[muse-voice] overlay window follows: %s\n",
+                        target.c_str());
                     saveSettings();
                 }
                 break;
@@ -1662,58 +1696,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         (int)e);
                 }
                 break;
-            case DashboardButton::InputLegacy:
-            case DashboardButton::InputActionSet: {
-                std::string mode =
-                    btn ==
-                            DashboardButton::InputLegacy
-                        ? "legacy"
-                        : "actionset";
-                if (mode != app.cfg.inputMode) {
-                    app.cfg.inputMode = mode;
-                    saveSettings();
-                    logPrintf(
-                        "[muse-voice] button input mode set "
-                        "to %s (restart the app to "
-                        "apply)\n",
-                        mode.c_str());
-                }
-                break;
-            }
-            case DashboardButton::ToggleGlobalInput: {
-                // Explicit user opt-in only: write
-                // SteamVR's globalActionSetPriority
-                // developer setting, then read it back
-                // so the UI shows what SteamVR stored.
-                if (vr::VRSettings()) {
-                    bool target = !app.diag.globalInputOn;
-                    vr::EVRSettingsError serr =
-                        vr::VRSettingsError_None;
-                    vr::VRSettings()->SetBool(
-                        vr::k_pch_SteamVR_Section,
-                        vr::k_pch_SteamVR_AllowGlobalActionSetPriority,
-                        target, &serr);
-                    logPrintf(
-                        "[muse-voice] global overlay input "
-                        "set to %s via dashboard "
-                        "(err=%d)\n",
-                        target ? "ON" : "OFF",
-                        (int)serr);
-                    app.diag.globalInputJustChanged =
-                        (serr == vr::VRSettingsError_None);
-                    refreshGlobalInput(true);
-                    if (target &&
-                        app.diag.globalInputOn)
-                        logPrintf(
-                            "[muse-voice] if buttons are "
-                            "still inactive with the "
-                            "laser off the panel, "
-                            "restart this app (SteamVR "
-                            "may apply the setting at "
-                            "input-session start).\n");
-                }
-                break;
-            }
             case DashboardButton::ToggleDesktopWindow:
     #ifdef _WIN32
                 if (desktopWindow) {
@@ -1860,15 +1842,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 break;
             }
-            case DashboardButton::ToggleOwnLaser:
-                app.cfg.ownLaser = !app.cfg.ownLaser;
-                pointerGate.reset();
-                logPrintf("[muse-voice] own laser pointer: %s\n",
-                            app.cfg.ownLaser
-                                ? "ON"
-                                : "OFF (SteamVR laser)");
-                saveSettings();
-                break;
             // a41: laser ray angle adjustment (bottom row).
             case DashboardButton::LaserPitchDown:
             case DashboardButton::LaserPitchUp:
@@ -1905,15 +1878,15 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // is shared, so switching here switches both the
             // dashboard and the desktop settings window.
             case DashboardButton::TabCall:
-            case DashboardButton::TabDisplay:
-            case DashboardButton::TabInput:
+            case DashboardButton::TabDisplayInput:
+            case DashboardButton::TabChatLog:
             case DashboardButton::TabBrowser:
             case DashboardButton::TabOther: {
                 SettingsTab tab =
-                    btn == DashboardButton::TabDisplay
-                        ? SettingsTab::Display
-                        : btn == DashboardButton::TabInput
-                              ? SettingsTab::Input
+                    btn == DashboardButton::TabDisplayInput
+                        ? SettingsTab::DisplayInput
+                        : btn == DashboardButton::TabChatLog
+                              ? SettingsTab::ChatLog
                               : btn == DashboardButton::TabBrowser
                                     ? SettingsTab::Browser
                                     : btn == DashboardButton::TabOther
@@ -1925,6 +1898,59 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     logPrintf("[muse-voice] settings tab: %d\n",
                                 (int)tab);
                 }
+                break;
+            }
+            // a47: panel position adjustment rows.
+            case DashboardButton::OffsetXDown:
+            case DashboardButton::OffsetXUp:
+            case DashboardButton::OffsetYDown:
+            case DashboardButton::OffsetYUp:
+            case DashboardButton::OffsetZDown:
+            case DashboardButton::OffsetZUp:
+            case DashboardButton::OffsetPitchDown:
+            case DashboardButton::OffsetPitchUp:
+            case DashboardButton::OffsetYawDown:
+            case DashboardButton::OffsetYawUp:
+            case DashboardButton::OffsetRollDown:
+            case DashboardButton::OffsetRollUp: {
+                if (app.placement.grabbing()) break;
+                int axis = (btn == DashboardButton::OffsetXDown ||
+                            btn == DashboardButton::OffsetXUp)
+                               ? 0
+                           : (btn == DashboardButton::OffsetYDown ||
+                              btn == DashboardButton::OffsetYUp)
+                               ? 1
+                           : (btn == DashboardButton::OffsetZDown ||
+                              btn == DashboardButton::OffsetZUp)
+                               ? 2
+                           : (btn == DashboardButton::OffsetPitchDown ||
+                              btn == DashboardButton::OffsetPitchUp)
+                               ? 3
+                           : (btn == DashboardButton::OffsetYawDown ||
+                              btn == DashboardButton::OffsetYawUp)
+                               ? 4
+                               : 5;
+                int dir = (btn == DashboardButton::OffsetXUp ||
+                           btn == DashboardButton::OffsetYUp ||
+                           btn == DashboardButton::OffsetZUp ||
+                           btn == DashboardButton::OffsetPitchUp ||
+                           btn == DashboardButton::OffsetYawUp ||
+                           btn == DashboardButton::OffsetRollUp)
+                              ? 1
+                              : -1;
+                Transform off = app.placement.offset();
+                adjustPanelOffset(off, axis, dir);
+                app.placement.setOffset(off);
+                placementDirty = true;
+                Vec3 euler = panelOffsetEulerDegrees(off.rotation);
+                logPrintf("[muse-voice] panel offset (%s): "
+                            "pos=(%+.2f,%+.2f,%+.2f) m "
+                            "pitch=%+.0f yaw=%+.0f roll=%+.0f\n",
+                            app.cfg.followTarget.c_str(),
+                            off.position.x, off.position.y,
+                            off.position.z, (double)euler.x,
+                            (double)euler.y, (double)euler.z);
+                saveOffset();
                 break;
             }
             case DashboardButton::OpenBrowserTab:
@@ -2010,7 +2036,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             return v;
         },
         [&](DashboardButton btn) { handleDashboardButton(btn); },
-        MUSE_VOICE_VERSION_LABEL);
+        MUSE_VOICE_VERSION_LABEL,
+        [&]() {
+            app.quitRequested = true;
+            logPrintf("[muse-voice] quit requested from tray\n");
+        });
     if (desktopWindow->create()) {
         if (app.cfg.desktopSettingsWindow) {
             desktopWindow->show();
@@ -2058,12 +2088,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     };
     syncEmbeddedHost();
 
-    logPrintf("[muse-voice] panel on %s controller. Ctrl+C to quit.\n",
-                app.cfg.hand.c_str());
+    logPrintf("[muse-voice] panel follows %s. Quit from the "
+                "tray menu or by stopping SteamVR.\n",
+                app.cfg.followTarget.c_str());
     logPrintf("[muse-voice] drag: point at the grip bar, hold trigger/grip, "
                 "move, release.\n");
     while (true) {
-        if (app.restartForUpdate) {
+        if (app.restartForUpdate || app.quitRequested) {
             vr::VR_Shutdown();
             return 0;
         }
@@ -2081,15 +2112,19 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         lastFrame = now;
         if (dt > 0.1f) dt = 0.1f;
 
-        // Track controller indices (wrist hand + pointer hand).
+        // Track device indices (follow target + pointer hand).
         if (now - lastDeviceCheck > std::chrono::seconds(1)) {
             lastDeviceCheck = now;
-            auto idx =
-                vr::VRSystem()->GetTrackedDeviceIndexForControllerRole(role);
+            auto idx = app.cfg.followTarget == "hmd"
+                           ? vr::k_unTrackedDeviceIndex_Hmd
+                           : vr::VRSystem()
+                                 ->GetTrackedDeviceIndexForControllerRole(
+                                     role);
             if (idx != device) {
                 device = idx;
                 placementDirty = true;
-                logPrintf("[muse-voice] wrist controller: %u\n", device);
+                logPrintf("[muse-voice] follow device (%s): %u\n",
+                          app.cfg.followTarget.c_str(), device);
             }
             pointerDevice =
                 vr::VRSystem()->GetTrackedDeviceIndexForControllerRole(
@@ -2131,9 +2166,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
         }
 
-        // Apply the wrist offset when it changes (grabbing applies
-        // an absolute transform every frame further below). Without
-        // a controller, fall back to a fixed debug spot.
+        // Apply the follow offset when it changes (grabbing
+        // applies an absolute transform every frame further
+        // below). Without the device, fall back to a fixed
+        // debug spot.
         if (placementDirty && !app.placement.grabbing()) {
             placementDirty = false;
             if (device != vr::k_unTrackedDeviceIndexInvalid) {
@@ -2166,50 +2202,39 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
         }
 
-        // a40: own laser pointer (default). The ray, beam, cursor,
-        // hover and click are all computed here; SteamVR
-        // laser-mouse mode is never requested for the wrist panel
-        // or chat strip, so the conversation action set stays
-        // ACTIVE while aiming. (a39 log: every "laser interactive:
-        // ON" was followed by push_to_talk/toggle/mute going
-        // inactive -- that, not the mute detection, is why
-        // controller unmute stopped working while direct panel
-        // clicks still worked. It also explains the laser only
-        // appearing after a grip press: SteamVR decides when its
-        // laser shows; the own beam shows whenever the ray is
-        // near the panel.)
-        // With own_laser=false the pre-a40 SteamVR laser path
-        // below runs unchanged (a6 gating + a31 latch).
+        // a40/a47: own laser pointer, always on. The ray,
+        // beam, cursor, hover and click are all computed
+        // here; SteamVR laser-mouse mode is never requested
+        // for the panel or chat strip, so the conversation
+        // action set stays ACTIVE while aiming. While
+        // HMD-following, direct panel operation is disabled:
+        // no aiming, beam, hover or clicks on the panel/chat
+        // (controller actions and settings still work).
         {
+            const bool hmdFollow = app.cfg.followTarget == "hmd";
             Transform pointerPose;
             bool havePointer = devicePose(pointerDevice, pointerPose);
             // a41: aim with the laser ray, not the raw
-            // controller -Z. SteamVR's own laser is pitched
-            // down from the controller axis (default -40
-            // degrees here), so this also matches where
-            // SteamVR reports its laser in legacy mode.
+            // controller -Z (SteamVR's laser is pitched down
+            // from the controller axis; default -40 degrees).
             Transform laserPose = laserPointerPose(
                 pointerPose, app.cfg.laserPitchDegrees,
                 app.cfg.laserYawDegrees);
             float pw = app.cfg.panelWidthMeters;
             float ph = pw * (float)Panel::kHeight / (float)Panel::kWidth;
             Transform panelT = currentPanelTransform();
-            bool own = app.cfg.ownLaser;
             ownAimingPanel = false;
             ownAimingChat = false;
             ownNearPanel = false;
             bool aiming = false;
             if (havePointer && app.wristVisible &&
-                !app.diag.dashboardVisible) {
-                aiming = rayIntersectsPanel(
-                    laserPose, panelT, pw, ph,
-                    laserInteractive ? 1.7f : 1.35f);
-                if (own) {
-                    ownAimingPanel = rayHitPanel(
-                        laserPose, panelT, pw, ph, 1.0f, ownPanelHit);
-                    ownNearPanel = rayIntersectsPanel(
-                        laserPose, panelT, pw, ph, 2.1f);
-                }
+                !app.diag.dashboardVisible && !hmdFollow) {
+                aiming = rayIntersectsPanel(laserPose, panelT, pw, ph,
+                                            1.35f);
+                ownAimingPanel = rayHitPanel(laserPose, panelT, pw, ph,
+                                             1.0f, ownPanelHit);
+                ownNearPanel = rayIntersectsPanel(laserPose, panelT,
+                                                  pw, ph, 2.1f);
             }
             if (aiming != app.diag.aimingAtPanel) {
                 app.diag.aimingAtPanel = aiming;
@@ -2217,55 +2242,17 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
             double nowSecLaser =
                 std::chrono::duration<double>(now - appStart).count();
-            if (!app.wristVisible) {
-                panelMouseInside = false;
-                laserLatch.reset();
-            }
-            bool latched = laserLatch.update(
-                nowSecLaser, aiming,
-                panelMouseInside && app.wristVisible);
-            bool wantInteractive =
-                !own && app.wristVisible &&
-                (latched || app.placement.grabbing() ||
-                 app.diag.dashboardVisible);
-            if (wantInteractive != laserInteractive) {
-                laserInteractive = wantInteractive;
-                vr::VROverlay()->SetOverlayFlag(
-                    overlay,
-                    vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible,
-                    laserInteractive);
-                vr::VROverlay()->SetOverlayInputMethod(
-                    overlay, laserInteractive
-                                 ? vr::VROverlayInputMethod_Mouse
-                                 : vr::VROverlayInputMethod_None);
-                app.diag.laserInteractive = laserInteractive;
-                app.dashDirty = true;
-                if (!laserInteractive && !own && app.hover.clear())
-                    app.dirty = true;
-                logPrintf("[muse-voice] laser interactive: %s "
-                            "(aiming=%d mouseInside=%d grabbing=%d "
-                            "dashboard=%d)\n",
-                            laserInteractive ? "ON" : "OFF",
-                            aiming ? 1 : 0,
-                            panelMouseInside ? 1 : 0,
-                            app.placement.grabbing() ? 1 : 0,
-                            app.diag.dashboardVisible ? 1 : 0);
-            }
-            // Chat strip aiming (a26): only an actual bubble
-            // counts; the transparent area above must not capture
-            // the pointer. Wrist panel wins when both are hit.
-            bool aimingChat = false;
+            // Chat strip aiming: only an actual bubble counts;
+            // the transparent area above must not capture the
+            // pointer. Wrist panel wins when both are hit.
             int chatHitX = 0, chatHitY = 0;
             Transform chatContentT;
-            float chatContentH = 0;
-            bool haveChatContent = false;
             if (havePointer && chatShown && app.wristVisible &&
                 !app.placement.grabbing() &&
-                !app.diag.dashboardVisible &&
+                !app.diag.dashboardVisible && !hmdFollow &&
                 chatOverlay != vr::k_ulOverlayHandleInvalid) {
                 auto layout = chatPopupLayout(app.chatView(nowSecLaser));
                 if (!layout.empty()) {
-                    // a45: texture dims follow the popup size.
                     int texW = chatPopupTextureWidth(
                         app.cfg.chatLogPopupSize);
                     int texH = chatPopupTextureHeight(
@@ -2274,8 +2261,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     for (const auto& b : layout)
                         top = std::min(top, b.y);
                     int bottomPx = texH - 8;
-                    float cw = chatWidthMeters();  // a44
-                    chatContentH =
+                    float cw = chatWidthMeters();
+                    float chatContentH =
                         cw * (float)(bottomPx - top) / (float)texW;
                     float centreDy =
                         cw * ((float)texH / 2.0f -
@@ -2285,17 +2272,12 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     chatContentT = chatT;
                     chatContentT.position = chatT.position +
                         chatT.rotation.rotate({0.0f, centreDy, 0.0f});
-                    haveChatContent = true;
-                    aimingChat = rayIntersectsPanel(
-                        laserPose, chatContentT, cw, chatContentH,
-                        chatLaserInteractive ? 1.7f : 1.35f);
-                    if (own && !ownAimingPanel) {
+                    if (!ownAimingPanel) {
                         ownAimingChat = rayHitPanel(
                             laserPose, chatContentT, cw,
                             chatContentH, 1.0f, ownChatHit);
                         if (ownAimingChat) {
-                            chatHitX =
-                                (int)(ownChatHit.u * texW);
+                            chatHitX = (int)(ownChatHit.u * texW);
                             chatHitY = top + (int)(ownChatHit.v *
                                                    (bottomPx - top));
                             ownChatHitX = chatHitX;
@@ -2308,142 +2290,84 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     }
                 }
             }
-            aimingAtChat = aimingChat;
-            if (!chatShown) {
-                chatMouseInside = false;
-                chatLaserLatch.reset();
+            aimingAtChat = ownAimingChat;
+            // Hover from the own ray (panel first, then chat).
+            if (ownAimingPanel) {
+                int x = (int)(ownPanelHit.u * Panel::kWidth);
+                int y = (int)(ownPanelHit.v * Panel::kHeight);
+                if (app.hover.update(x, y)) app.dirty = true;
+            } else if (!app.placement.grabbing() &&
+                       app.hover.clear()) {
+                app.dirty = true;
             }
-            bool chatLatched =
-                !own && !aiming && !panelMouseInside &&
-                chatLaserLatch.update(nowSecLaser, aimingChat,
-                                      chatMouseInside && chatShown);
-            if (aiming || panelMouseInside) chatLaserLatch.reset();
-            if (chatLatched != chatLaserInteractive) {
-                chatLaserInteractive = chatLatched;
-                if (chatOverlay != vr::k_ulOverlayHandleInvalid) {
-                    vr::VROverlay()->SetOverlayFlag(
-                        chatOverlay,
-                        vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible,
-                        chatLaserInteractive);
-                    vr::VROverlay()->SetOverlayInputMethod(
-                        chatOverlay,
-                        chatLaserInteractive
-                            ? vr::VROverlayInputMethod_Mouse
-                            : vr::VROverlayInputMethod_None);
-                }
-                if (!chatLaserInteractive && !own &&
-                    app.chatHoverEntry != -1) {
-                    app.chatHoverEntry = -1;
-                    chatForceRedraw = true;
-                }
-                logPrintf("[muse-voice] chat laser interactive: "
-                            "%s (aimingChat=%d mouseInside=%d "
-                            "panelAiming=%d)\n",
-                            chatLaserInteractive ? "ON" : "OFF",
-                            aimingAtChat ? 1 : 0,
-                            chatMouseInside ? 1 : 0,
-                            aiming ? 1 : 0);
+            int chatHover = -1;
+            if (ownAimingChat)
+                chatHover = ChatPopupPanel::hitTestArrow(
+                    app.chatView(nowSecLaser), chatHitX, chatHitY);
+            if (chatHover != app.chatHoverEntry) {
+                app.chatHoverEntry = chatHover;
+                chatForceRedraw = true;
             }
-            if (own) {
-                // Hover from the own ray (panel first, then chat).
-                if (ownAimingPanel) {
-                    int x = (int)(ownPanelHit.u * Panel::kWidth);
-                    int y = (int)(ownPanelHit.v * Panel::kHeight);
-                    if (app.hover.update(x, y)) app.dirty = true;
-                } else if (!app.placement.grabbing() &&
-                           app.hover.clear()) {
-                    app.dirty = true;
+            // Beam + cursor. Beam length ends at the hit point
+            // (panel/chat) or 0.6 m when only near. Shown only
+            // while near the panel, not while grabbing or in
+            // the dashboard (SteamVR's own laser rules there).
+            bool showBeam = havePointer && app.wristVisible &&
+                            ownNearPanel &&
+                            !app.placement.grabbing() &&
+                            !app.diag.dashboardVisible &&
+                            laserOverlay !=
+                                vr::k_ulOverlayHandleInvalid;
+            if (showBeam) {
+                float len = ownAimingPanel
+                                ? ownPanelHit.distance
+                                : ownAimingChat
+                                      ? ownChatHit.distance
+                                      : 0.6f;
+                len = std::clamp(len, 0.08f, 2.0f);
+                vr::VROverlay()->SetOverlayWidthInMeters(
+                    laserOverlay, len / 256.0f);
+                Quat laserQ = laserLocalRotation(
+                    app.cfg.laserPitchDegrees,
+                    app.cfg.laserYawDegrees);
+                Transform beam;
+                beam.position =
+                    laserQ.rotate({0.0f, 0.0f, -len * 0.5f});
+                float h = -3.14159265f / 4.0f;
+                beam.rotation =
+                    (laserQ * Quat{std::sin(h), 0, 0, std::cos(h)})
+                        .normalized();
+                auto m = toVr(beam);
+                vr::VROverlay()
+                    ->SetOverlayTransformTrackedDeviceRelative(
+                        laserOverlay, pointerDevice, &m);
+                if (!laserShown) {
+                    vr::VROverlay()->ShowOverlay(laserOverlay);
+                    laserShown = true;
                 }
-                int chatHover = -1;
-                if (ownAimingChat)
-                    chatHover = ChatPopupPanel::hitTestArrow(
-                        app.chatView(nowSecLaser), chatHitX, chatHitY);
-                if (chatHover != app.chatHoverEntry) {
-                    app.chatHoverEntry = chatHover;
-                    chatForceRedraw = true;
+            } else if (laserShown) {
+                vr::VROverlay()->HideOverlay(laserOverlay);
+                laserShown = false;
+            }
+            bool showCursor =
+                showBeam && (ownAimingPanel || ownAimingChat) &&
+                cursorOverlay != vr::k_ulOverlayHandleInvalid;
+            if (showCursor) {
+                Transform cur = ownAimingPanel ? panelT : chatContentT;
+                Vec3 local = ownAimingPanel ? ownPanelHit.local
+                                            : ownChatHit.local;
+                local.z += 0.002f;
+                cur.position = cur.apply(local);
+                auto m = toVr(cur);
+                vr::VROverlay()->SetOverlayTransformAbsolute(
+                    cursorOverlay, vr::TrackingUniverseStanding, &m);
+                if (!cursorShown) {
+                    vr::VROverlay()->ShowOverlay(cursorOverlay);
+                    cursorShown = true;
                 }
-                // Beam + cursor. Beam length ends at the hit point
-                // (panel/chat) or 0.6 m when only near. Shown only
-                // while near the panel, not while grabbing (the
-                // panel is in the hand then) or in the dashboard
-                // (SteamVR's own laser rules there).
-                bool showBeam = havePointer && app.wristVisible &&
-                                ownNearPanel &&
-                                !app.placement.grabbing() &&
-                                !app.diag.dashboardVisible &&
-                                laserOverlay !=
-                                    vr::k_ulOverlayHandleInvalid;
-                if (showBeam) {
-                    float len = ownAimingPanel
-                                    ? ownPanelHit.distance
-                                    : ownAimingChat
-                                          ? ownChatHit.distance
-                                          : 0.6f;
-                    len = std::clamp(len, 0.08f, 2.0f);
-                    // Width from aspect (4x1024): height = len.
-                    vr::VROverlay()->SetOverlayWidthInMeters(
-                        laserOverlay, len / 256.0f);
-                    // Beam quad in controller space, tilted by
-                    // the laser angle (a41) so the drawn beam
-                    // and the hit ray always agree.
-                    Quat laserQ = laserLocalRotation(
-                        app.cfg.laserPitchDegrees,
-                        app.cfg.laserYawDegrees);
-                    Transform beam;
-                    beam.position =
-                        laserQ.rotate({0.0f, 0.0f, -len * 0.5f});
-                    // -90 deg about X: texture top points away
-                    // along -Z, plane normal up.
-                    float h = -3.14159265f / 4.0f;
-                    beam.rotation =
-                        (laserQ * Quat{std::sin(h), 0, 0, std::cos(h)})
-                            .normalized();
-                    auto m = toVr(beam);
-                    vr::VROverlay()
-                        ->SetOverlayTransformTrackedDeviceRelative(
-                            laserOverlay, pointerDevice, &m);
-                    if (!laserShown) {
-                        vr::VROverlay()->ShowOverlay(laserOverlay);
-                        laserShown = true;
-                    }
-                } else if (laserShown) {
-                    vr::VROverlay()->HideOverlay(laserOverlay);
-                    laserShown = false;
-                }
-                bool showCursor =
-                    showBeam && (ownAimingPanel || ownAimingChat) &&
-                    cursorOverlay != vr::k_ulOverlayHandleInvalid;
-                if (showCursor) {
-                    Transform cur = ownAimingPanel ? panelT
-                                                   : chatContentT;
-                    Vec3 local = ownAimingPanel ? ownPanelHit.local
-                                                : ownChatHit.local;
-                    // Sit a hair in front of the surface.
-                    local.z += 0.002f;
-                    cur.position = cur.apply(local);
-                    auto m = toVr(cur);
-                    vr::VROverlay()->SetOverlayTransformAbsolute(
-                        cursorOverlay, vr::TrackingUniverseStanding,
-                        &m);
-                    if (!cursorShown) {
-                        vr::VROverlay()->ShowOverlay(cursorOverlay);
-                        cursorShown = true;
-                    }
-                } else if (cursorShown) {
-                    vr::VROverlay()->HideOverlay(cursorOverlay);
-                    cursorShown = false;
-                }
-                (void)haveChatContent;
-                (void)chatContentH;
-            } else {
-                if (laserShown) {
-                    vr::VROverlay()->HideOverlay(laserOverlay);
-                    laserShown = false;
-                }
-                if (cursorShown) {
-                    vr::VROverlay()->HideOverlay(cursorOverlay);
-                    cursorShown = false;
-                }
+            } else if (cursorShown) {
+                vr::VROverlay()->HideOverlay(cursorOverlay);
+                cursorShown = false;
             }
         }
 
@@ -2460,122 +2384,16 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 if (sev.eventType == vr::VREvent_ButtonPress ||
                     sev.eventType == vr::VREvent_ButtonUnpress) {
-                    const char* name =
-                        legacyButtonName((int)sev.data.controller.button);
                     logPrintf(
-                        "[muse-voice] system event: device=%u button=%s %s "
-                        "(laser %s)\n",
+                        "[muse-voice] system event: device=%u "
+                        "button=%u %s\n",
                         sev.trackedDeviceIndex,
-                        name ? name : "?", 
+                        (unsigned)sev.data.controller.button,
                         sev.eventType == vr::VREvent_ButtonPress
                             ? "pressed"
-                            : "released",
-                        laserInteractive ? "interactive" : "off panel");
+                            : "released");
                 }
             }
-        }
-
-        // Legacy button polling (optional mode): read raw state of
-        // both controllers without consuming it. Works with the
-        // laser anywhere and with global overlay input OFF, and the
-        // game still sees every button.
-        if (legacyMode) {
-            auto readLegacy = [&](vr::TrackedDeviceIndex_t idx) {
-                LegacyControllerState st;
-                if (idx == vr::k_unTrackedDeviceIndexInvalid) return st;
-                vr::VRControllerState_t raw{};
-                st.ok = vr::VRSystem()->GetControllerState(
-                    idx, &raw, sizeof(raw));
-                if (!st.ok) return st;
-                st.connected = true;
-                st.packetNum = raw.unPacketNum;
-                st.pressed = raw.ulButtonPressed;
-                st.touched = raw.ulButtonTouched;
-                for (int i = 0; i < 5; ++i) {
-                    st.axisX[i] = raw.rAxis[i].x;
-                    st.axisY[i] = raw.rAxis[i].y;
-                }
-                return st;
-            };
-            // Left/right for the raw diagnostics display.
-            auto leftIdx = vr::VRSystem()
-                               ->GetTrackedDeviceIndexForControllerRole(
-                                   vr::TrackedControllerRole_LeftHand);
-            auto rightIdx = vr::VRSystem()
-                                ->GetTrackedDeviceIndexForControllerRole(
-                                    vr::TrackedControllerRole_RightHand);
-            LegacyControllerState wrist = readLegacy(device);
-            LegacyControllerState pointer = readLegacy(pointerDevice);
-            LegacyActions la = mapLegacyActions(wrist, pointer);
-            InputDiagnostics diagBefore = app.diag;
-            app.diag.talkActive = wrist.connected;
-            app.diag.toggleActive = wrist.connected;
-            app.diag.muteActive = wrist.connected;
-            app.diag.talkPressed = la.talk;
-            app.diag.togglePressed = la.toggle;
-            app.diag.mutePressed = la.mute;
-            app.diag.rawPressed = describeLegacyPressed(
-                readLegacy(leftIdx), readLegacy(rightIdx));
-            auto noteEvent = [&](const char* name, bool pressed) {
-                logPrintf("[muse-voice] legacy %s: %s (raw %s)\n", name,
-                            pressed ? "pressed" : "released",
-                            app.diag.rawPressed.c_str());
-                app.diag.lastEvent = std::string(name) +
-                                     (pressed ? " PRESSED" : " RELEASED");
-                lastInputEventAt = std::chrono::steady_clock::now();
-                haveInputEvent = true;
-                app.diag.lastEventAgeSec = 0;
-            };
-            if (la.talk && !prevTalk) {
-                noteEvent("PUSH_TO_TALK", true);
-                app.dispatch(UiEvent::TalkPressed);
-            }
-            if (!la.talk && prevTalk) {
-                noteEvent("PUSH_TO_TALK", false);
-                app.dispatch(UiEvent::TalkReleased);
-            }
-            prevTalk = la.talk;
-            if (la.toggle && !prevLegacyToggle) {
-                noteEvent("TOGGLE_CONVERSATION", true);
-                app.dispatch(UiEvent::ToggleConversation);
-            }
-            prevLegacyToggle = la.toggle;
-            if (la.mute && !prevLegacyMute) {
-                noteEvent("TOGGLE_MUTE", true);
-                app.dispatch(UiEvent::ToggleMute);
-            }
-            prevLegacyMute = la.mute;
-            if (la.reset && !prevLegacyReset) resetPlacement();
-            prevLegacyReset = la.reset;
-            if (app.cfg.ownLaser) {
-                // a40: trigger/grip is the own-laser click.
-                pointerDown = la.grab;
-                auto edges = pointerGate.update(
-                    ownAimingPanel || ownAimingChat, pointerDown);
-                double nowSec = std::chrono::duration<double>(
-                                    now - appStart)
-                                    .count();
-                if (edges.pressed && ownAimingPanel)
-                    panelPointerDown(
-                        (int)(ownPanelHit.u * Panel::kWidth),
-                        (int)(ownPanelHit.v * Panel::kHeight),
-                        pointerDevice);
-                else if (edges.pressed && ownAimingChat)
-                    chatPointerDown(ownChatHitX, ownChatHitY, nowSec);
-                if (edges.released) panelPointerUp();
-            } else {
-                if (la.grab && !prevLegacyGrab &&
-                    app.hover.button() == PanelButton::GrabBar)
-                    beginGrab(pointerDevice, GrabSource::Action);
-                if (!la.grab && prevLegacyGrab)
-                    endGrab(GrabSource::Action);
-            }
-            prevLegacyGrab = la.grab;
-            if (app.placement.grabbing() &&
-                std::fabs(la.grabDistanceAxis) > 0.15f)
-                app.placement.adjustDistance(la.grabDistanceAxis * dt *
-                                             0.6f);
-            if (app.diag != diagBefore) app.dashDirty = true;
         }
 
         // SteamVR Input actions. Conversation set at overlay-global
@@ -2607,9 +2425,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 // the user is actually pointing at this app.
                 // The rest of the time it stays at 0.
                 active[1].nPriority =
-                    (app.cfg.ownLaser &&
-                     (ownAimingPanel || ownAimingChat ||
-                      app.placement.grabbing()))
+                    (ownAimingPanel || ownAimingChat ||
+                     app.placement.grabbing())
                         ? 100
                         : 0;
                 setCount = 2;
@@ -2736,29 +2553,20 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                             device, vr::Prop_ControllerType_String,
                             typeBuf, sizeof(typeBuf), &perr);
                     logPrintf(
-                        "[muse-voice][diag] mode=%s ownLaser=%d "
+                        "[muse-voice][diag] follow=%s "
                         "priority=100/%d "
-                        "laserInteractive=%d chatInteractive=%d "
                         "aimingPanel=%d aimingChat=%d "
-                        "mouseInside=%d/%d dashboard=%d "
-                        "globalInput=%s legacyInput=%d "
-                        "scenePid=%d wristDevice=%u type=%s\n",
-                        app.runningInputMode.c_str(),
-                        app.cfg.ownLaser ? 1 : 0,
-                        (app.cfg.ownLaser &&
-                         (ownAimingPanel || ownAimingChat ||
-                          app.placement.grabbing()))
+                        "dashboard=%d globalInput=%s "
+                        "scenePid=%d followDevice=%u type=%s\n",
+                        app.cfg.followTarget.c_str(),
+                        (ownAimingPanel || ownAimingChat ||
+                         app.placement.grabbing())
                             ? 100
                             : 0,
-                        laserInteractive ? 1 : 0,
-                        chatLaserInteractive ? 1 : 0,
                         app.diag.aimingAtPanel ? 1 : 0,
                         aimingAtChat ? 1 : 0,
-                        panelMouseInside ? 1 : 0,
-                        chatMouseInside ? 1 : 0,
                         app.diag.dashboardVisible ? 1 : 0,
                         app.diag.globalInputOn ? "ON" : "OFF",
-                        vr::VRInput()->IsUsingLegacyInput() ? 1 : 0,
                         app.diag.scenePid, device,
                         typeBuf[0] ? typeBuf : "?");
                     dumpAction("push_to_talk", actTalk,
@@ -2769,12 +2577,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                app.diag.muteActive);
                 }
             }
-            // Grab: hold while pointing at the grip bar.
+            // Grab / panel click: pointer click = trigger OR
+            // grip OR the (rebindable) grab action, edge-gated
+            // so a press that started in the game never clicks
+            // the panel. While HMD-following aiming is always
+            // false, so no direct operation happens.
             readDigital(actGrab, s, ch);
-            if (app.cfg.ownLaser) {
-                // a40: pointer click = trigger OR grip OR the
-                // (rebindable) grab action, edge-gated so a press
-                // that started in the game never clicks the panel.
+            {
                 bool click = false, grip = false, dummy = false;
                 readDigital(actPointerClick, click, dummy);
                 readDigital(actPointerGrip, grip, dummy);
@@ -2792,11 +2601,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 else if (edges.pressed && ownAimingChat)
                     chatPointerDown(ownChatHitX, ownChatHitY, nowSec);
                 if (edges.released) panelPointerUp();
-            } else {
-                if (s && ch &&
-                    app.hover.button() == PanelButton::GrabBar)
-                    beginGrab(pointerDevice, GrabSource::Action);
-                if (!s && ch) endGrab(GrabSource::Action);
             }
             readDigital(actReset, s, ch);
             if (s && ch) resetPlacement();
@@ -2855,81 +2659,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
         }
 
-        // Overlay mouse events (laser pointer clicks on the panel).
-        // NOTE: OpenVR mouse Y origin is bottom-left, panel pixels are
-        // top-left, hence the flip. Verify on device; see README.
-        vr::VREvent_t event{};
-        while (vr::VROverlay()->PollNextOverlayEvent(overlay, &event,
-                                                     sizeof(event))) {
-            if (event.eventType == vr::VREvent_Quit) {
-                vr::VROverlay()->DestroyOverlay(overlay);
-                vr::VR_Shutdown();
-                return 0;
-            }
-            int x = (int)event.data.mouse.x;
-            int y = Panel::kHeight - 1 - (int)event.data.mouse.y;
-            if (event.eventType == vr::VREvent_MouseMove) {
-                panelMouseInside = true;  // a31: SteamVR says so
-                // Only a hovered-BUTTON change is a visual change.
-                // MouseMove fires constantly from hand tremor;
-                // treating every pixel as dirty re-uploaded the
-                // overlay texture ~90x/s and flickered (v0.2 bug).
-                if (app.hover.update(x, y)) app.dirty = true;
-            } else if (event.eventType == vr::VREvent_MouseLeave) {
-                panelMouseInside = false;
-                if (!app.placement.grabbing() && app.hover.clear())
-                    app.dirty = true;
-            } else if (event.eventType == vr::VREvent_MouseButtonDown) {
-                panelMouseInside = true;
-                panelPointerDown(x, y, event.trackedDeviceIndex);
-            } else if (event.eventType == vr::VREvent_MouseButtonUp) {
-                panelPointerUp();
-            }
-        }
-
-        // a26: chat-strip mouse events (laser clicks on the
-        // expand/collapse arrow). Only delivered while the
-        // strip is interactive, i.e. while aiming at a bubble;
-        // a click anywhere else on the bubble does nothing.
-        if (chatOverlay != vr::k_ulOverlayHandleInvalid) {
-            vr::VREvent_t cevent{};
-            while (vr::VROverlay()->PollNextOverlayEvent(
-                chatOverlay, &cevent, sizeof(cevent))) {
-                if (cevent.eventType == vr::VREvent_Quit) {
-                    vr::VROverlay()->DestroyOverlay(chatOverlay);
-                    vr::VROverlay()->DestroyOverlay(overlay);
-                    vr::VR_Shutdown();
-                    return 0;
-                }
-                int x = (int)cevent.data.mouse.x;
-                int y = chatPopupTextureHeight(
-                            app.cfg.chatLogPopupSize) -
-                        1 - (int)cevent.data.mouse.y;
-                double nowSec = std::chrono::duration<double>(
-                                    now - appStart)
-                                    .count();
-                if (cevent.eventType == vr::VREvent_MouseMove) {
-                    chatMouseInside = true;
-                    int hit = ChatPopupPanel::hitTestArrow(
-                        app.chatView(nowSec), x, y);
-                    if (hit != app.chatHoverEntry) {
-                        app.chatHoverEntry = hit;
-                        chatForceRedraw = true;
-                    }
-                } else if (cevent.eventType ==
-                           vr::VREvent_MouseLeave) {
-                    chatMouseInside = false;
-                    if (app.chatHoverEntry != -1) {
-                        app.chatHoverEntry = -1;
-                        chatForceRedraw = true;
-                    }
-                } else if (cevent.eventType ==
-                           vr::VREvent_MouseButtonDown) {
-                    chatMouseInside = true;
-                    chatPointerDown(x, y, nowSec);
-                }
-            }
-        }
+        // a47: panel/chat overlay mouse events are gone with
+        // the SteamVR laser path (input method is always
+        // None; the own laser handles clicks). Only the
+        // dashboard overlay receives SteamVR laser mouse
+        // events, below.
 
         // Dashboard mouse events (laser clicks in the SteamVR
         // dashboard). Settings apply immediately and save to
@@ -2948,15 +2682,19 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 int x = (int)devent.data.mouse.x;
                 int y = DashboardPanel::kHeight - 1 -
                         (int)devent.data.mouse.y;
+                DashboardPanel::HitContext ctx;
+                ctx.tab = app.settingsTab;
+                ctx.browserKindVisible =
+                    app.cfg.adapter == "browser";
                 if (devent.eventType == vr::VREvent_MouseMove) {
-                    if (app.dashHover.update(x, y, app.settingsTab))
+                    if (app.dashHover.update(x, y, ctx))
                         app.dashDirty = true;
                 } else if (devent.eventType == vr::VREvent_MouseLeave) {
                     if (app.dashHover.clear()) app.dashDirty = true;
                 } else if (devent.eventType ==
                            vr::VREvent_MouseButtonDown) {
-                    handleDashboardButton(DashboardPanel::hitTest(
-                        x, y, app.settingsTab));
+                    handleDashboardButton(
+                        DashboardPanel::hitTest(x, y, ctx));
                 }
             }
         }
@@ -3018,8 +2756,15 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         }
 
         // a25: chat-log popups. Feed the transcript/caption,
-        // expire old entries, show/hide the strip, and refresh
-        // it at ~10 Hz while visible (fade + remaining bar).
+        // expire old entries, show/hide the strip.
+        // a46: refresh at animation rate while visible. The
+        // old 100 ms gate made fades, the remaining-time bar
+        // and bubble stacking visibly step at 10 fps; now the
+        // panel eases bubbles in/out and glides them when a
+        // newer entry pushes older ones up, so present at
+        // ~60 fps while it reports animating() (or content
+        // changed). Static strips (pinned entry only) fall
+        // back to the frame gate and upload nothing.
         {
             double nowSec =
                 std::chrono::duration<double>(now - appStart).count();
@@ -3027,29 +2772,42 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             if (app.chatHoverEntry >=
                 (int)app.chatPopups.entries().size())
                 app.chatHoverEntry = -1;
+            // a46: keep the strip up while a removed bubble
+            // is still fading out (ghost), including the
+            // frame where the last entry just expired --
+            // hiding on entries-empty would cut the fade.
             bool wantChat = app.wristVisible &&
-                            app.chatPopups.visible() &&
                             chatOverlay !=
-                                vr::k_ulOverlayHandleInvalid;
+                                vr::k_ulOverlayHandleInvalid &&
+                            (app.chatPopups.visible() ||
+                             app.chatPanel.animating() ||
+                             (chatShown && chatChanged));
             if (wantChat != chatShown) {
                 chatShown = wantChat;
                 if (chatShown)
                     vr::VROverlay()->ShowOverlay(chatOverlay);
                 else {
                     vr::VROverlay()->HideOverlay(chatOverlay);
-                    chatMouseInside = false;
-                    chatLaserLatch.reset();
                 }
                 chatChanged = true;
             }
             if (chatShown &&
                 (chatChanged || chatForceRedraw ||
+                 app.chatPanel.animating() ||
                  now - lastChatUpload >=
                      std::chrono::milliseconds(100))) {
-                chatForceRedraw = false;
-                if (app.chatPanel.render(app.chatView(nowSec))) {
-                    presentChat();
-                    lastChatUpload = now;
+                // 15 ms present gate: with the shortened loop
+                // sleep below this lands at ~60 fps, not the
+                // ~45 fps an 11 ms sleep + 16 ms gate gives.
+                if (chatChanged || chatForceRedraw ||
+                    now - lastChatUpload >=
+                        std::chrono::milliseconds(15)) {
+                    chatForceRedraw = false;
+                    if (app.chatPanel.render(
+                            app.chatView(nowSec))) {
+                        presentChat();
+                        lastChatUpload = now;
+                    }
                 }
             }
         }
@@ -3075,7 +2833,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
             app.dashDirty = false;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(11));
+        // a46: while the chat strip is animating, sleep
+        // shorter so the 15 ms present gate above can
+        // actually hit ~60 fps (11 ms sleep + loop work
+        // would quantize uploads to ~45 fps). The popup is
+        // up for seconds at a time, so the extra loop rate
+        // is brief; idle behaviour is unchanged.
+        std::this_thread::sleep_for(std::chrono::milliseconds(
+            chatShown && app.chatPanel.animating() ? 5 : 11));
     }
 }
 #endif  // MUSE_VOICE_HAVE_OPENVR
@@ -3145,6 +2910,35 @@ std::wstring quoteArg(const std::string& arg) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // a47: no debug console. The Windows build is a
+    // GUI-subsystem app; a normal launch never opens (or
+    // attaches to) a console and logs go to muse-voice.log
+    // only. Explicit CLI modes (--version / --help / --demo
+    // / --preview / --browser-test / --check-update) attach
+    // to the parent terminal when there is one, so their
+    // output stays visible when run from a shell; they never
+    // create a new console window.
+    bool cliMode = false;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--demo" || a == "--browser-test" ||
+            a == "--check-update" || a == "--version" ||
+            a == "-V" || a == "--help" || a == "-h" ||
+            a == "--preview")
+            cliMode = true;
+    }
+#ifdef _WIN32
+    if (cliMode) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            std::FILE* f = nullptr;
+            freopen_s(&f, "CONOUT$", "w", stdout);
+            freopen_s(&f, "CONOUT$", "w", stderr);
+            SetConsoleOutputCP(CP_UTF8);
+        }
+    } else {
+        setLogToStdout(false);
+    }
+#endif
     std::string configPath;  // empty = default (see below)
     bool explicitConfig = false;
     std::string previewPath, previewState = "idle";
@@ -3203,7 +2997,8 @@ int main(int argc, char** argv) {
                 "                 [--preview out.png [--state "
                 "idle|listening|speaking|muted|grabbing|chatlog|"
                 "chatlog-expanded|dashboard|dashboard-call|"
-                "dashboard-display|dashboard-input|"
+                "dashboard-call-browser|dashboard-display-input|"
+                "dashboard-display-input-hmd|dashboard-chatlog|"
                 "dashboard-browser|dashboard-other|"
                 "dashboard-thumb] [--lang en|ja] "
                 "[--talk-mode hold|toggle] "
@@ -3225,10 +3020,10 @@ int main(int argc, char** argv) {
     std::string exePath = currentExePath(argv[0]);
     std::string exeDir = fs::path(exePath).parent_path().string();
     if (exeDir.empty()) exeDir = ".";
-    // a34: log to muse-voice.log next to the exe (UTF-8) as
-    // well as the console, so on-device reports can attach
-    // the file instead of copy-pasting a mojibake console.
-    // The previous run is kept as muse-voice.prev.log.
+    // a34/a47: log to muse-voice.log next to the exe
+    // (UTF-8) only -- no console window. On-device reports
+    // attach the file. The previous run is kept as
+    // muse-voice.prev.log.
     if (initLogFile(exeDir))
         logPrintf("[muse-voice] %s %s\n[muse-voice] log file: %s "
                   "(previous run: muse-voice.prev.log)\n",
@@ -3236,7 +3031,7 @@ int main(int argc, char** argv) {
                   logFilePath().c_str());
     else
         logPrintf("[muse-voice] WARNING: could not open a log "
-                  "file; console only\n");
+                  "file; logging disabled\n");
     // Default config (a35): the project-name file in the
     // per-user data folder (%LOCALAPPDATA%\
     // SteamVRVoiceInterfaceForMuse\ on Windows, next to the
@@ -3307,3 +3102,11 @@ int main(int argc, char** argv) {
     return runDemo();
 #endif
 }
+
+#ifdef _WIN32
+// a47: GUI-subsystem entry point (no console window). The
+// real logic stays in main() so CLI modes keep argv.
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    return main(__argc, __argv);
+}
+#endif

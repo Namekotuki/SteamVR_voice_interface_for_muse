@@ -22,6 +22,7 @@ std::mutex g_mutex;
 std::FILE* g_file = nullptr;
 std::string g_path;
 std::size_t g_bytes = 0;
+bool g_stdout = true;  // a47: see setLogToStdout
 
 #ifdef _WIN32
 std::wstring widenUtf8(const std::string& s) {
@@ -131,8 +132,10 @@ bool openLocked(const std::string& path) {
 }
 
 void writeLocked(const std::string& text) {
-    std::fwrite(text.data(), 1, text.size(), stdout);
-    std::fflush(stdout);
+    if (g_stdout) {
+        std::fwrite(text.data(), 1, text.size(), stdout);
+        std::fflush(stdout);
+    }
     if (!g_file) return;
     if (g_bytes + text.size() > kLogMaxBytes) {
         // Cap a single run: rotate and continue in a fresh
@@ -166,12 +169,6 @@ std::string rotatedLogPath(const std::string& path) {
 }
 
 bool initLogFileAt(const std::string& path) {
-#ifdef _WIN32
-    // Console in UTF-8 too, so the live window stops showing
-    // mojibake for Japanese button labels.
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
     std::lock_guard<std::mutex> lock(g_mutex);
     return openLocked(path);
 }
@@ -207,6 +204,16 @@ void closeLogFile() {
     }
     g_path.clear();
     g_bytes = 0;
+}
+
+void setLogToStdout(bool enabled) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_stdout = enabled;
+}
+
+bool logToStdout() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_stdout;
 }
 
 void logPrintf(const char* fmt, ...) {

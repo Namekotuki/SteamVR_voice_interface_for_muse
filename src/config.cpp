@@ -1,4 +1,5 @@
 #include "muse_voice/config.hpp"
+#include "muse_voice/browser_launch.hpp"  // normalizeBrowserKind (a47)
 #include "muse_voice/log.hpp"
 #include <algorithm>
 #include <cctype>
@@ -109,19 +110,15 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         else if (key == "chat_log_popup_size")
             cfg.chatLogPopupSize = parseChatLogPopupSize(val);
         else if (key == "adapter") cfg.adapter = val;
-        // a7: the config key was renamed from input_mode to
-        // button_input_mode. a5 defaulted to legacy polling, which
-        // never delivered buttons on Steam Frame (RAW stayed OFF),
-        // and an a5 config carried "input_mode = legacy" into
-        // a6, silently keeping the broken mode. The old key is
-        // therefore ignored on purpose; only an explicit new key
-        // (written by the dashboard toggle) selects legacy.
-        else if (key == "input_mode")
-            logPrintf("[muse-voice][config] ignoring legacy "
-                        "'input_mode = %s' (a7 migration; using "
-                        "actionset unless button_input_mode is "
-                        "set)\n", val.c_str());
-        else if (key == "button_input_mode") cfg.inputMode = val;
+        // a47: legacy button input was removed; old
+        // input_mode / button_input_mode lines are ignored
+        // (action input is the only mode now) and dropped on
+        // the next settings save.
+        else if (key == "input_mode" ||
+                 key == "button_input_mode")
+            logPrintf("[muse-voice][config] ignoring removed "
+                        "'%s = %s' (a47: action input only)\n",
+                        key.c_str(), val.c_str());
         else if (key == "talk_hotkey") { if (!hotkey(cfg.hotkeys.talk)) return false; }
         else if (key == "toggle_conversation_hotkey") { if (!hotkey(cfg.hotkeys.toggleConversation)) return false; }
         else if (key == "toggle_mute_hotkey") { if (!hotkey(cfg.hotkeys.toggleMute)) return false; }
@@ -130,7 +127,14 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         else if (key == "browser_url") cfg.browser.url = val;
         // a10: Chromium-family selection. browser_path (a8/a9) is
         // kept as an alias of browser_executable.
-        else if (key == "browser_kind") cfg.browser.kind = val;
+        else if (key == "browser_kind")
+            // a47: Windows "chromium" leftovers fall back to
+            // auto (the choice left the Windows UI).
+#ifdef _WIN32
+            cfg.browser.kind = normalizeBrowserKind(val, true);
+#else
+            cfg.browser.kind = normalizeBrowserKind(val, false);
+#endif
         else if (key == "browser_executable")
             cfg.browser.executable = val;
         else if (key == "browser_path") cfg.browser.browserPath = val;
@@ -222,16 +226,35 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.update.autoDownload = (val == "true" || val == "1");
         else if (key == "update_asset_pattern")
             cfg.update.assetPattern = val;
-        else if (key == "hand") cfg.hand = val;
+        else if (key == "hand") {
+            // Pre-a47 key. Also accept hand = hmd.
+            if (val == "hmd") cfg.followTarget = "hmd";
+            else if (val == "left" || val == "right") {
+                cfg.hand = val;
+                if (cfg.followTarget != "hmd")
+                    cfg.followTarget = val;
+            }
+        }
+        else if (key == "panel_follow") {
+            if (val == "left" || val == "right" ||
+                val == "hmd") {
+                cfg.followTarget = val;
+                if (val != "hmd") cfg.hand = val;
+            }
+        }
         else if (key == "panel_width_meters") cfg.panelWidthMeters = std::stof(val);
         else if (key == "offset_x") cfg.offsetX = std::stof(val);
         else if (key == "offset_y") cfg.offsetY = std::stof(val);
         else if (key == "offset_z") cfg.offsetZ = std::stof(val);
         else if (key == "tilt_degrees") cfg.tiltDegrees = std::stof(val);
         else if (key == "start_visible") cfg.startVisible = (val == "true" || val == "1");
-        // a40: own laser pointer (default true; see config.hpp).
+        // a47: the own laser is always on; an old own_laser
+        // line is ignored (and dropped on save).
         else if (key == "own_laser")
-            cfg.ownLaser = (val == "true" || val == "1");
+            logPrintf("[muse-voice][config] ignoring removed "
+                        "'own_laser = %s' (a47: own laser is "
+                        "always on)\n",
+                        val.c_str());
         // a41: own-laser ray angle (clamped to the UI range).
         else if (key == "laser_pitch_degrees")
             cfg.laserPitchDegrees = clampLaserPitch(std::stof(val));
@@ -246,9 +269,18 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
         else if (key == "wrist_offset_quat_y") cfg.savedOffset.rotation.y = std::stof(val);
         else if (key == "wrist_offset_quat_z") cfg.savedOffset.rotation.z = std::stof(val);
         else if (key == "wrist_offset_quat_w") cfg.savedOffset.rotation.w = std::stof(val);
+        else if (key == "hmd_offset_pos_x") { cfg.savedHmdOffset.position.x = std::stof(val); cfg.hasSavedHmdOffset = true; }
+        else if (key == "hmd_offset_pos_y") cfg.savedHmdOffset.position.y = std::stof(val);
+        else if (key == "hmd_offset_pos_z") cfg.savedHmdOffset.position.z = std::stof(val);
+        else if (key == "hmd_offset_quat_x") cfg.savedHmdOffset.rotation.x = std::stof(val);
+        else if (key == "hmd_offset_quat_y") cfg.savedHmdOffset.rotation.y = std::stof(val);
+        else if (key == "hmd_offset_quat_z") cfg.savedHmdOffset.rotation.z = std::stof(val);
+        else if (key == "hmd_offset_quat_w") cfg.savedHmdOffset.rotation.w = std::stof(val);
         else logPrintf("[muse-voice][config] ignoring unknown key '%s'\n", key.c_str());
     }
     cfg.savedOffset.rotation = cfg.savedOffset.rotation.normalized();
+    cfg.savedHmdOffset.rotation =
+        cfg.savedHmdOffset.rotation.normalized();
     return true;
 }
 
@@ -260,6 +292,23 @@ Transform defaultWristOffset(const Config& cfg) {
     return t;
 }
 
+Transform defaultHmdOffset() {
+    // 55 cm in front of the HMD, 18 cm below eye line,
+    // tilted up 20 degrees toward the eyes. Adjustable in
+    // the settings UI (Display+Input tab, position rows).
+    float half = -20.0f * 3.14159265f / 360.0f;
+    Transform t;
+    t.position = {0.0f, -0.18f, -0.55f};
+    t.rotation = Quat{std::sin(half), 0, 0, std::cos(half)}.normalized();
+    return t;
+}
+
+Transform defaultFollowOffset(const Config& cfg,
+                              const std::string& followTarget) {
+    return followTarget == "hmd" ? defaultHmdOffset()
+                                 : defaultWristOffset(cfg);
+}
+
 static std::string fmtFloat(float v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.6f", (double)v);
@@ -269,8 +318,10 @@ static std::string fmtFloat(float v) {
 // Replace the given keys in place (preserving all other lines,
 // including comments), append any that were missing, create the
 // file if needed.
-static bool saveKeyValues(const std::string& path,
-                          std::map<std::string, std::string> kv) {
+static bool saveKeyValues(
+    const std::string& path,
+    std::map<std::string, std::string> kv,
+    const std::vector<std::string>& removeKeys = {}) {
     // Read existing lines, replace our keys in place, append the rest.
     std::vector<std::string> lines;
     {
@@ -278,17 +329,29 @@ static bool saveKeyValues(const std::string& path,
         std::string line;
         while (std::getline(in, line)) lines.push_back(line);
     }
+    std::vector<std::string> kept;
     for (std::string& line : lines) {
         std::string t = trim(line);
         size_t eq = t.find('=');
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos) {
+            kept.push_back(line);
+            continue;
+        }
         std::string key = trim(t.substr(0, eq));
+        // a47: drop removed settings (input_mode /
+        // button_input_mode / own_laser) on save.
+        bool removed = false;
+        for (const std::string& rk : removeKeys)
+            if (key == rk) removed = true;
+        if (removed) continue;
+        kept.push_back(line);
         auto it = kv.find(key);
         if (it != kv.end()) {
-            line = key + " = " + it->second;
+            kept.back() = key + " = " + it->second;
             kv.erase(it);
         }
     }
+    lines = kept;
     if (!kv.empty() && lines.empty())
         lines.push_back("# SteamVR Voice Interface for Muse config "
                             "(saved automatically)");
@@ -308,15 +371,18 @@ static bool saveKeyValues(const std::string& path,
     return out.good();
 }
 
-bool saveOffsetToConfig(const std::string& path, const Transform& offset) {
-    return saveKeyValues(path,
-                         {{"wrist_offset_pos_x", fmtFloat(offset.position.x)},
-                          {"wrist_offset_pos_y", fmtFloat(offset.position.y)},
-                          {"wrist_offset_pos_z", fmtFloat(offset.position.z)},
-                          {"wrist_offset_quat_x", fmtFloat(offset.rotation.x)},
-                          {"wrist_offset_quat_y", fmtFloat(offset.rotation.y)},
-                          {"wrist_offset_quat_z", fmtFloat(offset.rotation.z)},
-                          {"wrist_offset_quat_w", fmtFloat(offset.rotation.w)}});
+bool saveOffsetToConfig(const std::string& path,
+                        const Transform& offset, bool hmd) {
+    std::string p = hmd ? "hmd_offset_" : "wrist_offset_";
+    return saveKeyValues(
+        path,
+        {{p + "pos_x", fmtFloat(offset.position.x)},
+         {p + "pos_y", fmtFloat(offset.position.y)},
+         {p + "pos_z", fmtFloat(offset.position.z)},
+         {p + "quat_x", fmtFloat(offset.rotation.x)},
+         {p + "quat_y", fmtFloat(offset.rotation.y)},
+         {p + "quat_z", fmtFloat(offset.rotation.z)},
+         {p + "quat_w", fmtFloat(offset.rotation.w)}});
 }
 
 bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
@@ -336,11 +402,15 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                            chatLogPopupSizeCode(cfg.chatLogPopupSize)},
                           {"adapter", cfg.adapter},
                           {"browser_kind", cfg.browser.kind},
-                          {"button_input_mode", cfg.inputMode},
-                          {"hand", cfg.hand},
+                          {"panel_follow", cfg.followTarget},
+                          // hand = last hand used (older-build
+                          // compat); when following a hand it
+                          // is that hand.
+                          {"hand", cfg.followTarget == "hmd"
+                                       ? cfg.hand
+                                       : cfg.followTarget},
                           {"panel_width_meters", fmtFloat(cfg.panelWidthMeters)},
                           {"start_visible", cfg.startVisible ? "true" : "false"},
-                          {"own_laser", cfg.ownLaser ? "true" : "false"},
                           {"laser_pitch_degrees",
                            fmtFloat(clampLaserPitch(
                                cfg.laserPitchDegrees))},
@@ -348,7 +418,9 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                            fmtFloat(clampLaserYaw(
                                cfg.laserYawDegrees))},
                           {"desktop_settings_window",
-                           cfg.desktopSettingsWindow ? "true" : "false"}});
+                           cfg.desktopSettingsWindow ? "true" : "false"}},
+                         {"input_mode", "button_input_mode",
+                          "own_laser"});
 }
 
 }  // namespace muse_voice

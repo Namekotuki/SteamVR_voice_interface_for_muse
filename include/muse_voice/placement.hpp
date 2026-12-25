@@ -119,43 +119,8 @@ private:
     bool armed_ = true;
 };
 
-// a31: temporal latch for laser-mouse mode. The spatial
-// enter/exit hysteresis above was not enough on device: the
-// laser appeared for an instant and vanished while the user was
-// still aiming at the wrist panel. Two things can make the
-// computed ray flicker out even though the user has not moved
-// off the panel: the wrist panel moves with the other hand, and
-// SteamVR's own laser direction is not exactly the controller
-// -Z ray this app computes with. So once aiming is detected the
-// interactive request is held for a short grace period after
-// the last aiming hit, and while SteamVR itself reports the
-// laser inside the overlay (mouse-move events, cleared by
-// mouse-leave) the request is held regardless of the computed
-// ray -- SteamVR's intersection test is authoritative. The
-// request still drops promptly after the laser truly leaves
-// (mouse-leave + grace expiry), so controller buttons are not
-// gated on the laser the rest of the time (a6/a7).
-class LaserLatch {
-public:
-    explicit LaserLatch(double holdSeconds = 2.0)
-        : holdSeconds_(holdSeconds) {}
-    // Feed once per frame. `aiming` is the computed-ray hit,
-    // `mouseInside` is SteamVR's own laser-inside report.
-    // Returns whether laser-mouse mode should be requested.
-    bool update(double nowSeconds, bool aiming, bool mouseInside);
-    void reset() {
-        active_ = false;
-        lastHit_ = -1e9;
-    }
-    bool active() const { return active_; }
-
-private:
-    double holdSeconds_;
-    double lastHit_ = -1e9;
-    bool active_ = false;
-};
-
-// The panel always follows the wrist controller. What the user can
+// The panel follows its follow target (a hand controller,
+// or the HMD since a47). What the user can
 // change by grabbing it is the panel's offset *relative to that
 // controller* (position + orientation in controller space).
 //
@@ -189,6 +154,11 @@ public:
 
     // Set the wrist offset directly (e.g. restored from config).
     void setOffset(const Transform& offset) { offset_ = offset; }
+    // a47: the default depends on the follow target (hand vs
+    // HMD); switching target swaps both default and offset.
+    void setDefaultOffset(const Transform& offset) {
+        defaultOffset_ = offset;
+    }
     // Back to the default offset (panel "RESET" button / reset action).
     void resetToDefault() {
         grabbing_ = false;
@@ -221,5 +191,23 @@ private:
     Transform grabCurrent_ = Transform::identity();  // panel absolute, live
     Transform lastPointer_ = Transform::identity();
 };
+
+// a47: panel position adjustment from the settings window.
+// The offset is relative to the follow target (left/right
+// controller or HMD). Axes 0..2 move X/Y/Z by
+// kPanelOffsetMoveStepMeters (1 cm); axes 3..5 rotate
+// pitch (X) / yaw (Y) / roll (Z) by
+// kPanelOffsetRotateStepDegrees (2 degrees) about the
+// follow target's axes. `dir` is +1 or -1. Position is
+// clamped per axis so the panel cannot be adjusted out of
+// reach; rotation is unclamped (display wraps).
+constexpr float kPanelOffsetMoveStepMeters = 0.01f;
+constexpr float kPanelOffsetRotateStepDegrees = 2.0f;
+constexpr float kPanelOffsetMaxMeters = 1.0f;
+void adjustPanelOffset(Transform& offset, int axis, int dir);
+// Pitch/yaw/roll in degrees for display, extracted as
+// R = Ry(yaw) * Rx(pitch) * Rz(roll). Pitch is in
+// [-90, 90], yaw/roll in [-180, 180].
+Vec3 panelOffsetEulerDegrees(const Quat& rotation);
 
 }  // namespace muse_voice

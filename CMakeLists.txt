@@ -40,7 +40,6 @@ add_library(steamvr_voice_interface_for_muse_core STATIC
   src/chat_log.cpp
   src/dashboard.cpp
   src/placement.cpp
-  src/legacy_input.cpp
   src/updater.cpp
 )
 target_include_directories(steamvr_voice_interface_for_muse_core PUBLIC include)
@@ -114,6 +113,11 @@ set(MUSE_VOICE_OPENVR_DIR "" CACHE PATH "Existing OpenVR SDK directory (optional
 
 add_executable(steamvr-voice-interface-for-muse src/main.cpp)
 if(WIN32)
+  # a47: GUI subsystem -- no debug console window on launch
+  # (logs go to muse-voice.log; CLI modes attach to the
+  # parent terminal, see main()). WinMain shim is in main.cpp.
+  set_target_properties(steamvr-voice-interface-for-muse
+    PROPERTIES WIN32_EXECUTABLE TRUE)
   # Desktop settings window (a8): Windows PC only. A Steam Frame
   # standalone build omits this file; the VR dashboard remains.
   target_sources(steamvr-voice-interface-for-muse PRIVATE src/desktop_window.cpp)

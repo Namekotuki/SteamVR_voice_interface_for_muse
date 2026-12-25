@@ -23,9 +23,14 @@ class DesktopSettingsWindow {
 public:
     using ViewProvider = std::function<DashboardView()>;
     using ButtonHandler = std::function<void(DashboardButton)>;
+    using QuitHandler = std::function<void()>;
 
+    // a47: onQuit is the tray menu's Exit item -- with the
+    // debug console gone, the tray is the desktop quit path
+    // (SteamVR quit still works too).
     DesktopSettingsWindow(ViewProvider view, ButtonHandler onButton,
-                          std::string version);
+                          std::string version,
+                          QuitHandler onQuit = nullptr);
     ~DesktopSettingsWindow();
     DesktopSettingsWindow(const DesktopSettingsWindow&) = delete;
     DesktopSettingsWindow& operator=(const DesktopSettingsWindow&) =
@@ -47,7 +52,7 @@ public:
                            int& h) const;
     // Pumps Win32 messages; call every frame from the main loop.
     // Closing the window only hides it (tray icon / dashboard
-    // button reopens); it never quits the app.
+    // button reopens); quitting is the tray menu's Exit item.
     void pump();
 
 private:

@@ -144,11 +144,23 @@ std::vector<ChatMessage> normalizeAll(
     return out;
 }
 
+// a46: roles are compatible when equal or when either side
+// is still unknown. The probe's role inference can resolve
+// a message a poll or two after it first appears (geometry
+// settles, a neighbour becomes known); treating that as a
+// brand-new message would pop a duplicate bubble.
+bool roleCompatible(const std::string& a, const std::string& b) {
+    return a == b || a.empty() || b.empty();
+}
+bool sameMessage(const ChatMessage& a, const ChatMessage& b) {
+    return roleCompatible(a.role, b.role) && a.text == b.text;
+}
+
 // True when `next` reads as the same message still streaming:
-// same role and one text is a prefix of the other (the page
-// grows the caption/message in place), or a small edit.
+// same (or not-yet-known) role and one text is a prefix of
+// the other (the page grows the caption/message in place).
 bool sameStreamingMessage(const ChatMessage& a, const ChatMessage& b) {
-    if (a.role != b.role) return false;
+    if (!roleCompatible(a.role, b.role)) return false;
     const std::string& s = a.text.size() <= b.text.size() ? a.text : b.text;
     const std::string& l = a.text.size() <= b.text.size() ? b.text : a.text;
     return l.compare(0, s.size(), s) == 0;
@@ -167,10 +179,21 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
     if (snap == lastSnapshot_) return false;
 
     // Common prefix: everything before it is old history.
+    // a46: role-compatible comparison, and a role that
+    // resolved since the last snapshot is adopted into the
+    // live popup instead of re-popping the message.
     size_t common = 0;
     while (common < snap.size() && common < lastSnapshot_.size() &&
-           snap[common] == lastSnapshot_[common])
+           sameMessage(snap[common], lastSnapshot_[common])) {
+        if (enabled_ && !snap[common].role.empty()) {
+            for (ChatPopupEntry& e : entries_) {
+                if (e.text == snap[common].text &&
+                    roleCompatible(e.role, snap[common].role))
+                    e.role = snap[common].role;
+            }
+        }
         ++common;
+    }
 
     bool changed = false;
     if (enabled_) {
@@ -182,7 +205,10 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
             snap.size() == lastSnapshot_.size() &&
             sameStreamingMessage(lastSnapshot_[common], snap[common]) &&
             !entries_.empty() &&
-            entries_.back().role == snap[common].role) {
+            roleCompatible(entries_.back().role,
+                           snap[common].role)) {
+            if (!snap[common].role.empty())
+                entries_.back().role = snap[common].role;
             entries_.back().text = snap[common].text;
             entries_.back().updatedAt = now;
             changed = true;
@@ -523,61 +549,146 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
         pixels_.assign((size_t)w * h * 4, 0);
         scratch_.assign((size_t)w * h * 4, 0);
         hasFrame_ = false;  // force present at the new size
+        anim_.clear();
+        ghosts_.clear();
+        lastBubbles_.clear();
+        layoutKey_.clear();
     }
+    // a46: animation clock. A non-advancing clock is a
+    // static preview (dashboard sample bubbles at a fixed
+    // "now"): snap everything, drop ghosts, so the preview
+    // is exact and repeat renders stay free via the frame
+    // gate. A long gap (panel hidden, adapter switch) also
+    // snaps instead of sliding across the strip.
+    double dt = lastRenderNow_ < 0 ? 0 : v.now - lastRenderNow_;
+    bool snap = dt <= 0 || dt > 0.5;
+    if (snap) {
+        ghosts_.clear();
+        dt = 0;
+    }
+    lastRenderNow_ = v.now;
+
+    // Layout (cached: wrapping is clock-independent).
+    std::string key;
+    key.reserve(256);
+    key += std::to_string((int)v.fontSize) + "/" +
+           std::to_string((int)v.popupSize) + "/" +
+           std::to_string((int)v.language) + ";";
+    for (const ChatPopupEntry& e : v.entries) {
+        key += e.role;
+        key += e.expanded ? 'E' : 'C';
+        key += e.text;
+        key += '\x1f';
+    }
+    if (key != layoutKey_) {
+        layoutKey_ = key;
+        layoutCache_ = chatPopupLayout(v);
+    }
+    const std::vector<ChatBubbleLayout>& layouts = layoutCache_;
+
+    auto entryKey = [](const ChatPopupEntry& e) {
+        // shownAt + text head: streaming growth keeps the
+        // head, and two entries in one snapshot differ in
+        // text. Role is deliberately excluded so a role
+        // resolving late (a46) does not restart the slide.
+        return std::to_string((long long)(e.shownAt * 1000)) +
+               "|" + e.text.substr(0, 48);
+    };
+
+    // Ghosts: bubbles present last frame, gone now (expired
+    // early, pushed out by newer entries, log disabled).
+    // They fade and drift up briefly instead of vanishing
+    // in one frame. Expiry normally fades alpha to ~0
+    // first, so those ghosts are skipped as invisible.
+    if (!snap) {
+        std::vector<std::string> current;
+        for (const ChatBubbleLayout& b : layouts)
+            current.push_back(entryKey(v.entries[b.entryIndex]));
+        for (const LastBubble& lb : lastBubbles_) {
+            if (std::find(current.begin(), current.end(),
+                          lb.key) != current.end())
+                continue;
+            if (lb.alpha < 0.03f) continue;
+            bool already = false;
+            for (const Ghost& g : ghosts_)
+                if (entryKey(g.entry) == lb.key) already = true;
+            if (!already)
+                ghosts_.push_back(
+                    {lb.entry, lb.layout, lb.x, lb.y, lb.alpha,
+                     v.now});
+        }
+    }
+
     std::fill(scratch_.begin(), scratch_.end(), 0);
     Canvas c{scratch_.data(), width_, height_};
     c.japaneseLatin = v.language == Language::Japanese;  // a28
     const UiStrings& ui = uiStrings(v.language);
     const ChatFontMetrics fm = chatFontMetrics(v.fontSize);  // a43
 
-    for (const ChatBubbleLayout& b : chatPopupLayout(v)) {
-        const ChatPopupEntry& e = v.entries[b.entryIndex];
-        // Fade in quickly, fade out over the last half second.
-        // A pinned (expanded + keep-expanded) entry never
-        // fades out: it stays until collapsed.
-        bool pinned = v.keepExpanded && e.expanded;
-        double age = v.now - e.shownAt;
-        double remain = v.seconds - (v.now - e.updatedAt);
-        float alpha = 1.0f;
-        if (age < 0.25) alpha = std::min(alpha, (float)(age / 0.25));
-        if (!pinned && remain < 0.5)
-            alpha = std::min(alpha, (float)std::max(0.0, remain / 0.5));
+    // Ease factor for this frame (frame-rate independent):
+    // ~0.2 per 60 fps frame, settling in about 0.3 s.
+    const float ease =
+        snap ? 1.0f : (float)(1.0 - std::exp(-dt * 13.0));
+    const float fadeEase =
+        snap ? 1.0f : (float)(1.0 - std::exp(-dt * 10.0));
+
+    bool moving = !ghosts_.empty();
+    std::vector<LastBubble> newLast;
+
+    auto drawBubble = [&](const ChatPopupEntry& e,
+                          const ChatBubbleLayout& b, float ax,
+                          float ay, float alpha, bool ghost) {
         auto fade = [&](Color col) {
-            col.a = (uint8_t)(col.a * alpha);
+            col.a = (uint8_t)(col.a * std::clamp(alpha, 0.0f, 1.0f));
             return col;
         };
-
+        int ox = (int)std::lround(ax) - b.x;
+        int oy = (int)std::lround(ay) - b.y;
+        // a46: unknown role renders neutrally (grey border,
+        // "CHAT" label) instead of as Muse. User is blue,
+        // matching the settings preview.
         bool isUser = e.role == "user";
-        Color border = isUser ? Color{96, 165, 250, 255} : kBorder;
-        c.roundedRect(b.x, b.y, b.w, b.h, 18, fade(border));
-        c.roundedRect(b.x + 3, b.y + 3, b.w - 6, b.h - 6, 15,
-                      fade(Color{16, 22, 35, 238}));
+        bool isMuse = e.role == "muse";
+        Color border = isUser ? Color{96, 165, 250, 255}
+                       : isMuse ? kBorder
+                                : Color{148, 163, 184, 255};
+        c.roundedRect(b.x + ox, b.y + oy, b.w, b.h, 18,
+                      fade(border));
+        c.roundedRect(b.x + 3 + ox, b.y + 3 + oy, b.w - 6,
+                      b.h - 6, 15, fade(Color{16, 22, 35, 238}));
         std::string who = isUser ? ui.chatYou
-                          : !v.museName.empty() ? v.museName
-                                                : ui.chatMuse;
+                          : isMuse
+                              ? (!v.museName.empty() ? v.museName
+                                                     : ui.chatMuse)
+                              : ui.chatUnknown;
         // Role label grows with the text (a43), capped at
         // scale 3 so a long Muse name still fits the bubble.
-        c.text(b.x + 20, b.y + (fm.headerHeight - 7 * fm.textScale) / 2,
+        c.text(b.x + 20 + ox,
+               b.y + oy + (fm.headerHeight - 7 * fm.textScale) / 2,
                who, std::min(fm.textScale, 3),
-               fade(isUser ? Color{147, 197, 253, 255} : kAccent));
-        int ty = b.y + fm.headerHeight;
+               fade(isUser ? Color{147, 197, 253, 255}
+                    : isMuse ? kAccent
+                             : Color{203, 213, 225, 255}));
+        int ty = b.y + oy + fm.headerHeight;
         for (const std::string& line : b.lines) {
-            c.text(b.x + 20, ty, line, fm.textScale, fade(kText));
+            c.text(b.x + 20 + ox, ty, line, fm.textScale,
+                   fade(kText));
             ty += fm.lineHeight;
         }
-        if (b.expandable) {
+        if (b.expandable && !ghost) {
             // Expand/collapse arrow pill at the bubble bottom:
             // chevron down + "full text" while collapsed,
             // chevron up + "collapse" while expanded.
             bool hover = (v.hoverEntry == b.entryIndex);
-            c.roundedRect(b.arrowX, b.arrowY, b.arrowW, b.arrowH,
-                          14,
+            c.roundedRect(b.arrowX + ox, b.arrowY + oy, b.arrowW,
+                          b.arrowH, 14,
                           fade(hover ? kButtonHover : kButton));
             if (hover)
-                c.roundedRect(b.arrowX, b.arrowY + b.arrowH - 5,
+                c.roundedRect(b.arrowX + ox,
+                              b.arrowY + oy + b.arrowH - 5,
                               b.arrowW, 5, 2, fade(kAccent));
-            int cx = b.arrowX + 26;
-            int cy = b.arrowY + b.arrowH / 2;
+            int cx = b.arrowX + ox + 26;
+            int cy = b.arrowY + oy + b.arrowH / 2;
             Color chev = fade(kAccent);
             if (b.expanded) {  // chevron up: fold back
                 c.line(cx - 9, cy + 5, cx, cy - 6, 5, chev);
@@ -586,12 +697,14 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
                 c.line(cx - 9, cy - 5, cx, cy + 6, 5, chev);
                 c.line(cx, cy + 6, cx + 9, cy - 5, 5, chev);
             }
-            c.text(b.arrowX + 46, b.arrowY + 7,
+            c.text(b.arrowX + ox + 46, b.arrowY + oy + 7,
                    b.expanded ? ui.chatCollapse : ui.chatExpand, 2,
                    fade(kText));
         }
         // Remaining-time bar along the bubble bottom (full and
         // amber while pinned, so it reads as "not expiring").
+        bool pinned = v.keepExpanded && e.expanded && !ghost;
+        double remain = v.seconds - (v.now - e.updatedAt);
         float frac = pinned ? 1.0f
                      : v.seconds > 0
                          ? std::clamp((float)(remain / v.seconds),
@@ -599,9 +712,93 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
                          : 0.0f;
         int barW = (int)((b.w - 40) * frac);
         if (barW > 0)
-            c.roundedRect(b.x + 20, b.y + b.h - 5, barW, 3, 1,
-                          fade(pinned ? kAccent : border));
+            c.roundedRect(b.x + 20 + ox, b.y + oy + b.h - 5, barW,
+                          3, 1, fade(pinned ? kAccent : border));
+    };
+
+    // Ghosts first (behind live bubbles), fading out.
+    if (!snap) {
+        ghosts_.erase(
+            std::remove_if(
+                ghosts_.begin(), ghosts_.end(),
+                [&](Ghost& g) {
+                    g.alpha *= (float)std::exp(-dt * 9.0);
+                    g.y -= (float)(18.0 * dt);
+                    return g.alpha < 0.02f ||
+                           v.now - g.born > 0.45;
+                }),
+            ghosts_.end());
     }
+    for (const Ghost& g : ghosts_)
+        drawBubble(g.entry, g.layout, g.x, g.y, g.alpha, true);
+    if (!ghosts_.empty()) moving = true;
+
+    for (const ChatBubbleLayout& b : layouts) {
+        const ChatPopupEntry& e = v.entries[b.entryIndex];
+        // Fade in quickly, fade out over the last half second.
+        // A pinned (expanded + keep-expanded) entry never
+        // fades out: it stays until collapsed.
+        bool pinned = v.keepExpanded && e.expanded;
+        double age = v.now - e.shownAt;
+        double remain = v.seconds - (v.now - e.updatedAt);
+        float targetAlpha = 1.0f;
+        if (age < 0.25)
+            targetAlpha =
+                std::min(targetAlpha, (float)(age / 0.25));
+        if (!pinned && remain < 0.5)
+            targetAlpha = std::min(
+                targetAlpha, (float)std::max(0.0, remain / 0.5));
+
+        std::string k = entryKey(e);
+        auto it = anim_.find(k);
+        if (it == anim_.end()) {
+            // New bubble: slide in from below and from its
+            // speaker's side (user right, Muse left), unless
+            // it is already old (preview / first frame after
+            // a gap), in which case it starts in place.
+            AnimState st;
+            if (snap || age > 0.35) {
+                st = {(float)b.x, (float)b.y, targetAlpha};
+            } else {
+                float side = e.role == "user" ? 26.0f
+                             : e.role == "muse" ? -26.0f
+                                                : 0.0f;
+                st = {(float)b.x + side, (float)b.y + 30.0f, 0.0f};
+            }
+            it = anim_.emplace(k, st).first;
+        }
+        AnimState& st = it->second;
+        st.x += ((float)b.x - st.x) * ease;
+        st.y += ((float)b.y - st.y) * ease;
+        st.alpha += (targetAlpha - st.alpha) * fadeEase;
+        if (std::abs(st.x - b.x) > 0.5f ||
+            std::abs(st.y - b.y) > 0.5f ||
+            std::abs(st.alpha - targetAlpha) > 0.02f)
+            moving = true;
+        // The remaining-time bar and the fades move every
+        // frame while an unpinned entry is up.
+        if (!pinned && remain > 0) moving = true;
+
+        drawBubble(e, b, st.x, st.y, st.alpha, false);
+        newLast.push_back({k, e, b, st.x, st.y, st.alpha});
+    }
+    // Forget animation state for entries that are gone and
+    // whose ghost has finished, so the map stays small.
+    if (anim_.size() > 16) {
+        std::vector<std::string> keep;
+        for (const LastBubble& lb : newLast) keep.push_back(lb.key);
+        for (const Ghost& g : ghosts_)
+            keep.push_back(entryKey(g.entry));
+        for (auto it = anim_.begin(); it != anim_.end();) {
+            if (std::find(keep.begin(), keep.end(), it->first) ==
+                keep.end())
+                it = anim_.erase(it);
+            else
+                ++it;
+        }
+    }
+    lastBubbles_ = std::move(newLast);
+    animating_ = moving && !snap;
 
     if (hasFrame_ &&
         std::memcmp(scratch_.data(), pixels_.data(), pixels_.size()) == 0)

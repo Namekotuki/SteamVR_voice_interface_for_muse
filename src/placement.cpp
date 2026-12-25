@@ -169,18 +169,6 @@ bool rayIntersectsPanel(const Transform& pointer, const Transform& panel,
                        marginScale, hit);
 }
 
-bool LaserLatch::update(double nowSeconds, bool aiming,
-                        bool mouseInside) {
-    if (aiming || mouseInside) {
-        lastHit_ = nowSeconds;
-        active_ = true;
-        return true;
-    }
-    if (active_ && nowSeconds - lastHit_ <= holdSeconds_)
-        return true;  // grace period: do not flicker off
-    active_ = false;
-    return false;
-}
 
 void PanelPlacement::beginGrab(const Transform& pointer,
                                const Transform& panel) {
@@ -246,5 +234,40 @@ Transform PanelPlacement::endGrab(const Transform& wrist) {
 }
 
 void PanelPlacement::cancelGrab() { grabbing_ = false; }
+
+void adjustPanelOffset(Transform& offset, int axis, int dir) {
+    if (dir == 0) return;
+    float sign = dir > 0 ? 1.0f : -1.0f;
+    if (axis >= 0 && axis <= 2) {
+        float* comp = axis == 0   ? &offset.position.x
+                      : axis == 1 ? &offset.position.y
+                                  : &offset.position.z;
+        *comp = std::clamp(*comp + sign * kPanelOffsetMoveStepMeters,
+                           -kPanelOffsetMaxMeters,
+                           kPanelOffsetMaxMeters);
+        return;
+    }
+    if (axis < 3 || axis > 5) return;
+    const float half = sign * kPanelOffsetRotateStepDegrees *
+                       3.14159265f / 360.0f;
+    float sn = std::sin(half), cs = std::cos(half);
+    Quat delta = axis == 3   ? Quat{sn, 0, 0, cs}
+                 : axis == 4 ? Quat{0, sn, 0, cs}
+                             : Quat{0, 0, sn, cs};
+    // Premultiply: rotate about the follow target's axes,
+    // so pitch always tilts the panel up/down relative to
+    // the hand/HMD regardless of its current orientation.
+    offset.rotation = (delta * offset.rotation).normalized();
+}
+
+Vec3 panelOffsetEulerDegrees(const Quat& rotation) {
+    Mat34 m = mat34FromTransform(
+        Transform{Vec3{}, rotation.normalized()});
+    const float rad2deg = 180.0f / 3.14159265f;
+    float pitch = std::asin(std::clamp(-m.m[1][2], -1.0f, 1.0f));
+    float yaw = std::atan2(m.m[0][2], m.m[2][2]);
+    float roll = std::atan2(m.m[1][0], m.m[1][1]);
+    return {pitch * rad2deg, yaw * rad2deg, roll * rad2deg};
+}
 
 }  // namespace muse_voice

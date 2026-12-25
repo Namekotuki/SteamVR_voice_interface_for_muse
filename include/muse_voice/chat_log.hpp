@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 #include "muse_voice/i18n.hpp"
@@ -235,13 +236,51 @@ public:
     const uint8_t* data() const { return pixels_.data(); }
     int width() const { return width_; }
     int height() const { return height_; }
+    // a46: true while a bubble is still sliding/fading, a
+    // removed bubble is fading out, or a remaining-time bar
+    // is moving -- i.e. the shell should keep rendering at
+    // animation rate (~60 fps) instead of idling. False
+    // when the strip is static (e.g. only a pinned expanded
+    // entry), so no texture uploads happen then.
+    bool animating() const { return animating_; }
 
 private:
+    // a46 animation state, keyed by entry identity
+    // (role + shownAt + text head, so streaming text keeps
+    // its bubble). Positions ease toward the layout target
+    // every render; new bubbles slide in, bubbles pushed up
+    // by a newer one glide instead of jumping, and removed
+    // bubbles linger briefly as fading ghosts.
+    struct AnimState {
+        float x = 0, y = 0, alpha = 0;
+    };
+    struct Ghost {
+        ChatPopupEntry entry;
+        ChatBubbleLayout layout;
+        float x = 0, y = 0, alpha = 0;
+        double born = 0;
+    };
+    struct LastBubble {
+        std::string key;
+        ChatPopupEntry entry;
+        ChatBubbleLayout layout;
+        float x = 0, y = 0, alpha = 0;
+    };
     std::vector<uint8_t> pixels_;
     std::vector<uint8_t> scratch_;
     int width_ = kWidth;
     int height_ = kHeight;
     bool hasFrame_ = false;
+    bool animating_ = false;
+    double lastRenderNow_ = -1;
+    std::map<std::string, AnimState> anim_;
+    std::vector<Ghost> ghosts_;
+    std::vector<LastBubble> lastBubbles_;
+    // Layout cache: wrapping every bubble on every 60 fps
+    // frame is wasted work; the layout only depends on the
+    // entries and size settings, not on the clock.
+    std::string layoutKey_;
+    std::vector<ChatBubbleLayout> layoutCache_;
 };
 
 }  // namespace muse_voice

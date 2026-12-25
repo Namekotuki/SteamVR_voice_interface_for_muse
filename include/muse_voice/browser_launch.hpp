@@ -17,7 +17,12 @@ namespace muse_voice {
 // standalone, where the system browser is Chromium).
 //
 // Design decisions (a10):
-//  - browser_kind = auto | chromium | chrome | edge, plus
+//  - browser_kind = auto | chromium | chrome | edge | firefox,
+//    plus (a47: on Windows the settings UI offers Firefox
+//    instead of Chromium; Firefox is not drivable yet -- see
+//    browserKindSupported -- and selecting it reports a clear
+//    unsupported error instead of launching anything. On
+//    Linux/SteamOS Chromium stays the offered kind.)
 //    browser_executable for an explicit path (any Chromium-family
 //    build: Brave, Vivaldi, a portable Chromium, ...).
 //  - "auto" priority is platform-dependent. Windows: Edge first,
@@ -37,7 +42,20 @@ namespace muse_voice {
 //    auto-detection (but not an explicit config path). On SteamOS
 //    this is the escape hatch if Chromium lives somewhere unusual.
 
-enum class BrowserKind { Auto, Chromium, Chrome, Edge, Custom };
+enum class BrowserKind { Auto, Chromium, Chrome, Edge, Firefox, Custom };
+
+// a47: whether this kind can actually be driven today.
+// Chromium-family kinds speak CDP; Firefox would need a
+// WebDriver BiDi transport (session / browsingContext /
+// script.evaluate), a different launch/profile/permission
+// model, and on-device verification, so it is listed in the
+// Windows UI but reports "not supported yet" when chosen.
+bool browserKindSupported(BrowserKind kind);
+// a47: normalize a configured kind string for a platform.
+// On Windows a leftover "chromium" (the choice was removed
+// from the Windows UI) falls back to "auto" instead of
+// breaking; anything else passes through lower-cased.
+std::string normalizeBrowserKind(const std::string& kind, bool windows);
 
 BrowserKind parseBrowserKind(const std::string& s);
 std::string toString(BrowserKind kind);       // "auto", "chromium", ...
@@ -52,7 +70,8 @@ std::vector<BrowserKind> browserKindPriority();
 std::vector<BrowserKind> browserKindPriority(bool windows);
 
 // CDP port for a resolved kind: cfg.debugPort + offset
-// (edge +0 keeps the a8/a9 port, chrome +1, chromium +2, custom +3).
+// (edge +0 keeps the a8/a9 port, chrome +1, chromium +2,
+// custom +3, firefox +4 -- reserved for a future BiDi port).
 int browserDebugPort(const BrowserConfig& cfg, BrowserKind resolved);
 
 // Dedicated profile directory for a resolved kind. An explicit

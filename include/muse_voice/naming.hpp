@@ -41,13 +41,11 @@ inline const char* steamVrAppKey() {
     return "com.namekotuki.steamvr-voice-interface-for-muse";
 }
 
-// Manifest path relative to the install dir. The -legacy variant
-// is for the legacy (pre-SteamVR-Input) polling mode and carries
-// no action manifest.
-inline const char* manifestRelPath(bool legacyInputMode) {
-    return legacyInputMode
-               ? "assets/steamvr-voice-interface-for-muse-legacy.vrmanifest"
-               : "assets/steamvr-voice-interface-for-muse.vrmanifest";
+// Manifest path relative to the install dir. a47: action
+// input only, so there is a single manifest (the old
+// -legacy variant was removed with legacy polling).
+inline const char* manifestRelPath() {
+    return "assets/steamvr-voice-interface-for-muse.vrmanifest";
 }
 
 struct ResolvedConfigPath {

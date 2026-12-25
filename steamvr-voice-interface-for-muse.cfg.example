@@ -21,14 +21,19 @@
 #              including clicking the Muse web UI mute button
 #              (the OS microphone is never muted by this app).
 #   browser  = (a8, default on non-Windows) launch a Chromium-
-#              family browser (Chromium / Chrome / Edge, a10)
+#              family browser (Windows: Chrome / Edge;
+#              Linux/SteamOS: Chromium / Chrome / Edge, a10/a47)
 #              with a dedicated profile and drive Muse web over
 #              the Chrome DevTools Protocol. Log in yourself in
 #              that browser window on first use; the app never
 #              sees your credentials. Do not use that profile for
 #              other sites (local debug port, see README).
-# Also switchable in the settings UI (CONNECTION row: BROWSER /
-# EMBEDDED). Delete this line to use the platform default.
+#              Firefox can be selected on Windows since a47 but
+#              is NOT supported yet (no CDP; WebDriver BiDi
+#              transport not implemented) -- selecting it shows
+#              a clear error and launches nothing.
+# Also switchable in the settings UI (Call tab: CONNECTION /
+# 接続方法). Delete this line to use the platform default.
 adapter = embedded
 
 # UI language (a21): en | ja. Switches the wrist panel and the
@@ -42,7 +47,7 @@ language = en
 #            held, muted on release (default).
 #   toggle = each press flips talking on/off; releasing the
 #            button does nothing.
-# Also switchable in the settings UI (bottom row: TALK MODE
+# Also switchable in the settings UI (Call tab: TALK MODE
 # HOLD / TOGGLE, Japanese: 話し方：長押し／トグル); the
 # choice is saved back here. Explicit
 # mute always wins: muting cancels talking, talk presses do
@@ -53,7 +58,7 @@ talk_mode = hold
 # Chat-log popup above the wrist panel (a25): new chat
 # messages pop up in bubbles above the panel and fade out
 # after chat_log_seconds (3-60, default 8) from their last
-# update. Also switchable in the settings UI (CHAT LOG row:
+# update. Also switchable in the settings UI (Chat Log tab:
 # on/off and -/+ seconds presets); saved back here.
 # a26: a long entry collapses to 3 lines; the arrow at the
 # bottom of its bubble expands it to the full text (tap
@@ -64,15 +69,15 @@ chat_log_enabled = true
 chat_log_seconds = 8
 chat_log_keep_expanded = true
 # a43: chat-log text size: small (default, the pre-a43 size) |
-# medium | large. Also switchable in the settings UI (Display
-# tab, with a live preview of the bubbles); saved back here.
+# medium | large. Also switchable in the settings UI (Chat
+# Log tab since a47, with a test-text preview); saved back.
 chat_log_font_size = small
 # a44: chat-log popup size (the popup overlay itself, in VR):
 # small (0.8x panel width) | medium (default, 1.0x = the
 # pre-a44 size) | large (1.25x). Since a45 this changes only
 # the bubble area (characters per line / expanded lines);
 # glyph size is decided by chat_log_font_size alone. Also
-# switchable in the settings UI (Display tab, reflected in
+# switchable in the settings UI (Chat Log tab, reflected in
 # the preview); saved back here.
 chat_log_popup_size = medium
 # Transcript reading from the Muse web page (shared by both
@@ -111,13 +116,20 @@ browser_detect_avatar = true
 # Browser connection settings (adapter = browser; the page-
 # control settings are shared with the embedded connection).
 browser_url = https://muse.ai
-# Which Chromium-family browser (a10): auto | chromium | chrome | edge
-#   auto = Windows: Edge > Chrome > Chromium (keeps the signed-in
-#          Edge profile from a8/a9); Linux/SteamOS: Chromium >
-#          Chrome > Edge (Steam Frame standalone target).
+# Which browser (a10/a47): auto | firefox | chrome | edge
+# (Linux/SteamOS also: chromium, for a standalone Chromium).
+#   auto = Windows: Edge > Chrome (keeps the signed-in Edge
+#          profile from a8/a9; Firefox is never auto-picked);
+#          Linux/SteamOS: Chromium > Chrome > Edge (Steam
+#          Frame standalone target).
+#   firefox = selectable on Windows but NOT supported yet
+#          (a47): selecting it shows "FIREFOX NOT SUPPORTED
+#          YET" and launches nothing. A leftover Windows
+#          "browser_kind = chromium" falls back to auto.
 # Each kind has its OWN dedicated profile and CDP port, so switching
 # kind means signing in again in the new browser. Also switchable in
-# the dashboard / desktop settings UI (BROWSER KIND row).
+# the settings UI (Call tab, shown only for the external-browser
+# connection).
 browser_kind = auto
 # Explicit executable path (any Chromium-family build). Wins over
 # kind-based detection. STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE env var also
@@ -126,9 +138,10 @@ browser_kind = auto
 # browser_path = (legacy a8/a9 alias of browser_executable)
 # browser_profile_dir = (default: per-kind under
 #                        %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\
-#                        browser-profile[-chromium|-chrome]. Pre-a20
-#                        profiles are not migrated; sign in again.)
-# Base CDP port; per kind: edge +0, chrome +1, chromium +2, custom +3.
+#                        browser-profile[-chromium|-chrome|-firefox].
+#                        Pre-a20 profiles are not migrated.)
+# Base CDP port; per kind: edge +0, chrome +1, chromium +2,
+# custom +3, firefox +4 (reserved for a future BiDi transport).
 browser_debug_port = 9333
 # Extra browser launch flags, space-separated (SteamOS/Chromium
 # quirks escape hatch; appended before the URL).
@@ -217,10 +230,13 @@ embedded_mute_audio = false
 
 # Windows desktop settings window (a8, Windows PC only; omitted in a
 # future Steam Frame standalone build). Same tabbed UI as the
-# SteamVR dashboard (a42); its Browser tab hosts the embedded
-# browser page. Closing it only hides it (the page is parked
+# SteamVR dashboard (a42/a47); its Browser tab hosts the embedded
+# browser page. Settings UI label since a47: "SHOW SETTINGS ON
+# DESKTOP" / 「デスクトップに設定画面を表示」 (Other tab, separate
+# from auto-start). Closing it only hides it (the page is parked
 # offscreen, call/audio continue); reopen from the tray icon or
-# the dashboard Other tab.
+# the dashboard Other tab. Tray right-click -> Exit quits the app
+# (a47: no console window; logs go to muse-voice.log only).
 desktop_settings_window = true
 
 # GitHub Releases self-update (a15, default repo since a16).
@@ -238,45 +254,37 @@ update_check_on_start = true
 update_auto_download = false
 update_asset_pattern = steamvr-voice-interface-for-muse-win64-*.zip
 
-# Controller button input mode: actionset | legacy
-#   actionset = SteamVR Input actions (default, conversation set at
-#               priority 100 like Desktop+, below the overlay-global
-#               band). Rebindable in SteamVR.
-#               "Enable global input from overlays" is NOT needed.
-#   legacy    = poll raw button state without consuming it. Note the
-#               legacy lane only carries the controller profile's
-#               legacy_binding mapping, which may not include the
-#               bumper/dpad on frame_controller.
-# Switching needs an app restart. Also switchable in the dashboard.
-# a7: the key was renamed from input_mode to button_input_mode; an
-# old "input_mode = legacy" line from a5/a6 is ignored on purpose.
-button_input_mode = actionset
+# Controller button input is SteamVR Input actions only since
+# a47 (the legacy raw-button mode was removed). The own laser
+# pointer is always on, and global input is fixed off (the app
+# never turns SteamVR's setting on). Leftover input_mode /
+# button_input_mode / own_laser lines are ignored and dropped
+# on the next settings save.
 
-# Own laser pointer (a40, default true): the wrist panel and
-# chat-log popup are pointed at with a beam the app draws
-# itself (right trigger / grip clicks), instead of SteamVR's
-# laser-mouse mode. SteamVR laser-mouse mode made the
-# conversation buttons (push-to-talk / mute) go inactive
-# whenever the panel was aimed at, and its laser only appears
-# on SteamVR's terms. Set false to restore the old SteamVR
-# laser behaviour. Also switchable in the settings UI footer
-# (OWN LASER: ON/OFF); saved back here.
-own_laser = true
-
-# Own-laser ray angle (a41), degrees relative to the
-# controller pose. SteamVR's laser does not leave along the
-# raw controller axis; it is pitched down from it, so the
+# Laser-pointer angle change (a41/a47), degrees relative to
+# the controller pose. SteamVR's laser does not leave along
+# the raw controller axis; it is pitched down from it, so the
 # default pitch is -40 (positive = ray up, negative = down).
 # Yaw positive = ray right. Adjustable in the settings UI
-# bottom row (LASER ANGLE pitch/yaw -/+ and RESET); saved
-# back here. Ranges: pitch -70..+30, yaw -30..+30.
+# (Display+Input tab, LASER POINTER ANGLE CHANGE /
+# 「レーザーポインターの角度変更」, pitch/yaw -/+ and RESET);
+# saved back here. Ranges: pitch -70..+30, yaw -30..+30.
 laser_pitch_degrees = -40
 laser_yaw_degrees = 0
 
-# Which wrist the panel follows: left | right
+# Overlay-window follow target (a47): left | right | hmd
+# (Japanese UI: 「オーバーレイウィンドウの追従先」). While
+# following the HMD, direct laser operation of the panel is
+# disabled (controller buttons and settings still work).
+# The old "hand = left|right" key is still read (and written
+# back as the last hand used, for older builds).
+panel_follow = left
 hand = left
 
-# Panel size and placement relative to the controller (tune on device).
+# Panel size and placement relative to the follow target
+# (tune on device). Position is also adjustable in the
+# settings UI (Display+Input tab: X/Y/Z in 1 cm steps,
+# pitch/yaw/roll in 2-degree steps, with reset).
 # a43: default width is 0.20 m (was 0.32). A saved value here
 # wins; placement reset in the UI returns to 0.20.
 panel_width_meters = 0.20
@@ -291,12 +299,15 @@ tilt_degrees = -55
 
 start_visible = true
 
-# The panel always follows the wrist controller. Grab its grip bar
-# (bottom strip), drag, and release to change where it sits relative
-# to the controller. That offset is saved here automatically as
-# wrist_offset_pos_* / wrist_offset_quat_* and restored next launch.
-# Use the panel's RESET button (or delete those lines) to return to
-# the default offset above (offset_* / tilt_degrees).
+# The panel follows its follow target. With a hand target, grab
+# its grip bar (bottom strip), drag, and release to change where
+# it sits relative to the controller. Hand and HMD offsets are
+# saved separately, automatically, as wrist_offset_pos_* /
+# wrist_offset_quat_* and hmd_offset_pos_* / hmd_offset_quat_*
+# and restored next launch. Use the settings UI reset (or delete
+# those lines) to return to the defaults (offset_* /
+# tilt_degrees for hands; 55 cm ahead, 18 cm below, tilted up
+# 20 degrees for the HMD).
 
 # Most settings above can also be changed in VR from the SteamVR
 # dashboard (system button -> Muse tab, a3); changes there are

@@ -5,17 +5,20 @@
 #include "muse_voice/chat_log.hpp"  // ChatLogFontSize (a43)
 #include "muse_voice/i18n.hpp"
 #include "muse_voice/panel.hpp"  // Panel::Rect
+#include "muse_voice/placement.hpp"  // Transform (panel offset, a47)
 #include "muse_voice/state.hpp"
 
 namespace muse_voice {
 
-// a42: settings tabs. The tab state is shared between the
-// SteamVR dashboard and the desktop settings window (one App
-// state), so switching on either surface switches both.
-enum class SettingsTab { Call, Display, Input, Browser, Other };
+// a42: settings tabs, reorganised in a47 to Call /
+// Display+Input / Chat Log / Browser / Other. The tab state
+// is shared between the SteamVR dashboard and the desktop
+// settings window (one App state), so switching on either
+// surface switches both.
+enum class SettingsTab { Call, DisplayInput, ChatLog, Browser, Other };
 
-// SteamVR dashboard settings panel (a3; tabbed since a42:
-// Call / Display / Input / Browser / Other, shared verbatim
+// SteamVR dashboard settings panel (a3; tabbed since a42,
+// a47 tab set above, shared verbatim
 // with the desktop settings window, where the Browser tab
 // hosts the embedded WebView2 page itself).
 //
@@ -33,8 +36,7 @@ enum class SettingsTab { Call, Display, Input, Browser, Other };
 
 enum class DashboardButton {
     None,
-    ToggleConversation,
-    ToggleMute,
+    ToggleConversation,  // Call tab: start/end call state (a47)
     // a19: only Browser / Embedded are shown in the UI. The two
     // values below stay for config-file-only connections; they
     // have no button and hitTest never returns them.
@@ -42,64 +44,81 @@ enum class DashboardButton {
     AdapterHotkey,
     AdapterBrowser,  // a8: CDP-driven Muse web in a background browser
     AdapterEmbedded, // a14: WebView2 embedded Muse web (Windows)
-    // a10: Chromium-family browser selection. Each kind has its own
-    // dedicated profile, so switching kind needs a fresh sign-in.
+    // Browser-kind selection (Call tab, external browser only
+    // since a47). Each kind has its own dedicated profile, so
+    // switching kind needs a fresh sign-in. Windows offers
+    // Firefox (not supported yet) instead of Chromium;
+    // Linux/SteamOS offers Chromium (see DashboardView).
     BrowserAuto,
     BrowserChromium,
+    BrowserFirefox,
     BrowserChrome,
     BrowserEdge,
     RelaunchBrowser,  // a11: manual browser recovery
-    HandLeft,
-    HandRight,
+    // a47: overlay-window follow target.
+    FollowLeft,
+    FollowRight,
+    FollowHmd,
     PanelSizeDown,
     PanelSizeUp,
     ResetPlacement,
-    ToggleWristPanel,  // show/hide the wrist panel
+    ToggleWristPanel,  // show/hide the panel
     ToggleAutoLaunch,  // start with SteamVR (app manifest auto-launch)
-    ToggleGlobalInput,  // SteamVR global overlay input setting (a4)
-    InputLegacy,        // raw button polling, game keeps buttons (a5)
-    InputActionSet,     // SteamVR Input actions, rebindable (a5)
-    ToggleDesktopWindow,  // Windows desktop settings window (a8)
+    ToggleDesktopWindow,  // show settings on the desktop (a8/a47)
     // a15: GitHub Releases self-update. One button whose action
     // follows the updater state: CHECK UPDATE -> DOWNLOAD ->
     // APPLY + RESTART. Disabled until update_repo is configured.
     UpdateAction,
-    // a21: UI language switch (footer buttons, always labelled
-    // in their own language so they stay findable).
+    // a21: UI language switch (labels stay in their own
+    // language so they remain findable).
     LanguageEnglish,
     LanguageJapanese,
-    // a23: talk button behaviour selector (bindings box).
+    // a23: talk button behaviour selector (Call tab).
     TalkHold,    // push-to-talk: open while held
     TalkToggle,  // each press flips talking on/off
-    // a25: chat-log popup above the wrist panel.
+    // a25: chat-log popup settings (Chat Log tab since a47).
     ToggleChatLog,       // show/hide popups
     ChatLogSecondsDown,  // shorter display time (presets)
     ChatLogSecondsUp,    // longer display time (presets)
     // a26: expanded (full-text) entries do not expire.
     ToggleChatKeepExpanded,
-    // a43: chat-log text size (Display tab, with preview).
+    // a43: chat-log text size (with preview).
     ChatFontSmall,
     ChatFontMedium,
     ChatFontLarge,
-    // a44: chat-log popup size (Display tab, with preview).
+    // a44: chat-log popup size (with preview).
     ChatPopupSmall,
     ChatPopupMedium,
     ChatPopupLarge,
     // a40: open SteamVR's controller-binding UI for this app
-    // (IVRInput::OpenBindingUI), next to the global-input toggle.
+    // (IVRInput::OpenBindingUI).
     OpenBindingUi,
-    // a40: own laser pointer on/off (footer toggle).
-    ToggleOwnLaser,
-    // a41: own-laser ray angle adjustment (bottom row).
+    // a41: laser-pointer angle adjustment. The own laser
+    // itself is always on since a47 (no toggle).
     LaserPitchDown,
     LaserPitchUp,
     LaserYawDown,
     LaserYawUp,
     LaserAngleReset,
-    // a42: tab bar (always visible) + tab-specific actions.
+    // a47: panel position adjustment (Display+Input tab):
+    // X/Y/Z move and pitch/yaw/roll rotate, relative to the
+    // follow target. See adjustPanelOffset (placement.hpp).
+    OffsetXDown,
+    OffsetXUp,
+    OffsetYDown,
+    OffsetYUp,
+    OffsetZDown,
+    OffsetZUp,
+    OffsetPitchDown,
+    OffsetPitchUp,
+    OffsetYawDown,
+    OffsetYawUp,
+    OffsetRollDown,
+    OffsetRollUp,
+    // Tab bar (always visible) + tab-specific actions.
     TabCall,
-    TabDisplay,
-    TabInput,
+    TabDisplayInput,
+    TabChatLog,
     TabBrowser,
     TabOther,
     OpenBrowserTab,       // Call tab -> Browser tab
@@ -125,21 +144,13 @@ struct InputDiagnostics {
     bool dashboardVisible = false;
     std::string lastEvent = "NONE YET";  // e.g. "PUSH_TO_TALK PRESSED"
     int lastEventAgeSec = -1;  // seconds since lastEvent, -1 = none yet
-    // Set when the user toggles the global-input setting from this UI:
-    // SteamVR may only honour the change after an app restart, so the
-    // diagnostics line says so until the next launch.
-    bool globalInputJustChanged = false;
-    // a5: active input mode and raw legacy buttons currently held,
-    // e.g. "L:APP_MENU R:-", so the Frame controller's legacy
-    // mapping can be identified on device.
-    bool legacyMode = false;
-    std::string rawPressed = "-";
-    // a6 focus diagnostics: whether SteamVR laser-mouse mode is being
-    // requested for the wrist panel (only while aiming at it), whether
-    // the pointer ray currently intersects the panel, whether the app
-    // is receiving system input at all, controller device indices and
-    // the scene (game) process id (0 = no game).
-    bool laserInteractive = false;
+    // a47: global input is fixed off from this app's side
+    // (no setting writes it); the state is only read so an
+    // ON state can be noted in the log. Not shown in the UI.
+    // Whether the own-laser ray currently intersects the
+    // panel, whether the app is receiving system input at
+    // all, controller device indices and the scene (game)
+    // process id (0 = no game).
     bool aimingAtPanel = false;
     bool inputAvailable = false;
     int leftDevice = -1, rightDevice = -1;
@@ -154,9 +165,6 @@ struct InputDiagnostics {
                dashboardVisible == o.dashboardVisible &&
                lastEvent == o.lastEvent &&
                lastEventAgeSec == o.lastEventAgeSec &&
-               globalInputJustChanged == o.globalInputJustChanged &&
-               legacyMode == o.legacyMode && rawPressed == o.rawPressed &&
-               laserInteractive == o.laserInteractive &&
                aimingAtPanel == o.aimingAtPanel &&
                inputAvailable == o.inputAvailable &&
                leftDevice == o.leftDevice && rightDevice == o.rightDevice &&
@@ -183,18 +191,27 @@ struct DashboardView {
     // a9: browser is waiting for the user to sign in; the settings
     // UI shows sign-in guidance meanwhile.
     bool browserLoginWait = false;
-    // a10: configured browser kind ("auto"|"chromium"|"chrome"|
-    // "edge") and the resolved/running browser label ("EDGE", ...;
-    // empty when the browser adapter is not active).
+    // Configured browser kind ("auto"|"chromium"|"firefox"|
+    // "chrome"|"edge") and the resolved/running browser label
+    // ("EDGE", ...; empty when the browser adapter is not
+    // active). a47: the kind row is shown only for the
+    // external-browser connection, and Windows offers
+    // Firefox instead of Chromium.
     std::string browserKind = "auto";
     std::string browserRunning;
+#ifdef _WIN32
+    bool windowsBrowserKinds = true;
+#else
+    bool windowsBrowserKinds = false;
+#endif
     // a11: recovery diagnostics under the BROWSER: line (port
     // closed / profile held / retry countdown / recovery profile
     // guidance). Empty when healthy or adapter not selected.
     std::string browserDetail;
-    std::string inputMode = "actionset";  // configured: legacy|actionset
-    bool inputRestartNeeded = false;   // configured != running mode
-    std::string hand = "left";        // "left" | "right"
+    // a47: follow target "left" | "right" | "hmd", and the
+    // panel offset relative to it (position rows display).
+    std::string followTarget = "left";
+    Transform panelOffset = Transform::identity();
     float panelWidthMeters = 0.20f;  // a43 default (was 0.32)
     bool wristPanelVisible = true;
     bool autoLaunch = false;
@@ -214,7 +231,6 @@ struct DashboardView {
     bool chatLogKeepExpanded = true;  // a26
     ChatLogFontSize chatLogFontSize = ChatLogFontSize::Small;  // a43
     ChatLogPopupSize chatLogPopupSize = ChatLogPopupSize::Medium;  // a44
-    bool ownLaser = true;  // a40
     float laserPitchDegrees = -40.0f;  // a41
     float laserYawDegrees = 0.0f;      // a41
     std::string chatDiag;  // "CHAT: 3 MSG (DOM)" etc.
@@ -251,12 +267,32 @@ public:
     bool render(const DashboardView& view);
     const uint8_t* data() const { return pixels_.data(); }
 
-    // a42: hit-testing is tab-aware: only the tab bar plus the
-    // active tab's buttons can be hit. rectFor returns the
-    // button's rect on its owning tab (zero rect for None and
-    // for the config-file-only connections).
+    // Hit-testing is tab-aware: only the tab bar plus the
+    // active tab's buttons can be hit. a47: the browser-kind
+    // row additionally only exists for the external-browser
+    // connection, and its second button is Firefox on
+    // Windows / Chromium elsewhere, so callers pass that
+    // context (defaults: kind row visible, platform kinds).
+    struct HitContext {
+        SettingsTab tab = SettingsTab::Call;
+        bool browserKindVisible = true;
+#ifdef _WIN32
+        bool windowsBrowserKinds = true;
+#else
+        bool windowsBrowserKinds = false;
+#endif
+    };
     static DashboardButton hitTest(int x, int y,
-                                   SettingsTab tab = SettingsTab::Call);
+                                   const HitContext& ctx);
+    static DashboardButton hitTest(
+        int x, int y, SettingsTab tab = SettingsTab::Call) {
+        HitContext ctx;
+        ctx.tab = tab;
+        return hitTest(x, y, ctx);
+    }
+    // rectFor returns the button's rect on its owning tab
+    // (zero rect for None and for the config-file-only
+    // connections).
     static Panel::Rect rectFor(DashboardButton b);
     // The tab a button belongs to (tab-bar buttons report
     // their own tab; they are hit-testable from every tab).
@@ -285,7 +321,14 @@ private:
 class DashboardHoverTracker {
 public:
     DashboardButton button() const { return button_; }
-    bool update(int x, int y, SettingsTab tab = SettingsTab::Call);
+    bool update(int x, int y,
+                const DashboardPanel::HitContext& ctx);
+    bool update(int x, int y,
+                SettingsTab tab = SettingsTab::Call) {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = tab;
+        return update(x, y, ctx);
+    }
     bool clear();
 
 private:

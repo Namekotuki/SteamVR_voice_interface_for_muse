@@ -57,15 +57,18 @@ struct Config {
     // update_repo ("owner/repo", public repo) is set; the app
     // itself needs no GitHub account or token.
     UpdateConfig update;
-    // Controller button input: "legacy" polls raw button state and
-    // never consumes it (game keeps its buttons; default since a5).
-    // "actionset" uses SteamVR Input actions at overlay-global
-    // priority (rebindable, but bound buttons are taken from the
-    // game). Switching needs an app restart: legacy state stops
-    // being delivered once an action manifest is set.
-    std::string inputMode = "actionset";  // "legacy" | "actionset"
+    // a47: controller button input is SteamVR Input actions
+    // only; the legacy polling mode was removed. Old
+    // input_mode / button_input_mode config lines are ignored
+    // (and dropped on the next settings save).
     HotkeyConfig hotkeys;
-    std::string hand = "left";        // wrist the panel follows: left|right
+    // a47: what the overlay window follows:
+    // "left" | "right" (controller) | "hmd". Stored as
+    // panel_follow; the old hand = left|right line is still
+    // read (and still written, holding the last hand used,
+    // so older builds keep working).
+    std::string followTarget = "left";
+    std::string hand = "left";  // last hand: left|right
     // a43: default wrist-panel width 0.32 -> 0.20 m (the size
     // the owner actually uses). A saved panel_width_meters
     // still wins; placement reset also returns to 0.20.
@@ -79,15 +82,12 @@ struct Config {
     float offsetX = 0.0f, offsetY = 0.09f, offsetZ = 0.02f;
     float tiltDegrees = -55.0f;       // rotation about controller X axis
     bool startVisible = true;
-    // a40: the app's own laser pointer (own_laser, default true).
-    // The wrist panel / chat strip are pointed at with a ray the
-    // app draws itself, so SteamVR laser-mouse mode is never
-    // requested for them. That mode was what gated the
-    // conversation buttons: while it was on, SteamVR reported the
-    // action set inactive, so push-to-talk / mute silently stopped
-    // working whenever the user aimed at the panel. Set false to
-    // go back to the SteamVR laser (pre-a40 behaviour).
-    bool ownLaser = true;
+    // a47: the app's own laser pointer is always on (the
+    // own_laser on/off setting was removed; an old own_laser
+    // line is ignored and dropped on save). SteamVR
+    // laser-mouse mode is never requested for the panel/chat
+    // strip: that mode gated the conversation buttons while
+    // aiming (the a40 finding).
     // a41: own-laser ray angle (laser_pitch_degrees /
     // laser_yaw_degrees). Defaults match SteamVR's laser
     // (pitched down from the controller axis; see
@@ -104,6 +104,11 @@ struct Config {
     // offsetX/Y/Z + tiltDegrees above define the default offset.
     bool hasSavedOffset = false;
     Transform savedOffset = Transform::identity();
+    // a47: same, for HMD following (hmd_offset_*). Hand and
+    // HMD offsets are kept separately: a wrist offset applied
+    // to the HMD would put the panel inside the user's face.
+    bool hasSavedHmdOffset = false;
+    Transform savedHmdOffset = Transform::identity();
 };
 
 // Loads a simple key=value config file. Missing file => defaults.
@@ -113,11 +118,18 @@ Config defaultConfig();
 
 // The default wrist offset implied by offsetX/Y/Z + tiltDegrees.
 Transform defaultWristOffset(const Config& cfg);
+// a47: default panel offset relative to the HMD: in front
+// of and below the eyes, tilted up toward them.
+Transform defaultHmdOffset();
+// Default offset for a follow target ("hmd" or a hand).
+Transform defaultFollowOffset(const Config& cfg,
+                              const std::string& followTarget);
 
 // Persist the wrist offset into the config file, preserving all other
 // lines. Creates the file if it does not exist.
 // Returns false if the file cannot be written.
-bool saveOffsetToConfig(const std::string& path, const Transform& offset);
+bool saveOffsetToConfig(const std::string& path, const Transform& offset,
+                        bool hmd = false);
 
 // Persist dashboard-editable settings (adapter, hand, panel width,
 // wrist panel visibility) the same way, preserving other lines.

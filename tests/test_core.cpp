@@ -17,7 +17,6 @@
 #include "muse_voice/dashboard.hpp"
 #include "muse_voice/embedded_adapter.hpp"
 #include "muse_voice/i18n.hpp"
-#include "muse_voice/legacy_input.hpp"
 #include "muse_voice/naming.hpp"
 #include "muse_voice/panel.hpp"
 #include "muse_voice/placement.hpp"
@@ -565,13 +564,14 @@ static void testDashboardPanel() {
     };
     // Every button is hit-testable at its center and inside the panel.
     const DashboardButton all[] = {
-        DashboardButton::ToggleConversation, DashboardButton::ToggleMute,
+        DashboardButton::ToggleConversation,
         DashboardButton::AdapterBrowser,     DashboardButton::AdapterEmbedded,
         DashboardButton::ToggleDesktopWindow,
-        DashboardButton::HandLeft,           DashboardButton::HandRight,
+        DashboardButton::FollowLeft,         DashboardButton::FollowRight,
+        DashboardButton::FollowHmd,
         DashboardButton::PanelSizeDown,      DashboardButton::PanelSizeUp,
         DashboardButton::ResetPlacement,     DashboardButton::ToggleWristPanel,
-        DashboardButton::ToggleAutoLaunch,   DashboardButton::ToggleGlobalInput,
+        DashboardButton::ToggleAutoLaunch,
         DashboardButton::LanguageEnglish,    DashboardButton::LanguageJapanese,
         DashboardButton::TalkHold,           DashboardButton::TalkToggle,
         DashboardButton::ToggleChatLog,
@@ -582,21 +582,31 @@ static void testDashboardPanel() {
         DashboardButton::ChatFontMedium,
         DashboardButton::ChatFontLarge,
         DashboardButton::OpenBindingUi,
-        DashboardButton::ToggleOwnLaser,
         DashboardButton::LaserPitchDown,
         DashboardButton::LaserPitchUp,
         DashboardButton::LaserYawDown,
         DashboardButton::LaserYawUp,
         DashboardButton::LaserAngleReset,
-        // a42: tab bar + tab-specific actions.
-        DashboardButton::TabCall, DashboardButton::TabDisplay,
-        DashboardButton::TabInput, DashboardButton::TabBrowser,
+        // a47: panel position adjustment.
+        DashboardButton::OffsetXDown, DashboardButton::OffsetXUp,
+        DashboardButton::OffsetYDown, DashboardButton::OffsetYUp,
+        DashboardButton::OffsetZDown, DashboardButton::OffsetZUp,
+        DashboardButton::OffsetPitchDown,
+        DashboardButton::OffsetPitchUp,
+        DashboardButton::OffsetYawDown, DashboardButton::OffsetYawUp,
+        DashboardButton::OffsetRollDown, DashboardButton::OffsetRollUp,
+        DashboardButton::ChatPopupSmall,
+        DashboardButton::ChatPopupMedium,
+        DashboardButton::ChatPopupLarge,
+        // a42/a47: tab bar + tab-specific actions.
+        DashboardButton::TabCall, DashboardButton::TabDisplayInput,
+        DashboardButton::TabChatLog, DashboardButton::TabBrowser,
         DashboardButton::TabOther, DashboardButton::OpenBrowserTab,
         DashboardButton::BrowserReload,
         DashboardButton::BrowserSeparateWindow,
         DashboardButton::OpenDesktopSettings,
         DashboardButton::OpenConfigFolder,
-        DashboardButton::BrowserAuto, DashboardButton::BrowserChromium,
+        DashboardButton::BrowserAuto,
         DashboardButton::BrowserChrome, DashboardButton::BrowserEdge,
         DashboardButton::RelaunchBrowser, DashboardButton::UpdateAction,
     };
@@ -614,8 +624,8 @@ static void testDashboardPanel() {
         bool isTabButton = b >= DashboardButton::TabCall &&
                            b <= DashboardButton::TabOther;
         for (SettingsTab t :
-             {SettingsTab::Call, SettingsTab::Display,
-              SettingsTab::Input, SettingsTab::Browser,
+             {SettingsTab::Call, SettingsTab::DisplayInput,
+              SettingsTab::ChatLog, SettingsTab::Browser,
               SettingsTab::Other}) {
             DashboardButton hit =
                 DashboardPanel::hitTest(c.first, c.second, t);
@@ -628,12 +638,61 @@ static void testDashboardPanel() {
     CHECK(DashboardPanel::hitTest(4, 4) == DashboardButton::None);
     CHECK(DashboardPanel::hitTest(-1, 100) == DashboardButton::None);
     CHECK(DashboardPanel::hitTest(700, 400) == DashboardButton::None);
-    // a42: language only on Display, browser page area inside
-    // the canvas and below the tab bar.
+    // a47: language + follow + laser + position live on
+    // Display+Input; chat settings on Chat Log; browser page
+    // area inside the canvas and below the tab bar.
     CHECK(DashboardPanel::tabFor(DashboardButton::LanguageEnglish) ==
-          SettingsTab::Display);
-    CHECK(DashboardPanel::tabFor(DashboardButton::LanguageJapanese) ==
-          SettingsTab::Display);
+          SettingsTab::DisplayInput);
+    CHECK(DashboardPanel::tabFor(DashboardButton::FollowHmd) ==
+          SettingsTab::DisplayInput);
+    CHECK(DashboardPanel::tabFor(DashboardButton::OffsetXUp) ==
+          SettingsTab::DisplayInput);
+    CHECK(DashboardPanel::tabFor(DashboardButton::ToggleChatLog) ==
+          SettingsTab::ChatLog);
+    CHECK(DashboardPanel::tabFor(DashboardButton::ChatPopupLarge) ==
+          SettingsTab::ChatLog);
+    CHECK(DashboardPanel::tabFor(DashboardButton::ToggleAutoLaunch) ==
+          SettingsTab::Other);
+    CHECK(DashboardPanel::tabFor(
+              DashboardButton::ToggleDesktopWindow) ==
+          SettingsTab::Other);
+    // a47: browser-kind row only with the external browser;
+    // the second slot is Firefox on Windows, Chromium on
+    // Linux/SteamOS, and never both.
+    {
+        Panel::Rect r =
+            DashboardPanel::rectFor(DashboardButton::BrowserFirefox);
+        int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::Call;
+        ctx.browserKindVisible = true;
+        ctx.windowsBrowserKinds = true;
+        CHECK(DashboardPanel::hitTest(cx, cy, ctx) ==
+              DashboardButton::BrowserFirefox);
+        ctx.windowsBrowserKinds = false;
+        CHECK(DashboardPanel::hitTest(cx, cy, ctx) ==
+              DashboardButton::BrowserChromium);
+        ctx.browserKindVisible = false;
+        CHECK(DashboardPanel::hitTest(cx, cy, ctx) ==
+              DashboardButton::None);
+        ctx.browserKindVisible = true;
+        ctx.tab = SettingsTab::Other;
+        CHECK(DashboardPanel::hitTest(cx, cy, ctx) !=
+              DashboardButton::BrowserChromium);
+    }
+    // a47: Call tab has one wide call-state button (no mute
+    // button); auto-start and desktop-settings are separate
+    // Other-tab items.
+    {
+        Panel::Rect conv = DashboardPanel::rectFor(
+            DashboardButton::ToggleConversation);
+        CHECK(conv.w >= 400);
+        Panel::Rect al = DashboardPanel::rectFor(
+            DashboardButton::ToggleAutoLaunch);
+        Panel::Rect dw = DashboardPanel::rectFor(
+            DashboardButton::ToggleDesktopWindow);
+        CHECK(al.y + al.h <= dw.y);
+    }
     {
         Panel::Rect br = DashboardPanel::browserRect();
         CHECK(br.x >= 0 && br.y > 148 && br.w > 0 && br.h > 0 &&
@@ -674,22 +733,20 @@ static void testDashboardPanel() {
     v2.adapter = "browser";
     CHECK(dash.render(v2));
     DashboardView v3 = v2;
-    v3.tab = SettingsTab::Input;  // a42: diagnostics tab
+    v3.tab = SettingsTab::DisplayInput;  // diagnostics here
     v3.input.talkActive = true;
     v3.input.lastEvent = "PUSH_TO_TALK PRESSED";
     CHECK(dash.render(v3));
     CHECK(!dash.render(v3));
-    // a4: version label (header + bottom-right corner), global-input
-    // state and last-event age are all visible changes.
+    // a4: version label (header + bottom-right corner) and
+    // last-event age are visible changes.
     DashboardView v4 = v3;
     v4.tab = SettingsTab::Call;
     v4.version = "a4";
     CHECK(dash.render(v4));
     CHECK(!dash.render(v4));
     DashboardView v5 = v4;
-    v5.tab = SettingsTab::Input;
-    v5.input.globalInputKnown = true;
-    v5.input.globalInputOn = true;
+    v5.tab = SettingsTab::DisplayInput;
     v5.input.lastEventAgeSec = 12;
     CHECK(dash.render(v5));
     CHECK(!dash.render(v5));
@@ -698,7 +755,7 @@ static void testDashboardPanel() {
     d2.lastEventAgeSec = 3;
     CHECK(d1 != d2);
     d1 = d2;
-    d2.globalInputJustChanged = true;
+    d2.aimingAtPanel = true;
     CHECK(d1 != d2);
 
     // Hover changes only on button change, with edge hysteresis.
@@ -721,16 +778,16 @@ static void testDashboardPanel() {
         DashboardView tv;
         tv.language = Language::Japanese;
         for (SettingsTab t :
-             {SettingsTab::Call, SettingsTab::Display,
-              SettingsTab::Input, SettingsTab::Browser,
+             {SettingsTab::Call, SettingsTab::DisplayInput,
+              SettingsTab::ChatLog, SettingsTab::Browser,
               SettingsTab::Other}) {
             tv.tab = t;
             CHECK(tabs.render(tv));
             CHECK(!tabs.render(tv));
         }
-        // a43: Display tab chat preview + font selector react
+        // a43/a47: Chat Log tab preview + font selector react
         // to the text size.
-        tv.tab = SettingsTab::Display;
+        tv.tab = SettingsTab::ChatLog;
         tv.chatLogFontSize = ChatLogFontSize::Small;
         CHECK(tabs.render(tv));
         tv.chatLogFontSize = ChatLogFontSize::Medium;
@@ -780,6 +837,7 @@ static void testSettingsPersistence() {
     Config c = defaultConfig();
     c.adapter = "hotkey";
     c.hand = "right";
+    c.followTarget = "right";
     c.panelWidthMeters = 0.44f;
     c.startVisible = false;
     CHECK(saveSettingsToConfig(path, c));
@@ -788,6 +846,7 @@ static void testSettingsPersistence() {
     CHECK(loadConfig(path, loaded, err));
     CHECK(loaded.adapter == "hotkey");
     CHECK(loaded.hand == "right");
+    CHECK(loaded.followTarget == "right");
     CHECK(std::fabs(loaded.panelWidthMeters - 0.44f) < 1e-4f);
     CHECK(!loaded.startVisible);
     CHECK(loaded.hotkeys.talk.key == "f9");  // untouched
@@ -802,82 +861,124 @@ static void testSettingsPersistence() {
 }
 
 
-static void testLegacyInput() {
-    LegacyControllerState wrist, pointer;
-    // Disconnected: nothing fires.
-    LegacyActions a = mapLegacyActions(wrist, pointer);
-    CHECK(!a.talk && !a.toggle && !a.mute && !a.grab);
-    CHECK(describeLegacyPressed(wrist, pointer) == "L:OFF R:OFF");
-
-    wrist.connected = true;
-    pointer.connected = true;
-    CHECK(describeLegacyPressed(wrist, pointer) == "L:- R:-");
-
-    wrist.pressed = (1ull << kLegacyAppMenu);
-    a = mapLegacyActions(wrist, pointer);
-    CHECK(a.talk && !a.toggle && !a.mute);
-    wrist.pressed = (1ull << kLegacyA);
-    CHECK(mapLegacyActions(wrist, pointer).talk);
-    // Grip alone must not be talk (held constantly in games).
-    wrist.pressed = (1ull << kLegacyGrip);
-    CHECK(!mapLegacyActions(wrist, pointer).talk);
-
-    wrist.pressed = (1ull << kLegacyDpadUp) | (1ull << kLegacyDpadDown) |
-                    (1ull << kLegacyDpadLeft);
-    a = mapLegacyActions(wrist, pointer);
-    CHECK(a.toggle && a.mute && a.reset);
-    CHECK(describeLegacyPressed(wrist, pointer) ==
-          "L:DPAD_LEFT+DPAD_UP+DPAD_DOWN R:-");
-
-    pointer.pressed = (1ull << kLegacyAxis1);
-    CHECK(mapLegacyActions(wrist, pointer).grab);
-    pointer.pressed = (1ull << kLegacyGrip);
-    CHECK(mapLegacyActions(wrist, pointer).grab);
-    CHECK(describeLegacyPressed(wrist, pointer).find("R:GRIP") !=
-          std::string::npos);
-
-    // Stick Y: most-deflected axis wins.
-    pointer.axisY[2] = 0.4f;
-    pointer.axisY[0] = -0.9f;
-    CHECK(std::fabs(mapLegacyActions(wrist, pointer).grabDistanceAxis +
-                    0.9f) < 1e-6f);
-    // Unknown bits still get a name for diagnostics.
-    wrist.pressed = (1ull << 40);
-    CHECK(describeLegacyPressed(wrist, pointer).find("BTN40") !=
-          std::string::npos);
-
-    // Config default + round trip.
-    CHECK(defaultConfig().inputMode == "actionset");
-    Config c = defaultConfig();
-    c.inputMode = "actionset";
-    const char* path = "muse_voice_test_input_mode.cfg";
-    CHECK(saveSettingsToConfig(path, c));
-    Config loaded;
-    std::string err;
-    CHECK(loadConfig(path, loaded, err));
-    CHECK(loaded.inputMode == "actionset");
-    std::remove(path);
-    // a7 migration: an a5-era "input_mode = legacy" line must NOT
-    // select legacy anymore (it silently kept a6 broken); only the
-    // renamed button_input_mode key does.
+static void testInputAndLaser() {
+    // a47: action input only. Old input_mode /
+    // button_input_mode / own_laser keys are ignored (never
+    // break startup) and dropped on the next settings save.
     {
-        const char* oldPath = "muse_voice_test_old_input_mode.cfg";
+        const char* path = "muse_voice_test_legacy_keys.cfg";
         {
-            FILE* f = std::fopen(oldPath, "w");
-            std::fputs("input_mode = legacy\n", f);
+            FILE* f = std::fopen(path, "w");
+            std::fputs("input_mode = legacy\n"
+                       "button_input_mode = legacy\n"
+                       "own_laser = false\n",
+                       f);
             std::fclose(f);
         }
-        Config migrated;
-        CHECK(loadConfig(oldPath, migrated, err));
-        CHECK(migrated.inputMode == "actionset");
+        Config loaded;
+        std::string err;
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(saveSettingsToConfig(path, loaded));
+        std::string text;
         {
-            FILE* f = std::fopen(oldPath, "w");
-            std::fputs("button_input_mode = legacy\n", f);
+            FILE* f = std::fopen(path, "r");
+            char buf[4096];
+            size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+            buf[n] = 0;
+            text = buf;
             std::fclose(f);
         }
-        CHECK(loadConfig(oldPath, migrated, err));
-        CHECK(migrated.inputMode == "legacy");
-        std::remove(oldPath);
+        CHECK(text.find("input_mode") == std::string::npos);
+        CHECK(text.find("own_laser") == std::string::npos);
+        std::remove(path);
+    }
+    // a47: follow target (left/right/HMD) + old hand compat.
+    {
+        const char* path = "muse_voice_test_follow.cfg";
+        Config loaded;
+        std::string err;
+        auto writeCfg = [&](const char* body) {
+            FILE* f = std::fopen(path, "w");
+            std::fputs(body, f);
+            std::fclose(f);
+        };
+        writeCfg("hand = right\n");
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(loaded.followTarget == "right");
+        CHECK(loaded.hand == "right");
+        writeCfg("hand = right\npanel_follow = hmd\n");
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(loaded.followTarget == "hmd");
+        CHECK(loaded.hand == "right");  // last hand kept
+        writeCfg("hand = hmd\n");
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(loaded.followTarget == "hmd");
+        // Round trip: panel_follow saved, hand kept for
+        // older builds.
+        loaded.followTarget = "hmd";
+        loaded.hand = "left";
+        CHECK(saveSettingsToConfig(path, loaded));
+        Config again;
+        CHECK(loadConfig(path, again, err));
+        CHECK(again.followTarget == "hmd");
+        CHECK(again.hand == "left");
+        std::remove(path);
+        // Defaults: HMD offset is in front/below, tilted.
+        Transform hmd = defaultHmdOffset();
+        CHECK(hmd.position.z < -0.4f && hmd.position.y < 0.0f);
+        auto e = panelOffsetEulerDegrees(hmd.rotation);
+        CHECK(std::fabs(e.x + 20.0f) < 0.5f);  // pitch
+        CHECK(defaultFollowOffset(defaultConfig(), "hmd").position.z ==
+              hmd.position.z);
+    }
+    // a47: hand and HMD offsets persist separately.
+    {
+        const char* path = "muse_voice_test_offsets.cfg";
+        std::remove(path);
+        Transform wrist;
+        wrist.position = {0.1f, 0.2f, 0.3f};
+        Transform hmd;
+        hmd.position = {0.0f, -0.18f, -0.55f};
+        CHECK(saveOffsetToConfig(path, wrist, false));
+        CHECK(saveOffsetToConfig(path, hmd, true));
+        Config loaded;
+        std::string err;
+        CHECK(loadConfig(path, loaded, err));
+        CHECK(loaded.hasSavedOffset);
+        CHECK(std::fabs(loaded.savedOffset.position.x - 0.1f) <
+              1e-4f);
+        CHECK(loaded.hasSavedHmdOffset);
+        CHECK(std::fabs(loaded.savedHmdOffset.position.z +
+                        0.55f) < 1e-4f);
+        std::remove(path);
+    }
+    // a47: panel position adjustment (1 cm / 2 deg steps,
+    // +-1 m clamp, Euler display round trip).
+    {
+        Transform t;
+        adjustPanelOffset(t, 0, 1);
+        CHECK(std::fabs(t.position.x - 0.01f) < 1e-6f);
+        adjustPanelOffset(t, 1, -1);
+        CHECK(std::fabs(t.position.y + 0.01f) < 1e-6f);
+        adjustPanelOffset(t, 2, 1);
+        CHECK(std::fabs(t.position.z - 0.01f) < 1e-6f);
+        for (int i = 0; i < 200; ++i) adjustPanelOffset(t, 0, 1);
+        CHECK(t.position.x == kPanelOffsetMaxMeters);
+        Transform r;
+        adjustPanelOffset(r, 3, 1);  // pitch +2
+        auto e = panelOffsetEulerDegrees(r.rotation);
+        CHECK(std::fabs(e.x - 2.0f) < 0.1f);
+        adjustPanelOffset(r, 4, -1);  // yaw -2
+        e = panelOffsetEulerDegrees(r.rotation);
+        CHECK(std::fabs(e.y + 2.0f) < 0.1f);  // yaw
+        Transform roll;
+        adjustPanelOffset(roll, 5, 1);
+        e = panelOffsetEulerDegrees(roll.rotation);
+        CHECK(std::fabs(e.z - 2.0f) < 0.1f);  // roll
+        // Default wrist offset Euler: pitch -55.
+        e = panelOffsetEulerDegrees(
+            defaultFollowOffset(defaultConfig(), "left").rotation);
+        CHECK(std::fabs(e.x + 55.0f) < 0.5f);
     }
 
     // a6: pointer-ray / panel intersection for laser-mouse gating.
@@ -902,27 +1003,6 @@ static void testLegacyInput() {
         CHECK(rayIntersectsPanel(pointer, edge, 0.32f, 0.20f, 1.7f));
     }
 
-    // a31: laser latch. Aiming flicker must not drop laser-mouse
-    // mode instantly (on-device: laser showed for an instant
-    // only); SteamVR's mouse-inside report holds it even when
-    // the computed ray misses; it still releases after the
-    // grace period once the laser truly leaves.
-    {
-        LaserLatch latch(2.0);
-        CHECK(!latch.update(0.0, false, false));
-        CHECK(latch.update(1.0, true, false));    // aiming hit
-        CHECK(latch.update(1.1, false, false));   // flicker out
-        CHECK(latch.update(2.9, false, false));   // within grace
-        CHECK(!latch.update(3.2, false, false));  // grace expired
-        // Mouse-inside (SteamVR authoritative) holds it.
-        CHECK(latch.update(4.0, false, true));
-        CHECK(latch.update(100.0, false, true));
-        CHECK(latch.update(101.0, false, false));  // grace again
-        CHECK(!latch.update(103.0, false, false));
-        latch.update(200.0, true, false);
-        latch.reset();
-        CHECK(!latch.update(200.1, false, false));
-    }
 
     // a40: own-laser ray hit gives panel uv + distance, and the
     // click gate ignores a press that started off-panel (held
@@ -958,20 +1038,6 @@ static void testLegacyInput() {
         CHECK(gate.update(true, true).pressed);
     }
 
-    // a40: own_laser defaults on and round-trips via settings.
-    {
-        Config c = defaultConfig();
-        CHECK(c.ownLaser);
-        c.ownLaser = false;
-        const char* path = "muse_voice_test_own_laser.cfg";
-        std::remove(path);
-        CHECK(saveSettingsToConfig(path, c));
-        Config loaded;
-        std::string err;
-        CHECK(loadConfig(path, loaded, err));
-        CHECK(!loaded.ownLaser);
-        std::remove(path);
-    }
 
     // a41: laser angle defaults match SteamVR's laser (pitched
     // down 40 degrees from the controller axis), clamps, and
@@ -1020,15 +1086,6 @@ static void testLegacyInput() {
               tt.h >= 44 && th.y == tt.y);
     }
 
-    // Dashboard mode buttons hit-test.
-    auto r = DashboardPanel::rectFor(DashboardButton::InputLegacy);
-    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
-                                  SettingsTab::Input) ==
-          DashboardButton::InputLegacy);
-    r = DashboardPanel::rectFor(DashboardButton::InputActionSet);
-    CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
-                                  SettingsTab::Input) ==
-          DashboardButton::InputActionSet);
 }
 
 static void testBrowserAdapter() {
@@ -1067,7 +1124,15 @@ static void testBrowserAdapter() {
     CHECK(stateJs.find("login-wait") != std::string::npos);
     CHECK(stateJs.find("input[type=\"email\"]") != std::string::npos);
     CHECK(stateJs.find(".innerText") == std::string::npos);
-    CHECK(stateJs.find("getComputedStyle(") == std::string::npos);
+    // a46: getComputedStyle is used once, for chat-role
+    // inference (bubble background / text-align), which
+    // only runs inside state() while a call is up -- after
+    // the login guard above has already returned. It must
+    // not creep into the login/button paths.
+    CHECK(stateJs.find("getComputedStyle(") ==
+          stateJs.rfind("getComputedStyle("));
+    CHECK(stateJs.find("getComputedStyle(") >
+          stateJs.find("function chatRoleInfo"));
     std::string startJs = buildBrowserActionJs("start", cfg);
     CHECK(startJs.find("login-wait:ignored-") != std::string::npos);
     // The login guard runs before the click path.
@@ -1153,7 +1218,12 @@ static void testBrowserAdapter() {
     CHECK(loaded.browser.loginPollSeconds == 15);
     CHECK(loaded.browser.loginSelector == "#signin");
     CHECK(loaded.browser.url == "https://muse.ai");
+#ifdef _WIN32
+    // a47: leftover Windows chromium falls back to auto.
+    CHECK(loaded.browser.kind == "auto");
+#else
     CHECK(loaded.browser.kind == "chromium");
+#endif
     CHECK(loaded.browser.executable == "/opt/chromium/chromium");
     CHECK(loaded.browser.extraArgs == "--use-gl=egl --mute-audio");
     CHECK(!loaded.desktopSettingsWindow);
@@ -1182,11 +1252,25 @@ static void testBrowserAdapter() {
     CHECK(dash.render(v));
     CHECK(!dash.render(v));
     for (DashboardButton b :
-         {DashboardButton::BrowserAuto, DashboardButton::BrowserChromium,
-          DashboardButton::BrowserChrome, DashboardButton::BrowserEdge}) {
+         {DashboardButton::BrowserAuto, DashboardButton::BrowserChrome,
+          DashboardButton::BrowserEdge}) {
         Panel::Rect r = DashboardPanel::rectFor(b);
         CHECK(r.w > 0 && r.h > 0);
         CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2) == b);
+    }
+    {
+        // a47: Firefox (Windows) / Chromium (Linux) second slot.
+        Panel::Rect r =
+            DashboardPanel::rectFor(DashboardButton::BrowserFirefox);
+        DashboardPanel::HitContext ctx;
+        ctx.windowsBrowserKinds = true;
+        CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
+                                      ctx) ==
+              DashboardButton::BrowserFirefox);
+        ctx.windowsBrowserKinds = false;
+        CHECK(DashboardPanel::hitTest(r.x + r.w / 2, r.y + r.h / 2,
+                                      ctx) ==
+              DashboardButton::BrowserChromium);
     }
 
     // a11 recovery policy: backoff is capped, auto-relaunch obeys
@@ -1442,6 +1526,32 @@ static void testBrowserAdapter() {
             cg.onPageState(false);
         CHECK(!cg.desiredKnown);
     }
+    // a47: once inCall=1 is observed after a start click,
+    // the start button is never re-clicked, even if a later
+    // poll flickers back to inCall=0. The latch tolerates a
+    // few false readings, then clears so a real end is not
+    // fought forever; a fresh want() re-arms.
+    {
+        CallGate cg;
+        cg.want(true);
+        CHECK(callGateAction(cg, false, false) ==
+              CallAction::ClickStart);
+        cg.noteDispatched(true);
+        cg.onPageState(true);  // inCall=1 observed
+        CHECK(cg.startObservedInCall);
+        CHECK(callGateAction(cg, false, false) ==
+              CallAction::None);  // flicker: no re-click
+        cg.onPageState(false);
+        CHECK(callGateAction(cg, false, false) ==
+              CallAction::None);
+        for (int i = 0; i < 20 && cg.desiredKnown; ++i)
+            cg.onPageState(false);
+        CHECK(!cg.desiredKnown);
+        cg.want(true);
+        CHECK(!cg.startObservedInCall);
+        CHECK(callGateAction(cg, false, false) ==
+              CallAction::ClickStart);
+    }
     // a44: display sync to page truth (no adapter event).
     {
         ConversationState cs;
@@ -1458,6 +1568,10 @@ static void testBrowserAdapter() {
     // mute state is the post-click one.
     {
         BrowserConfig dc;
+        // a47: in-page start guard (already in call).
+        std::string startJs = buildBrowserActionJs("start", dc);
+        CHECK(startJs.find("already-in-call:start") !=
+              std::string::npos);
         std::string muteJs = buildBrowserActionJs("mute", dc);
         CHECK(muteJs.find("aria-pressed") != std::string::npos);
         CHECK(muteJs.find("buttonLabels") != std::string::npos);
@@ -1585,6 +1699,13 @@ static void testLogFile() {
     CHECK(rotatedLogPath("/tmp/x/muse-voice.log") ==
           "/tmp/x/muse-voice.prev.log");
     CHECK(rotatedLogPath("log.txt") == "log.txt.prev");
+    // a47: stdout echo can be disabled (GUI launch: file
+    // only); default stays on for CLI/tests.
+    CHECK(logToStdout());
+    setLogToStdout(false);
+    CHECK(!logToStdout());
+    setLogToStdout(true);
+    CHECK(logToStdout());
     const char* path = "muse_voice_test.log";
     std::remove(path);
     std::remove("muse_voice_test.prev.log");
@@ -1621,6 +1742,23 @@ static void testLogFile() {
 static void testBrowserLaunch() {
     // Kind parsing / labels / inference from executable names.
     CHECK(parseBrowserKind("chromium") == BrowserKind::Chromium);
+    CHECK(parseBrowserKind("firefox") == BrowserKind::Firefox);
+    CHECK(toString(BrowserKind::Firefox) == "firefox");
+    CHECK(browserKindLabel(BrowserKind::Firefox) == "FIREFOX");
+    CHECK(inferBrowserKind("C:\\Mozilla Firefox\\firefox.exe") ==
+          BrowserKind::Firefox);
+    CHECK(inferBrowserKind("/usr/bin/firefox") ==
+          BrowserKind::Firefox);
+    // a47: Firefox is selectable but not supported yet (no
+    // CDP; WebDriver BiDi transport not implemented).
+    CHECK(!browserKindSupported(BrowserKind::Firefox));
+    CHECK(browserKindSupported(BrowserKind::Edge));
+    CHECK(browserKindSupported(BrowserKind::Chromium));
+    // a47: Windows chromium leftover -> auto; Linux keeps it.
+    CHECK(normalizeBrowserKind("chromium", true) == "auto");
+    CHECK(normalizeBrowserKind("chromium", false) == "chromium");
+    CHECK(normalizeBrowserKind("firefox", true) == "firefox");
+    CHECK(normalizeBrowserKind("nonsense", true) == "auto");
     CHECK(parseBrowserKind("Chrome") == BrowserKind::Chrome);
     CHECK(parseBrowserKind("edge") == BrowserKind::Edge);
     CHECK(parseBrowserKind("auto") == BrowserKind::Auto);
@@ -1637,12 +1775,16 @@ static void testBrowserLaunch() {
           BrowserKind::Chrome);
     CHECK(inferBrowserKind("/opt/brave/brave") == BrowserKind::Custom);
 
-    // Auto priority: Windows keeps the signed-in Edge profile first;
-    // Linux/SteamOS prefers the system Chromium (standalone target).
+    // Auto priority: Windows Edge > Chrome (a47: no Chromium,
+    // Firefox is never auto-picked); Linux/SteamOS prefers
+    // the system Chromium (standalone target).
     CHECK(browserKindPriority(true).front() == BrowserKind::Edge);
     CHECK(browserKindPriority(false).front() == BrowserKind::Chromium);
-    CHECK(browserKindPriority(true).size() == 3);
+    CHECK(browserKindPriority(true).size() == 2);
     CHECK(browserKindPriority(false).size() == 3);
+    for (BrowserKind k : browserKindPriority(true))
+        CHECK(k != BrowserKind::Chromium &&
+              k != BrowserKind::Firefox);
 
     // Per-kind CDP ports: Edge keeps the a8/a9 port so an already
     // running dedicated Edge is reused; other kinds never collide.
@@ -1651,6 +1793,10 @@ static void testBrowserLaunch() {
     CHECK(browserDebugPort(cfg, BrowserKind::Chrome) == 9334);
     CHECK(browserDebugPort(cfg, BrowserKind::Chromium) == 9335);
     CHECK(browserDebugPort(cfg, BrowserKind::Custom) == 9336);
+    CHECK(browserDebugPort(cfg, BrowserKind::Firefox) == 9337);
+    CHECK(browserProfileDir(cfg, BrowserKind::Firefox)
+              .find("browser-profile-firefox") !=
+          std::string::npos);
 
     // Per-kind profiles; Edge keeps the a8/a9 directory (login
     // carries over), explicit profile_dir always wins.
@@ -1715,13 +1861,26 @@ static void testBrowserLaunch() {
     const char* path = "muse_voice_test_browser_kind.cfg";
     Config c = defaultConfig();
     c.adapter = "browser";
-    c.browser.kind = "chromium";
+    c.browser.kind = "firefox";
     CHECK(saveSettingsToConfig(path, c));
     Config loaded;
     std::string err;
     CHECK(loadConfig(path, loaded, err));
-    CHECK(loaded.browser.kind == "chromium");
+    CHECK(loaded.browser.kind == "firefox");
     std::remove(path);
+    // a47: launching Firefox is refused with a clear error,
+    // never with Chromium/CDP flags.
+    {
+        ResolvedBrowser ff;
+        ff.kind = BrowserKind::Firefox;
+        ff.executable = "/usr/bin/firefox";
+        ff.profileDir = "/tmp/muse-voice-profile-firefox";
+        ff.debugPort = 9337;
+        std::string launchErr;
+        CHECK(!launchBrowserProcess(cfg, ff, launchErr));
+        CHECK(launchErr.find("FIREFOX NOT SUPPORTED") !=
+              std::string::npos);
+    }
 }
 
 static void testEmbeddedAdapter() {
@@ -2222,10 +2381,9 @@ static void testNaming() {
           "steamvr-voice-interface-for-muse-win64-*.zip");
     CHECK(std::string(steamVrAppKey()) ==
           "com.namekotuki.steamvr-voice-interface-for-muse");
-    CHECK(std::string(manifestRelPath(false)) ==
+    // a47: one action manifest only (legacy removed).
+    CHECK(std::string(manifestRelPath()) ==
           "assets/steamvr-voice-interface-for-muse.vrmanifest");
-    CHECK(std::string(manifestRelPath(true)) ==
-          "assets/steamvr-voice-interface-for-muse-legacy.vrmanifest");
     CHECK(appDataBaseDir().find("steamvr-voice-interface-for-muse") !=
               std::string::npos ||
           appDataBaseDir().find("SteamVRVoiceInterfaceForMuse") !=
@@ -2316,6 +2474,7 @@ static void testNaming() {
     {
         Config scfg = defaultConfig();
         scfg.hand = "right";
+        scfg.followTarget = "right";
         const std::string nested =
             base + "/fresh-appdata/" + configFileName();
         CHECK(saveSettingsToConfig(nested, scfg));
@@ -2512,21 +2671,39 @@ static void testI18n() {
     // a29: natural Japanese settings wording (no literal
     // calques like the old hand / global-input labels).
     const UiStrings& ja = uiStrings(Language::Japanese);
-    CHECK(std::string(ja.sectionHand) == "パネルを表示する手");
+    // a47 wording.
+    CHECK(std::string(ja.sectionFollow) ==
+          "オーバーレイウィンドウの追従先");
+    CHECK(std::string(ja.hmdFollowNote) ==
+          "HMDに追従中はパネルの直接操作が無効になります");
+    CHECK(std::string(ja.callStateStart) == "通話状態を起動");
+    CHECK(std::string(ja.callStateEnd) == "通話状態を終了");
+    CHECK(std::string(ja.tabDisplayInput) == "表示と入力");
+    CHECK(std::string(ja.tabChatLog) == "チャットログ");
+    CHECK(std::string(ja.desktopSettingsOn) ==
+          "デスクトップに設定画面を表示：ON");
+    CHECK(std::string(ja.desktopSettingsOff) ==
+          "デスクトップに設定画面を表示：OFF");
+    CHECK(std::string(ja.firefoxNote) == "Firefoxは未対応です");
+    CHECK(localizeLine(Language::Japanese,
+                       "ERROR: FIREFOX NOT SUPPORTED YET") ==
+          "エラー：Firefoxは未対応です");
+    const UiStrings& en = uiStrings(Language::English);
+    CHECK(std::string(en.sectionLaserAngle) ==
+          "LASER POINTER ANGLE CHANGE");
+    CHECK(std::string(en.openBindingUi) ==
+          "OPEN STEAMVR BINDING SETTINGS");
+    CHECK(std::string(en.tabDisplayInput) == "DISPLAY+INPUT");
     CHECK(std::string(ja.sectionBrowserKind).find("切り替えると") !=
           std::string::npos);
-    // a40: the global-input button shares its row with the
-    // binding-UI button, so the label is the short on/off form
-    // (still グローバル入力 per a30).
-    CHECK(std::string(ja.enableGlobalInput) ==
-          "グローバル入力：オフ");
-    CHECK(std::string(ja.openBindingUi) == "割り当てを開く");
-    CHECK(std::string(ja.ownLaserOn) == "独自レーザー：オン");
+    CHECK(std::string(ja.openBindingUi) ==
+          "SteamVRバインド設定を開く");
     // a41: talk mode / laser angle wording.
     CHECK(std::string(ja.talkModeLabel) == "話し方：");
     CHECK(std::string(ja.talkHold) == "長押し");
     CHECK(std::string(ja.talkToggle) == "トグル");
-    CHECK(std::string(ja.sectionLaserAngle) == "レーザーの角度：上下");
+    CHECK(std::string(ja.sectionLaserAngle) ==
+          "レーザーポインターの角度変更");
     CHECK(std::string(ja.chatKeepExpandedOn).find("全文表示中") == 0);
     // a30: user-specified wording.
     CHECK(std::string(ja.chatLogOn) == "ログ：オン");
@@ -2536,9 +2713,6 @@ static void testI18n() {
           "全文表示中はログを消さない：ON");
     CHECK(std::string(ja.chatKeepExpandedOff) ==
           "全文表示中はログを消さない：OFF");
-    CHECK(std::string(ja.globalInputPrefix) == "グローバル入力：");
-    CHECK(std::string(ja.globalInputOn) ==
-          "グローバル入力：オン");
     CHECK(localizeLine(Language::Japanese, "UPDATE: NOT CHECKED") ==
           "アプリの更新：未確認");
     CHECK(localizeLine(Language::Japanese, "CHECK UPDATE") ==
@@ -3251,7 +3425,7 @@ static void testChatLog() {
         // display tab only, and the preview changes with it.
         DashboardView dv;
         dv.language = Language::Japanese;
-        dv.tab = SettingsTab::Display;
+        dv.tab = SettingsTab::ChatLog;
         auto hitPopup = [&](DashboardButton want) {
             for (int y = 0; y < DashboardPanel::kHeight; y += 2)
                 for (int x = 0; x < DashboardPanel::kWidth;
@@ -3265,7 +3439,7 @@ static void testChatLog() {
         CHECK(hitPopup(DashboardButton::ChatPopupLarge));
         dv.tab = SettingsTab::Call;
         CHECK(!hitPopup(DashboardButton::ChatPopupLarge));
-        dv.tab = SettingsTab::Display;
+        dv.tab = SettingsTab::ChatLog;
         DashboardPanel dp;
         dv.chatLogPopupSize = ChatLogPopupSize::Small;
         CHECK(dp.render(dv));
@@ -3274,6 +3448,105 @@ static void testChatLog() {
         dv.chatLogPopupSize = ChatLogPopupSize::Large;
         CHECK(dp.render(dv));
         CHECK(!dp.render(dv));
+    }
+
+    // a46: role resolution + animation smoothness.
+    {
+        // A role that resolves a poll late is adopted into
+        // the live popup, not re-popped as a duplicate.
+        ChatLogPopups rp;
+        rp.setEnabled(true);
+        rp.setSeconds(8);
+        CHECK(!rp.update({{"muse", "history"}}, 0));
+        CHECK(rp.update({{"muse", "history"}, {"", "hello"}}, 1));
+        CHECK(rp.entries().size() == 1);
+        CHECK(rp.entries()[0].role.empty());
+        rp.update({{"muse", "history"}, {"user", "hello"}}, 2);
+        CHECK(rp.entries().size() == 1);
+        CHECK(rp.entries()[0].role == "user");
+        // Streaming growth with a late role resolution too.
+        rp.update({{"muse", "history"}, {"user", "hello there"}}, 3);
+        CHECK(rp.entries().size() == 1);
+        CHECK(rp.entries()[0].text == "hello there");
+
+        // Unknown role renders neutrally, not as Muse: the
+        // pixels differ from both user (blue) and muse.
+        auto renderRole = [](const std::string& role) {
+            ChatPopupPanel panel;
+            ChatPopupView v;
+            v.now = 100;
+            v.seconds = 60;
+            v.language = Language::Japanese;
+            v.entries = {{role, "テストです", 90, 90, false}};
+            panel.render(v);
+            return std::vector<uint8_t>(
+                panel.data(),
+                panel.data() + (size_t)panel.width() *
+                                   panel.height() * 4);
+        };
+        auto pxUser = renderRole("user");
+        auto pxMuse = renderRole("muse");
+        auto pxUnknown = renderRole("");
+        CHECK(pxUser != pxMuse);
+        CHECK(pxUnknown != pxMuse);
+        CHECK(pxUnknown != pxUser);
+
+        // Animation: a new bubble eases in over several
+        // 60 fps frames (pixels keep changing, animating()
+        // true), then settles; the remaining-time bar keeps
+        // it animating while unpinned, and a pinned entry
+        // goes fully static (frame gate, no uploads).
+        ChatPopupPanel ap;
+        ChatPopupView av;
+        av.seconds = 8;
+        av.language = Language::Japanese;
+        av.entries = {{"user", "こんにちは", 10.0, 10.0, false}};
+        int changedFrames = 0;
+        for (int i = 0; i < 30; ++i) {
+            av.now = 10.0 + i / 60.0;
+            if (ap.render(av)) ++changedFrames;
+        }
+        CHECK(changedFrames >= 10);  // not a 1-frame pop
+        CHECK(ap.animating());       // bar still moving
+        // Removal fades out as a ghost instead of vanishing.
+        av.entries.clear();
+        av.now = 10.5;
+        CHECK(ap.render(av));
+        CHECK(ap.animating());
+        bool ghostChanged = false;
+        for (int i = 1; i < 40; ++i) {
+            av.now = 10.5 + i / 60.0;
+            if (ap.render(av)) ghostChanged = true;
+        }
+        CHECK(ghostChanged);
+        CHECK(!ap.animating());  // ghost finished
+        CHECK(!ap.render(av));   // static: frame gate holds
+        // Pinned expanded entry: static after settling.
+        ChatPopupPanel pp;
+        ChatPopupView pv2;
+        pv2.seconds = 8;
+        pv2.language = Language::Japanese;
+        std::string longText;
+        for (int i = 0; i < 10; ++i)
+            longText += "これは全文表示のテストです。";
+        pv2.entries = {{"muse", longText, 0.0, 0.0, true}};
+        for (int i = 0; i < 180; ++i) {
+            pv2.now = i / 60.0;
+            pp.render(pv2);
+        }
+        CHECK(!pp.animating());
+        pv2.now = 3.0 + 1.0 / 60.0;
+        CHECK(!pp.render(pv2));
+        // Static preview (fixed now) snaps and stays gated.
+        ChatPopupPanel sp;
+        ChatPopupView sv;
+        sv.now = 100;
+        sv.seconds = 60;
+        sv.entries = {{"user", "プレビュー", 90, 90, false},
+                      {"muse", "サンプルです", 95, 95, false}};
+        CHECK(sp.render(sv));
+        CHECK(!sp.animating());
+        CHECK(!sp.render(sv));
     }
 
     // Config round-trip: enabled/seconds + chat selector keys.
@@ -3326,15 +3599,26 @@ static void testChatLog() {
     CHECK(js.find("chatMessages") != std::string::npos);
     CHECK(js.find("#transcript") != std::string::npos);
     CHECK(js.find("detectChat") != std::string::npos);
+    // a46: role inference signals + breakdown diagnostics.
+    CHECK(js.find("chatRoleInfo") != std::string::npos);
+    CHECK(js.find("data-message-author-role") !=
+          std::string::npos);
+    CHECK(js.find("justify-end") != std::string::npos);
+    CHECK(js.find("geometry") != std::string::npos);
+    CHECK(js.find("chatRoleDiag") != std::string::npos);
+    CHECK(js.find("roles u=") != std::string::npos);
     BrowserPageState page;
     CHECK(parseBrowserPageState(
         "{\"ok\":true,\"inCall\":true,\"chatSource\":\"dom\","
+        "\"chatRoleDiag\":\"roles u=1 m=1 ?=1 [geometry:1]\","
         "\"chat\":[{\"role\":\"user\",\"text\":\"hi\"},"
         "{\"role\":\"muse\",\"text\":\"hello\"},"
         "{\"role\":\"bogus\",\"text\":\"?\"},"
         "{\"role\":\"muse\",\"text\":\"\"}]}",
         page));
     CHECK(page.chatSource == "dom");
+    CHECK(page.chatRoleDiag ==
+          "roles u=1 m=1 ?=1 [geometry:1]");
     CHECK(page.chatMessages.size() == 3);
     CHECK(page.chatMessages[0].role == "user");
     CHECK(page.chatMessages[1].text == "hello");
@@ -3354,7 +3638,7 @@ int main() {
     testOffsetPersistence();
     testDashboardPanel();
     testSettingsPersistence();
-    testLegacyInput();
+    testInputAndLaser();
     testBrowserAdapter();
     testLogFile();
     testBrowserLaunch();

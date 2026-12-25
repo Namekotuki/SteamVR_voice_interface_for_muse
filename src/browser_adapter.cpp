@@ -170,7 +170,7 @@ function loginState(detail){
     startLabel:'',muteLabel:'',unmuteLabel:'',endLabel:'',buttons:'',
     museName:'',museNameSource:'',
     avatarUrl:'',avatarSource:'',avatarDiag:'login-wait',
-    chat:[],chatSource:'',audioDiag:'',outputMutedKnown:false,
+    chat:[],chatSource:'',chatRoleDiag:'',audioDiag:'',outputMutedKnown:false,
     outputMuted:false,outputMuteLabel:''});
 }
 var _buttons=null;
@@ -758,26 +758,143 @@ function avatarCandidate(){
     return v;
   }catch(e){ return ['','','scan-error']; }
 }
-function chatRole(el){
-  // Role hints from the element and a few ancestors: class,
-  // data attributes, aria-label. Conservative: unknown stays
-  // unknown rather than guessing who said what.
+function chatRoleInfo(el,text){
+  // a46: who said this message? Until a45 this only looked
+  // for user/assistant words in class/data/aria hints, and
+  // the real page apparently carries none of those on its
+  // message elements: every role came back unknown, and the
+  // renderer drew unknown as Muse, so the user's own voice
+  // turns showed up in Muse's colour with Muse's label.
+  // Now score several independent signals and report which
+  // ones fired (counts only, never message text):
+  //   explicit  data-role/data-author/... attribute values
+  //   speaker   "You said:"-style labels / aria-labels
+  //   hint      user/assistant words in class/id/testid
+  //   align     right-align utility classes (justify-end,
+  //             ml-auto, text-right, row-reverse, ...)
+  //   geometry  a narrow bubble hugging the right edge of
+  //             its column is the user's; left is Muse's
+  //   bubble    filled rounded background (user bubbles are
+  //             usually filled, Muse replies usually plain)
+  // Geometry/background are read from the narrowest
+  // descendant that still carries most of the text, because
+  // the candidate is often a full-width row wrapper around
+  // a right-aligned bubble.
+  var u=0,m=0,whyU=[],whyM=[];
+  function addU(n,w){ u+=n; if(whyU.indexOf(w)<0) whyU.push(w); }
+  function addM(n,w){ m+=n; if(whyM.indexOf(w)<0) whyM.push(w); }
   var node=el,depth=0;
-  while(node&&depth<4){
-    var h=((node.className||'')+' '+
-      (node.getAttribute&&(node.getAttribute('data-role')||'')||'')+' '+
-      (node.getAttribute&&(node.getAttribute('data-author')||'')||'')+' '+
-      (node.getAttribute&&(node.getAttribute('aria-label')||'')||''))
-      .toLowerCase();
-    if(/(^|[^a-z])(user|human|you|me)([^a-z]|$)/.test(h)) return 'user';
-    if(h.indexOf('assistant')>=0||h.indexOf('muse')>=0||
-       /(^|[^a-z])(ai|bot|model)([^a-z]|$)/.test(h)) return 'muse';
+  while(node&&depth<6){
+    var ga=function(k){
+      return node.getAttribute?
+        (node.getAttribute(k)||'').toLowerCase():''; };
+    var explicit=[ga('data-role'),ga('data-author'),
+      ga('data-sender'),ga('data-from'),
+      ga('data-message-author-role'),ga('data-speaker')];
+    for(var i=0;i<explicit.length;i++){
+      var v=explicit[i].trim();
+      if(/^(user|human|you|me|self|own|outgoing)$/.test(v))
+        addU(100,'explicit');
+      else if(/^(assistant|muse|ai|bot|model|incoming)$/.test(v))
+        addM(100,'explicit');
+    }
+    var h=((node.className||'')+' '+(node.id||'')+' '+
+      ga('data-testid')+' '+ga('aria-label')).toLowerCase();
+    // Alignment utilities first; strip them so "self-end"
+    // does not also count as a "self" speaker hint.
+    if(/(^|[^a-z])(justify-end|items-end|self-end|ml-auto|text-right|float-right|flex-row-reverse|row-reverse)([^a-z]|$)/.test(h))
+      addU(45,'align');
+    else if(/(^|[^a-z])(justify-start|items-start|self-start|mr-auto|text-left|float-left)([^a-z]|$)/.test(h))
+      addM(20,'align');
+    var hh=h.replace(/self-(end|start)/g,' ')
+            .replace(/items-(end|start)/g,' ');
+    if(/(^|[^a-z])(user|human|outgoing|sender|prompt|question)([^a-z]|$)/.test(hh))
+      addU(60,'hint');
+    if(/(^|[^a-z])(assistant|muse|incoming|response|answer)([^a-z]|$)/.test(hh))
+      addM(60,'hint');
     node=node.parentElement; depth++;
   }
-  return '';
+  // Speaker labels: visible prefix or a short aria-label on
+  // the element / a descendant (screen-reader "You said:").
+  var t=(text||'').toLowerCase();
+  if(/^(you|user|あなた|ユーザー)\s*(said|の発言)?\s*[:：]/.test(t))
+    addU(90,'speaker');
+  else if(/^(muse|assistant|ai)\s*(said|の発言)?\s*[:：]/.test(t))
+    addM(90,'speaker');
+  try{
+    var labelled=el.querySelectorAll?el.querySelectorAll(
+      '[aria-label]'):[];
+    for(var j=0;j<labelled.length&&j<12;j++){
+      var al=(labelled[j].getAttribute('aria-label')||'')
+        .toLowerCase().trim();
+      if(al.length>40) continue;
+      if(/^(you|user|あなた|ユーザー)\b/.test(al)) addU(70,'speaker');
+      else if(/^(muse|assistant)\b/.test(al)) addM(70,'speaker');
+    }
+  }catch(e){}
+  // Geometry + background of the bubble itself.
+  var align=0,widthRatio=1;
+  try{
+    var rect=el.getBoundingClientRect();
+    var bubble=el,brect=rect;
+    var kids=el.querySelectorAll?el.querySelectorAll('*'):[];
+    for(var k=0;k<kids.length&&k<60;k++){
+      var kid=kids[k];
+      if(!kid.getClientRects||!kid.getClientRects().length)
+        continue;
+      var kt=(kid.textContent||'').replace(/\s+/g,' ').trim();
+      if(kt.length<Math.max(1,text.length*0.7)) continue;
+      var kr=kid.getBoundingClientRect();
+      if(kr.width>40&&kr.width<brect.width*0.98){
+        bubble=kid; brect=kr;
+      }
+    }
+    var cont=null,anc=el.parentElement,ad=0;
+    while(anc&&ad<6){
+      var ar=anc.getBoundingClientRect();
+      if(ar.width>=brect.width*1.12&&
+         ar.width<=(window.innerWidth||ar.width)+4){
+        cont=ar; break;
+      }
+      anc=anc.parentElement; ad++;
+    }
+    if(cont&&cont.width>0){
+      var leftGap=brect.left-cont.left;
+      var rightGap=cont.right-brect.right;
+      align=(leftGap-rightGap)/cont.width;
+      widthRatio=brect.width/cont.width;
+      if(widthRatio<0.9&&align>0.10) addU(55,'geometry');
+      else if(widthRatio<0.9&&align<-0.10) addM(35,'geometry');
+    }
+    if(window.getComputedStyle){
+      var cs=window.getComputedStyle(bubble);
+      if(cs){
+        if(cs.textAlign==='right'||cs.textAlign==='end')
+          addU(30,'align');
+        var bg=cs.backgroundColor||'';
+        var alpha=1,am=bg.match(/rgba?\(([^)]+)\)/);
+        if(am){
+          var parts=am[1].split(',');
+          if(parts.length>3) alpha=parseFloat(parts[3]);
+        }
+        var radius=parseFloat(cs.borderTopLeftRadius)||0;
+        if(alpha>0.05&&bg!=='transparent'&&radius>=6&&
+           widthRatio<0.97)
+          addU(18,'bubble');
+      }
+    }
+  }catch(e){}
+  var role='',why='';
+  if(u>=35&&u-m>=25){ role='user'; why=whyU.join('+'); }
+  else if(m>=35&&m-u>=25){ role='muse'; why=whyM.join('+'); }
+  return {role:role,why:why,align:align,widthRatio:widthRatio,
+          u:u,m:m};
 }
 function chatTextOf(el){
   var t=(el.textContent||'').replace(/\s+/g,' ').trim();
+  // Drop a speaker prefix the role probe already used, so
+  // the bubble does not repeat "You said:" as its text.
+  t=t.replace(/^(you|user|muse|assistant|ai|あなた|ユーザー)\s*(said|の発言)?\s*[:：]\s*/i,'');
   return t;
 }
 function chatMessages(){
@@ -786,10 +903,11 @@ function chatMessages(){
   // message-ish elements only, visible, plausible length, not
   // inside nav/header/aside/buttons, nested duplicates dropped
   // (outermost wins), exact repeats dropped, last 8 kept.
-  // Returns [messages, source]; empty means "no readable
-  // transcript" and the shell falls back to the live caption.
-  // Only called while a call UI is up; login wait never scans.
-  if(!SEL.detectChat) return [[],'off'];
+  // Returns [messages, source, roleDiag]; empty means "no
+  // readable transcript" and the shell falls back to the live
+  // caption. Only called while a call UI is up; login wait
+  // never scans.
+  if(!SEL.detectChat) return [[],'off',''];
   function collect(roots,source){
     var out=[],seen={};
     for(var i=0;i<roots.length;i++){
@@ -798,13 +916,57 @@ function chatMessages(){
         continue;
       if(el.closest&&el.closest('nav,header,aside,button,a,form'))
         continue;
+      var raw=(el.textContent||'').replace(/\s+/g,' ').trim();
+      if(raw.length<1||raw.length>1500) continue;
       var t=chatTextOf(el);
-      if(t.length<1||t.length>1500) continue;
-      if(seen[t]) continue;
+      if(!t||seen[t]) continue;
       seen[t]=1;
-      out.push({role:chatRole(el),text:t.slice(0,1500)});
+      var info=chatRoleInfo(el,raw);
+      out.push({role:info.role,text:t.slice(0,1500),
+                _why:info.why,_align:info.align,
+                _width:info.widthRatio});
     }
-    return [out.slice(-8),out.length?source:''];
+    // a46 fallback for still-unknown roles, so a page with
+    // no usable hints does not render everything as Muse:
+    // (1) relative alignment, (2) a message sandwiched
+    // between two of the same known role is the other side
+    // of the conversation. Anything left stays unknown and
+    // renders neutrally (see chat_log.cpp).
+    for(var a=0;a<out.length;a++){
+      if(out[a].role) continue;
+      if(out[a]._align>0.08&&out[a]._width<0.95){
+        out[a].role='user'; out[a]._why='sequence-align';
+      }else if(out[a]._align<-0.08&&out[a]._width<0.9){
+        out[a].role='muse'; out[a]._why='sequence-align';
+      }
+    }
+    for(var b=1;b+1<out.length;b++){
+      if(out[b].role) continue;
+      var prev=out[b-1].role,next=out[b+1].role;
+      if(prev&&prev===next){
+        out[b].role=prev==='user'?'muse':'user';
+        out[b]._why='sequence';
+      }
+    }
+    out=out.slice(-8);
+    // Role breakdown for the log: counts + which signals
+    // fired. No message text, ever.
+    var counts={user:0,muse:0,unknown:0},whys={};
+    for(var c=0;c<out.length;c++){
+      counts[out[c].role||'unknown']++;
+      var ws=(out[c]._why||'none').split('+');
+      for(var d=0;d<ws.length;d++)
+        whys[ws[d]]=(whys[ws[d]]||0)+1;
+      delete out[c]._why; delete out[c]._align;
+      delete out[c]._width;
+    }
+    var whyParts=[];
+    for(var key in whys) whyParts.push(key+':'+whys[key]);
+    var diag=out.length?
+      'roles u='+counts.user+' m='+counts.muse+
+      ' ?='+counts.unknown+
+      (whyParts.length?' ['+whyParts.join(',')+']':''):'';
+    return [out,out.length?source:'',diag];
   }
   if(SEL.chat){
     try{
@@ -812,19 +974,23 @@ function chatMessages(){
       if(root){
         var kids=root.querySelectorAll(
           '[data-testid*="message" i],[class*="message" i],' +
-          '[role="article"],[data-role],[data-author]');
+          '[role="article"],[data-role],[data-author],' +
+          '[data-message-author-role],[data-sender]');
         var r=collect(kids.length?Array.prototype.slice.call(kids)
                                  :[root],'selector');
         if(r[0].length) return r;
       }
-      return [[],'selector-empty'];
-    }catch(e){ return [[],'selector-error']; }
+      return [[],'selector-empty',''];
+    }catch(e){ return [[],'selector-error','']; }
   }
   var cands=Array.prototype.slice.call(document.querySelectorAll(
     '[data-testid*="message" i],[data-testid*="chat" i],' +
-    '[class*="message" i],[class*="chat-bubble" i],' +
-    '[class*="bubble" i],[role="article"],[role="log"] > *,' +
-    '[data-role="user"],[data-role="assistant"]'));
+    '[data-testid*="turn" i],[class*="message" i],' +
+    '[class*="chat-bubble" i],[class*="bubble" i],' +
+    '[class*="chat-turn" i],[class*="message-row" i],' +
+    '[role="article"],[role="log"] > *,' +
+    '[data-role="user"],[data-role="assistant"],' +
+    '[data-message-author-role],[data-sender]'));
   // a31: cap before the O(n^2) outermost filter below. A
   // long transcript page can carry hundreds of message-class
   // elements; only the tail is ever shown (last 8).
@@ -981,10 +1147,10 @@ function state(detail){
   // embedded host waited on the result slot forever.
   var om=null;
   try{ om=outputMuteButton(); }catch(e){}
-  var mn=['',''],av=['','','scan-error'],ch=[[],''];
+  var mn=['',''],av=['','','scan-error'],ch=[[],'',''];
   try{ mn=museName(); }catch(e){}
   try{ av=avatarCandidate(); }catch(e){}
-  try{ ch=inCall?chatMessages():[[],'']; }catch(e){}
+  try{ ch=inCall?chatMessages():[[],'','']; }catch(e){}
   return JSON.stringify({
     ok:true,detail:detail||'',loginLikely:false,
     inCall:inCall,mutedKnown:mutedKnown,muted:muted,
@@ -1000,7 +1166,8 @@ function state(detail){
     buttons:buttonLabels(),
     museName:mn[0],museNameSource:mn[1],
     avatarUrl:av[0],avatarSource:av[1],avatarDiag:av[2],
-    chat:ch[0],chatSource:ch[1],audioDiag:audioDiag(inCall),
+    chat:ch[0],chatSource:ch[1],chatRoleDiag:ch[2]||'',
+    audioDiag:audioDiag(inCall),
     outputMutedKnown:!!om,outputMuted:om?om.muted:false,
     outputMuteLabel:om?om.label.slice(0,60):'',
     pageError:pageError(start,end,mute,unmute)});
@@ -1021,6 +1188,9 @@ if(ACTION==='output-unmute'){
   var omb=outputMuteButton();
   if(!omb||!omb.muted) return state('output-ok');
   target=omb.el;
+}else if(ACTION==='start'&&(find('end')||find('mute')||find('unmute'))){
+  // a47: already in a call; never re-click start.
+  return state('already-in-call:start');
 }else{
   target=find(ACTION);
 }
@@ -1043,7 +1213,7 @@ return new Promise(function(resolve){
         title:document.title,url:location.href,startLabel:'',muteLabel:'',
         unmuteLabel:'',endLabel:'',buttons:'',museName:'',
         museNameSource:'',avatarUrl:'',avatarSource:'',
-        avatarDiag:'',chat:[],chatSource:'',audioDiag:'',
+        avatarDiag:'',chat:[],chatSource:'',chatRoleDiag:'',audioDiag:'',
         outputMutedKnown:false,outputMuted:false,
         outputMuteLabel:''}));
     }
@@ -1079,6 +1249,7 @@ bool parseBrowserPageState(const std::string& json,
     out.avatarSource = root["avatarSource"].asString();
     out.avatarDiag = root["avatarDiag"].asString();
     out.chatSource = root["chatSource"].asString();
+    out.chatRoleDiag = root["chatRoleDiag"].asString();
     out.audioDiag = root["audioDiag"].asString();
     out.outputMutedKnown = root["outputMutedKnown"].asBool(false);
     out.outputMuted = root["outputMuted"].asBool(false);
@@ -1263,6 +1434,8 @@ void CallGate::want(bool inCall) {
     desiredKnown = true;
     desiredInCall = inCall;
     attempts = 0;
+    startObservedInCall = false;  // a47
+    startObservedPollsLeft = 0;
     transitionGuard = oppositeDispatched;
     // ~15 page-state readings: the start click settles in
     // about a second and the call UI follows within a few
@@ -1289,6 +1462,24 @@ void CallGate::noteNotFound(bool inCall) {
 }
 
 void CallGate::onPageState(bool inCall) {
+    // a47: latch the observed in-call state for a start
+    // request whose click already went out (see header).
+    if (inCall && desiredKnown && desiredInCall && attempts > 0 &&
+        !startObservedInCall) {
+        startObservedInCall = true;
+        // Tolerate a few flickering inCall=0 readings; if the
+        // call stays gone, it really ended and the gate must
+        // not stick (UI sync would freeze on "in call").
+        startObservedPollsLeft = 10;
+    }
+    if (!inCall && startObservedInCall &&
+        --startObservedPollsLeft <= 0) {
+        startObservedInCall = false;
+        desiredKnown = false;
+        attempts = 0;
+        lastDispatchedKnown = false;
+        return;
+    }
     if (!desiredKnown) return;
     if (inCall != desiredInCall) {
         // The opposite state is real now; enforcement clicks
@@ -1307,6 +1498,10 @@ void CallGate::onPageState(bool inCall) {
 }
 
 bool CallGate::transitionPending(bool pageInCall) const {
+    // a47: a latched start (inCall observed, then flickered)
+    // still counts as converging to "in call" for the UI.
+    if (desiredKnown && desiredInCall && startObservedInCall)
+        return true;
     return desiredKnown && attempts < 6 &&
            (desiredInCall != pageInCall || transitionGuard);
 }
@@ -1315,6 +1510,10 @@ CallAction callGateAction(const CallGate& gate, bool inCall,
                           bool loginLikely) {
     if (!gate.desiredKnown || loginLikely) return CallAction::None;
     if (inCall == gate.desiredInCall) return CallAction::None;
+    // a47: inCall=1 was already observed for this start
+    // request; a flickering inCall=0 must not re-click start.
+    if (gate.desiredInCall && gate.startObservedInCall)
+        return CallAction::None;
     // Retry cap: a click that keeps not taking (button lookup
     // wrong, UI changed) must not click forever; the
     // not-found / clicked log lines then show what to fix.
@@ -2255,6 +2454,30 @@ void BrowserAdapter::workerMain() {
                 browser.found() ? browser.executable.c_str() : "(none)",
                 browser.profileDir.c_str(), browser.debugPort);
     std::fflush(stdout);
+    // a47: Firefox is listed on Windows but not drivable yet
+    // (needs a WebDriver BiDi transport). Report a clear
+    // unsupported error and launch nothing; switching kind
+    // in the settings UI recreates this adapter.
+    if (!browserKindSupported(browser.kind)) {
+        st.error = "FIREFOX NOT SUPPORTED YET";
+        st.detail = "USE EDGE / CHROME / EMBEDDED";
+        logPrintf("[muse-voice][adapter:browser] Firefox is "
+                    "not supported yet (WebDriver BiDi transport "
+                    "not implemented); choose Edge, Chrome or "
+                    "the embedded browser\n");
+        std::fflush(stdout);
+        setStatus(st);
+        while (!stop_) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                while (!queue_.empty()) queue_.pop();
+            }
+            relaunchRequested_ = false;
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(200));
+        }
+        return;
+    }
     setStatus(st);
     // a11 recovery state. a10 launched the browser exactly once:
     // if that window was later closed, or the profile ended up
@@ -2348,7 +2571,10 @@ void BrowserAdapter::workerMain() {
                       " MSG (" +
                       (page.chatSource.empty() ? "dom"
                                                : page.chatSource) +
-                      ")";
+                      ")" +
+                      (page.chatRoleDiag.empty()
+                           ? ""
+                           : " " + page.chatRoleDiag);
         if (st.chatDiag != lastChatDiagLog) {
             lastChatDiagLog = st.chatDiag;
             logPrintf("[muse-voice][adapter:browser] %s\n",

@@ -21,51 +21,50 @@ using Rect = Panel::Rect;
 Rect tabRect(int i) { return {32 + i * 194, 104, 184, 44}; }
 
 // Call tab.
-Rect convRect() { return {32, 184, 224, 52}; }
-Rect muteRect() { return {268, 184, 224, 52}; }
+Rect convRect() { return {32, 184, 460, 52}; }
 Rect talkHoldRect() { return {32, 272, 224, 52}; }
 Rect talkToggleRect() { return {268, 272, 224, 52}; }
 Rect adapterBrowserRect() { return {32, 360, 224, 52}; }
 Rect adapterEmbeddedRect() { return {268, 360, 224, 52}; }
 Rect browserAutoRect() { return {32, 448, 108, 44}; }
-Rect browserChromiumRect() { return {148, 448, 112, 44}; }
+// Second kind slot: Firefox on Windows, Chromium elsewhere.
+Rect browserKind2Rect() { return {148, 448, 112, 44}; }
 Rect browserChromeRect() { return {268, 448, 108, 44}; }
 Rect browserEdgeRect() { return {384, 448, 108, 44}; }
 Rect openBrowserTabRect() { return {548, 272, 420, 44}; }
 
-// Display tab.
-Rect handLeftRect() { return {32, 184, 224, 52}; }
-Rect handRightRect() { return {268, 184, 224, 52}; }
-Rect sizeDownRect() { return {32, 272, 64, 52}; }
-Rect sizeUpRect() { return {428, 272, 64, 52}; }
-Rect resetRect() { return {32, 360, 224, 52}; }
-Rect wristRect() { return {268, 360, 224, 52}; }
-Rect languageEnRect() { return {32, 448, 224, 52}; }
-Rect languageJaRect() { return {268, 448, 224, 52}; }
-Rect chatLogToggleRect() { return {524, 184, 224, 52}; }
-Rect chatLogDownRect() { return {756, 184, 56, 52}; }
-Rect chatLogUpRect() { return {936, 184, 56, 52}; }
-Rect chatKeepExpandedRect() { return {524, 252, 468, 52}; }
-// a43: chat-log text size selector (label left, three sizes).
-Rect chatFontSmallRect() { return {700, 312, 92, 44}; }
-Rect chatFontMediumRect() { return {800, 312, 92, 44}; }
-Rect chatFontLargeRect() { return {900, 312, 92, 44}; }
-// a44: chat-log popup size selector (same shape, next row).
-Rect chatPopupSmallRect() { return {700, 364, 92, 44}; }
-Rect chatPopupMediumRect() { return {800, 364, 92, 44}; }
-Rect chatPopupLargeRect() { return {900, 364, 92, 44}; }
+// Display+Input tab (a47), left column.
+Rect followLeftRect() { return {32, 184, 148, 44}; }
+Rect followRightRect() { return {188, 184, 148, 44}; }
+Rect followHmdRect() { return {344, 184, 148, 44}; }
+Rect sizeDownRect() { return {32, 288, 64, 44}; }
+Rect sizeUpRect() { return {428, 288, 64, 44}; }
+Rect wristRect() { return {32, 368, 460, 44}; }
+Rect languageEnRect() { return {32, 448, 224, 44}; }
+Rect languageJaRect() { return {268, 448, 224, 44}; }
+Rect laserPitchDownRect() { return {152, 528, 52, 40}; }
+Rect laserPitchUpRect() { return {352, 528, 52, 40}; }
+Rect laserYawDownRect() { return {152, 576, 52, 40}; }
+Rect laserYawUpRect() { return {352, 576, 52, 40}; }
+Rect laserAngleResetRect() { return {32, 624, 460, 40}; }
+Rect openBindingUiRect() { return {32, 680, 460, 48}; }
+// Display+Input tab, right column: panel position rows
+// (X/Y/Z/pitch/yaw/roll), reset under them.
+Rect offsetDownRect(int row) { return {642, 184 + row * 42, 44, 36}; }
+Rect offsetUpRect(int row) { return {904, 184 + row * 42, 44, 36}; }
+Rect resetRect() { return {524, 438, 468, 38}; }
 
-// Input tab.
-Rect ownLaserRect() { return {32, 184, 460, 52}; }
-Rect laserPitchDownRect() { return {32, 272, 52, 52}; }
-Rect laserPitchUpRect() { return {192, 272, 52, 52}; }
-Rect laserYawDownRect() { return {260, 272, 52, 52}; }
-Rect laserYawUpRect() { return {420, 272, 52, 52}; }
-Rect laserAngleResetRect() { return {32, 340, 460, 52}; }
-Rect inputLegacyRect() { return {32, 428, 224, 52}; }
-Rect inputActionSetRect() { return {268, 428, 224, 52}; }
-Rect globalInputRect() { return {32, 496, 224, 52}; }
-Rect openBindingUiRect() { return {268, 496, 224, 52}; }
+// Chat Log tab (a47), left column; preview on the right.
+Rect chatLogToggleRect() { return {32, 184, 224, 52}; }
+Rect chatLogDownRect() { return {264, 184, 56, 52}; }
+Rect chatLogUpRect() { return {436, 184, 56, 52}; }
+Rect chatKeepExpandedRect() { return {32, 252, 460, 52}; }
+Rect chatFontSmallRect() { return {32, 344, 148, 44}; }
+Rect chatFontMediumRect() { return {188, 344, 148, 44}; }
+Rect chatFontLargeRect() { return {344, 344, 148, 44}; }
+Rect chatPopupSmallRect() { return {32, 424, 148, 44}; }
+Rect chatPopupMediumRect() { return {188, 424, 148, 44}; }
+Rect chatPopupLargeRect() { return {344, 424, 148, 44}; }
 
 // Browser tab.
 Rect relaunchBrowserRect() { return {484, 156, 190, 44}; }
@@ -73,11 +72,11 @@ Rect browserReloadRect() { return {682, 156, 140, 44}; }
 Rect browserSeparateRect() { return {830, 156, 162, 44}; }
 Rect openDesktopSettingsRect() { return {312, 560, 400, 52}; }
 
-// Other tab.
-Rect autoLaunchRect() { return {32, 184, 224, 52}; }
-Rect desktopWindowRect() { return {268, 184, 224, 52}; }
-Rect updateActionRect() { return {32, 340, 460, 52}; }
-Rect openConfigFolderRect() { return {32, 428, 460, 52}; }
+// Other tab (a47: auto-start and desktop settings separate).
+Rect autoLaunchRect() { return {32, 184, 460, 52}; }
+Rect desktopWindowRect() { return {32, 272, 460, 52}; }
+Rect updateActionRect() { return {32, 420, 460, 52}; }
+Rect openConfigFolderRect() { return {32, 508, 460, 52}; }
 
 // Truncate to at most n codepoints (never splits UTF-8).
 std::string truncChars(const std::string& s, size_t n) {
@@ -108,28 +107,24 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
     pv.keepExpanded = v.chatLogKeepExpanded;
     pv.fontSize = v.chatLogFontSize;
     pv.popupSize = v.chatLogPopupSize;  // a44
+    // a47: preview uses obvious test sentences.
     if (v.language == Language::Japanese) {
         pv.entries = {
-            {"user", "チャットログの文字サイズはどうかな？",
+            {"user", "これはプレビュー用のテスト発言です。",
              90.0, 90.0},
             {"muse",
-             "小・中・大の三段階で切り替えられるよ。長い返答は"
-             "3行まで表示されて、4行目からは折りたたまれる。"
-             "下の矢印を押すと全文が表示されるよ。プレビューで"
-             "大きさを確認してね。設定は自動で保存されるから、"
-             "次回起動時も同じ大きさで表示されるよ。",
+             "プレビュー表示を確認するためのテスト返答です。"
+             "文字サイズや吹き出しの大きさを確認できます。",
              95.0, 95.0},
         };
     } else {
         pv.entries = {
-            {"user", "How does this chat log text size look?",
+            {"user", "This is a test message for the preview.",
              90.0, 90.0},
             {"muse",
-             "You can switch between small, medium and large. "
-             "Long replies collapse to three lines, and the "
-             "arrow below expands the full text. Check the "
-             "size in this preview; the choice is saved "
-             "automatically and restored on the next launch.",
+             "This is a test reply for checking the preview. "
+             "You can check the text size and the bubble size "
+             "here.",
              95.0, 95.0},
         };
     }
@@ -207,28 +202,49 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
     switch (b) {
         case DashboardButton::TabCall:
         case DashboardButton::ToggleConversation:
-        case DashboardButton::ToggleMute:
         case DashboardButton::AdapterLogging:
         case DashboardButton::AdapterHotkey:
         case DashboardButton::AdapterBrowser:
         case DashboardButton::AdapterEmbedded:
         case DashboardButton::BrowserAuto:
         case DashboardButton::BrowserChromium:
+        case DashboardButton::BrowserFirefox:
         case DashboardButton::BrowserChrome:
         case DashboardButton::BrowserEdge:
         case DashboardButton::TalkHold:
         case DashboardButton::TalkToggle:
         case DashboardButton::OpenBrowserTab:
             return SettingsTab::Call;
-        case DashboardButton::TabDisplay:
-        case DashboardButton::HandLeft:
-        case DashboardButton::HandRight:
+        case DashboardButton::TabDisplayInput:
+        case DashboardButton::FollowLeft:
+        case DashboardButton::FollowRight:
+        case DashboardButton::FollowHmd:
         case DashboardButton::PanelSizeDown:
         case DashboardButton::PanelSizeUp:
         case DashboardButton::ResetPlacement:
         case DashboardButton::ToggleWristPanel:
         case DashboardButton::LanguageEnglish:
         case DashboardButton::LanguageJapanese:
+        case DashboardButton::OpenBindingUi:
+        case DashboardButton::LaserPitchDown:
+        case DashboardButton::LaserPitchUp:
+        case DashboardButton::LaserYawDown:
+        case DashboardButton::LaserYawUp:
+        case DashboardButton::LaserAngleReset:
+        case DashboardButton::OffsetXDown:
+        case DashboardButton::OffsetXUp:
+        case DashboardButton::OffsetYDown:
+        case DashboardButton::OffsetYUp:
+        case DashboardButton::OffsetZDown:
+        case DashboardButton::OffsetZUp:
+        case DashboardButton::OffsetPitchDown:
+        case DashboardButton::OffsetPitchUp:
+        case DashboardButton::OffsetYawDown:
+        case DashboardButton::OffsetYawUp:
+        case DashboardButton::OffsetRollDown:
+        case DashboardButton::OffsetRollUp:
+            return SettingsTab::DisplayInput;
+        case DashboardButton::TabChatLog:
         case DashboardButton::ToggleChatLog:
         case DashboardButton::ChatLogSecondsDown:
         case DashboardButton::ChatLogSecondsUp:
@@ -239,19 +255,7 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::ChatPopupSmall:
         case DashboardButton::ChatPopupMedium:
         case DashboardButton::ChatPopupLarge:
-            return SettingsTab::Display;
-        case DashboardButton::TabInput:
-        case DashboardButton::InputLegacy:
-        case DashboardButton::InputActionSet:
-        case DashboardButton::ToggleGlobalInput:
-        case DashboardButton::OpenBindingUi:
-        case DashboardButton::ToggleOwnLaser:
-        case DashboardButton::LaserPitchDown:
-        case DashboardButton::LaserPitchUp:
-        case DashboardButton::LaserYawDown:
-        case DashboardButton::LaserYawUp:
-        case DashboardButton::LaserAngleReset:
-            return SettingsTab::Input;
+            return SettingsTab::ChatLog;
         case DashboardButton::TabBrowser:
         case DashboardButton::RelaunchBrowser:
         case DashboardButton::BrowserReload:
@@ -273,12 +277,11 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
 Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
     switch (b) {
         case DashboardButton::TabCall: return tabRect(0);
-        case DashboardButton::TabDisplay: return tabRect(1);
-        case DashboardButton::TabInput: return tabRect(2);
+        case DashboardButton::TabDisplayInput: return tabRect(1);
+        case DashboardButton::TabChatLog: return tabRect(2);
         case DashboardButton::TabBrowser: return tabRect(3);
         case DashboardButton::TabOther: return tabRect(4);
         case DashboardButton::ToggleConversation: return convRect();
-        case DashboardButton::ToggleMute: return muteRect();
         case DashboardButton::AdapterLogging:
         case DashboardButton::AdapterHotkey:
             return {0, 0, 0, 0};  // a19: not shown in the UI
@@ -287,15 +290,17 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
             return adapterEmbeddedRect();
         case DashboardButton::BrowserAuto: return browserAutoRect();
         case DashboardButton::BrowserChromium:
-            return browserChromiumRect();
+        case DashboardButton::BrowserFirefox:
+            return browserKind2Rect();
         case DashboardButton::BrowserChrome: return browserChromeRect();
         case DashboardButton::BrowserEdge: return browserEdgeRect();
         case DashboardButton::TalkHold: return talkHoldRect();
         case DashboardButton::TalkToggle: return talkToggleRect();
         case DashboardButton::OpenBrowserTab:
             return openBrowserTabRect();
-        case DashboardButton::HandLeft: return handLeftRect();
-        case DashboardButton::HandRight: return handRightRect();
+        case DashboardButton::FollowLeft: return followLeftRect();
+        case DashboardButton::FollowRight: return followRightRect();
+        case DashboardButton::FollowHmd: return followHmdRect();
         case DashboardButton::PanelSizeDown: return sizeDownRect();
         case DashboardButton::PanelSizeUp: return sizeUpRect();
         case DashboardButton::ResetPlacement: return resetRect();
@@ -322,7 +327,6 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
             return chatPopupMediumRect();
         case DashboardButton::ChatPopupLarge:
             return chatPopupLargeRect();
-        case DashboardButton::ToggleOwnLaser: return ownLaserRect();
         case DashboardButton::LaserPitchDown:
             return laserPitchDownRect();
         case DashboardButton::LaserPitchUp:
@@ -331,13 +335,20 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
         case DashboardButton::LaserYawUp: return laserYawUpRect();
         case DashboardButton::LaserAngleReset:
             return laserAngleResetRect();
-        case DashboardButton::InputLegacy: return inputLegacyRect();
-        case DashboardButton::InputActionSet:
-            return inputActionSetRect();
-        case DashboardButton::ToggleGlobalInput:
-            return globalInputRect();
         case DashboardButton::OpenBindingUi:
             return openBindingUiRect();
+        case DashboardButton::OffsetXDown: return offsetDownRect(0);
+        case DashboardButton::OffsetXUp: return offsetUpRect(0);
+        case DashboardButton::OffsetYDown: return offsetDownRect(1);
+        case DashboardButton::OffsetYUp: return offsetUpRect(1);
+        case DashboardButton::OffsetZDown: return offsetDownRect(2);
+        case DashboardButton::OffsetZUp: return offsetUpRect(2);
+        case DashboardButton::OffsetPitchDown: return offsetDownRect(3);
+        case DashboardButton::OffsetPitchUp: return offsetUpRect(3);
+        case DashboardButton::OffsetYawDown: return offsetDownRect(4);
+        case DashboardButton::OffsetYawUp: return offsetUpRect(4);
+        case DashboardButton::OffsetRollDown: return offsetDownRect(5);
+        case DashboardButton::OffsetRollUp: return offsetUpRect(5);
         case DashboardButton::RelaunchBrowser:
             return relaunchBrowserRect();
         case DashboardButton::BrowserReload:
@@ -358,19 +369,22 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
     return {0, 0, 0, 0};
 }
 
-DashboardButton DashboardPanel::hitTest(int x, int y, SettingsTab tab) {
+DashboardButton DashboardPanel::hitTest(int x, int y,
+                                        const HitContext& ctx) {
     static const DashboardButton all[] = {
-        DashboardButton::TabCall,    DashboardButton::TabDisplay,
-        DashboardButton::TabInput,   DashboardButton::TabBrowser,
+        DashboardButton::TabCall,    DashboardButton::TabDisplayInput,
+        DashboardButton::TabChatLog, DashboardButton::TabBrowser,
         DashboardButton::TabOther,
-        DashboardButton::ToggleConversation, DashboardButton::ToggleMute,
+        DashboardButton::ToggleConversation,
         DashboardButton::AdapterBrowser,
         DashboardButton::AdapterEmbedded,
         DashboardButton::BrowserAuto,        DashboardButton::BrowserChromium,
+        DashboardButton::BrowserFirefox,
         DashboardButton::BrowserChrome,      DashboardButton::BrowserEdge,
         DashboardButton::TalkHold,           DashboardButton::TalkToggle,
         DashboardButton::OpenBrowserTab,
-        DashboardButton::HandLeft,           DashboardButton::HandRight,
+        DashboardButton::FollowLeft,         DashboardButton::FollowRight,
+        DashboardButton::FollowHmd,
         DashboardButton::PanelSizeDown,      DashboardButton::PanelSizeUp,
         DashboardButton::ResetPlacement,     DashboardButton::ToggleWristPanel,
         DashboardButton::LanguageEnglish,
@@ -385,15 +399,18 @@ DashboardButton DashboardPanel::hitTest(int x, int y, SettingsTab tab) {
         DashboardButton::ChatPopupSmall,
         DashboardButton::ChatPopupMedium,
         DashboardButton::ChatPopupLarge,
-        DashboardButton::ToggleOwnLaser,
         DashboardButton::LaserPitchDown,
         DashboardButton::LaserPitchUp,
         DashboardButton::LaserYawDown,
         DashboardButton::LaserYawUp,
         DashboardButton::LaserAngleReset,
-        DashboardButton::InputLegacy,        DashboardButton::InputActionSet,
-        DashboardButton::ToggleGlobalInput,
         DashboardButton::OpenBindingUi,
+        DashboardButton::OffsetXDown,        DashboardButton::OffsetXUp,
+        DashboardButton::OffsetYDown,        DashboardButton::OffsetYUp,
+        DashboardButton::OffsetZDown,        DashboardButton::OffsetZUp,
+        DashboardButton::OffsetPitchDown,    DashboardButton::OffsetPitchUp,
+        DashboardButton::OffsetYawDown,      DashboardButton::OffsetYawUp,
+        DashboardButton::OffsetRollDown,     DashboardButton::OffsetRollUp,
         DashboardButton::RelaunchBrowser,
         DashboardButton::BrowserReload,
         DashboardButton::BrowserSeparateWindow,
@@ -406,14 +423,30 @@ DashboardButton DashboardPanel::hitTest(int x, int y, SettingsTab tab) {
     for (DashboardButton b : all) {
         bool isTabButton = b >= DashboardButton::TabCall &&
                            b <= DashboardButton::TabOther;
-        if (!isTabButton && tabFor(b) != tab) continue;
+        if (!isTabButton && tabFor(b) != ctx.tab) continue;
+        // a47: browser-kind row exists only for the external
+        // browser, and its second slot is platform-specific.
+        if (b == DashboardButton::BrowserAuto ||
+            b == DashboardButton::BrowserChromium ||
+            b == DashboardButton::BrowserFirefox ||
+            b == DashboardButton::BrowserChrome ||
+            b == DashboardButton::BrowserEdge) {
+            if (!ctx.browserKindVisible) continue;
+            if (b == DashboardButton::BrowserChromium &&
+                ctx.windowsBrowserKinds)
+                continue;
+            if (b == DashboardButton::BrowserFirefox &&
+                !ctx.windowsBrowserKinds)
+                continue;
+        }
         if (rectFor(b).contains(x, y)) return b;
     }
     return DashboardButton::None;
 }
 
-bool DashboardHoverTracker::update(int x, int y, SettingsTab tab) {
-    DashboardButton next = DashboardPanel::hitTest(x, y, tab);
+bool DashboardHoverTracker::update(
+    int x, int y, const DashboardPanel::HitContext& ctx) {
+    DashboardButton next = DashboardPanel::hitTest(x, y, ctx);
     if (next != button_ && button_ != DashboardButton::None &&
         next == DashboardButton::None) {
         // Same edge hysteresis as the wrist panel: hand tremor on a
@@ -526,25 +559,30 @@ bool DashboardPanel::render(const DashboardView& v) {
             return std::string(ui.engineWebView2);
         if (v.adapter == "browser")
             return std::string(ui.kindPrefix) + kind +
-                   (v.browserRunning.empty()
+                   (v.browserRunning.empty() ||
+                            v.browserRunning == kind
                         ? std::string("")
                         : "  " + std::string(ui.runningPrefix) +
                               v.browserRunning);
         return std::string(ui.chooseConnection);
     };
 
-    // ---- Tab bar (a42) ----
+    // ---- Tab bar (a42; a47 tab set) ----
     {
         c.roundedRect(24, 100, kWidth - 48, 52, 16,
                       Color{23, 32, 48, 255});
         const DashboardButton tabs[] = {
-            DashboardButton::TabCall, DashboardButton::TabDisplay,
-            DashboardButton::TabInput, DashboardButton::TabBrowser,
+            DashboardButton::TabCall,
+            DashboardButton::TabDisplayInput,
+            DashboardButton::TabChatLog, DashboardButton::TabBrowser,
             DashboardButton::TabOther};
-        const char* labels[] = {ui.tabCall, ui.tabDisplay, ui.tabInput,
-                                ui.tabBrowser, ui.tabOther};
-        const SettingsTab ids[] = {SettingsTab::Call, SettingsTab::Display,
-                                   SettingsTab::Input, SettingsTab::Browser,
+        const char* labels[] = {ui.tabCall, ui.tabDisplayInput,
+                                ui.tabChatLog, ui.tabBrowser,
+                                ui.tabOther};
+        const SettingsTab ids[] = {SettingsTab::Call,
+                                   SettingsTab::DisplayInput,
+                                   SettingsTab::ChatLog,
+                                   SettingsTab::Browser,
                                    SettingsTab::Other};
         for (int i = 0; i < 5; ++i) {
             bool selected = v.tab == ids[i];
@@ -557,20 +595,24 @@ bool DashboardPanel::render(const DashboardView& v) {
             if (selected)
                 c.roundedRect(r.x + 18, r.y + r.h - 8, r.w - 36, 4, 2,
                               kAccent);
-            c.textCentered(r.x + r.w / 2, r.y + r.h / 2 - 10, labels[i],
-                           3, selected ? kText : kMutedText);
+            int scale = 3;
+            while (scale > 1 && c.textWidth(labels[i], scale) > r.w - 16)
+                --scale;
+            c.textCentered(r.x + r.w / 2,
+                           r.y + r.h / 2 - (7 * scale) / 2, labels[i],
+                           scale, selected ? kText : kMutedText);
         }
     }
 
     if (v.tab == SettingsTab::Call) {
+        // a47: no mute button here (controller/panel mute
+        // remains); one wide call-state start/end button.
         sectionLabel(32, 164, ui.sectionConversation);
         button(DashboardButton::ToggleConversation,
-               v.conversationActive ? ui.end : ui.start,
+               v.conversationActive ? ui.callStateEnd
+                                    : ui.callStateStart,
                v.conversationActive,
                v.conversationActive ? kDanger : kTalk);
-        button(DashboardButton::ToggleMute,
-               v.muted ? ui.unmute : ui.mute, v.muted,
-               v.muted ? kDanger : kButton);
 
         sectionLabel(32, 252, ui.talkModeLabel);
         button(DashboardButton::TalkHold, ui.talkHold,
@@ -584,17 +626,29 @@ bool DashboardPanel::render(const DashboardView& v) {
         button(DashboardButton::AdapterEmbedded, ui.embedded,
                v.adapter == "embedded");
 
-        sectionLabel(32, 428, ui.sectionBrowserKind);
-        button(DashboardButton::BrowserAuto, ui.autoKind,
-               v.browserKind == "auto", kButton, 2);
-        button(DashboardButton::BrowserChromium, "CHROMIUM",
-               v.browserKind == "chromium", kButton, 2);
-        button(DashboardButton::BrowserChrome, "CHROME",
-               v.browserKind == "chrome", kButton, 2);
-        button(DashboardButton::BrowserEdge, "EDGE",
-               v.browserKind == "edge", kButton, 2);
-
-        line(32, 516, ui.browserTabNote, kAccent);
+        // a47: the browser-kind row only exists for the
+        // external-browser connection. Windows offers
+        // Firefox (not supported yet) instead of Chromium;
+        // Linux/SteamOS keeps Chromium.
+        if (v.adapter == "browser") {
+            sectionLabel(32, 428, ui.sectionBrowserKind);
+            button(DashboardButton::BrowserAuto, ui.autoKind,
+                   v.browserKind == "auto", kButton, 2);
+            if (v.windowsBrowserKinds)
+                button(DashboardButton::BrowserFirefox, "FIREFOX",
+                       v.browserKind == "firefox", kButton, 2);
+            else
+                button(DashboardButton::BrowserChromium, "CHROMIUM",
+                       v.browserKind == "chromium", kButton, 2);
+            button(DashboardButton::BrowserChrome, "CHROME",
+                   v.browserKind == "chrome", kButton, 2);
+            button(DashboardButton::BrowserEdge, "EDGE",
+                   v.browserKind == "edge", kButton, 2);
+            if (v.browserKind == "firefox")
+                line(32, 516, ui.firefoxNote, kDanger);
+        } else {
+            line(32, 448, ui.browserTabNote, kAccent);
+        }
 
         int y = infoBox(524, 164, 468, 168, ui.infoConnection);
         bool webAdapter =
@@ -608,7 +662,8 @@ bool DashboardPanel::render(const DashboardView& v) {
                                          : ui.signInBrowser,
                  kAccent);
         else if (webAdapter && !v.browserDetail.empty())
-            line(548, y + 48, truncChars(v.browserDetail, boxChars), kAccent);
+            line(548, y + 48, truncChars(v.browserDetail, boxChars),
+                 kAccent);
         button(DashboardButton::OpenBrowserTab, ui.openBrowserTab,
                false, kButton, 2);
 
@@ -632,95 +687,45 @@ bool DashboardPanel::render(const DashboardView& v) {
         y = infoBox(524, 516, 468, 112, ui.hintTitle);
         line(548, y, ui.hintLine1);
         line(548, y + 28, ui.hintLine2);
-    } else if (v.tab == SettingsTab::Display) {
-        sectionLabel(32, 164, ui.sectionHand);
-        button(DashboardButton::HandLeft, ui.left, v.hand == "left");
-        button(DashboardButton::HandRight, ui.right, v.hand == "right");
+    } else if (v.tab == SettingsTab::DisplayInput) {
+        // a47: Display and Input merged. Left: follow
+        // target, panel size/visibility, language, laser
+        // pointer angle, SteamVR binding settings. Right:
+        // panel position adjustment, bindings, diagnostics.
+        sectionLabel(32, 164, ui.sectionFollow);
+        button(DashboardButton::FollowLeft, ui.left,
+               v.followTarget == "left", kButton, 2);
+        button(DashboardButton::FollowRight, ui.right,
+               v.followTarget == "right", kButton, 2);
+        button(DashboardButton::FollowHmd, ui.hmd,
+               v.followTarget == "hmd", kButton, 2);
+        if (v.followTarget == "hmd")
+            line(32, 240, ui.hmdFollowNote, kAccent);
 
-        sectionLabel(32, 252, ui.sectionPanelSize);
+        sectionLabel(32, 268, ui.sectionPanelSize);
         button(DashboardButton::PanelSizeDown, "-", false);
         button(DashboardButton::PanelSizeUp, "+", false);
         {
             char buf[32];
             std::snprintf(buf, sizeof(buf), ja ? "%.2f m" : "%.2f M",
                           (double)clampPanelWidth(v.panelWidthMeters));
-            valueBox({108, 272, 308, 52}, buf);
+            valueBox({108, 288, 308, 44}, buf);
         }
 
-        sectionLabel(32, 340, ui.sectionPlacement);
-        button(DashboardButton::ResetPlacement, ui.resetPos,
-               v.offsetCustomized);
+        sectionLabel(32, 348, ui.sectionPlacement);
         button(DashboardButton::ToggleWristPanel,
                v.wristPanelVisible ? ui.panelOn : ui.panelOff,
-               v.wristPanelVisible);
+               v.wristPanelVisible, kButton, 2);
 
-        // a42: language lives on the Display tab only (it used
-        // to sit in the footer). Labels stay in their own
-        // language so they remain findable.
         sectionLabel(32, 428, ui.languageLabel);
         button(DashboardButton::LanguageEnglish, "ENGLISH",
-               v.language == Language::English);
+               v.language == Language::English, kButton, 2);
         button(DashboardButton::LanguageJapanese, "日本語",
-               v.language == Language::Japanese);
+               v.language == Language::Japanese, kButton, 2);
 
-        sectionLabel(524, 164, ui.sectionChatLog);
-        button(DashboardButton::ToggleChatLog,
-               v.chatLogEnabled ? ui.chatLogOn : ui.chatLogOff,
-               v.chatLogEnabled);
-        button(DashboardButton::ChatLogSecondsDown, "-", false);
-        button(DashboardButton::ChatLogSecondsUp, "+", false);
-        {
-            std::string secs = std::to_string(v.chatLogSeconds) + " " +
-                               ui.chatLogSeconds;
-            c.roundedRect(820, 184, 108, 52, 16, Color{23, 32, 48, 255});
-            c.textCentered(874, 200, secs, 2,
-                           v.chatLogEnabled ? kText : kMutedText);
-        }
-        button(DashboardButton::ToggleChatKeepExpanded,
-               v.chatLogKeepExpanded ? ui.chatKeepExpandedOn
-                                     : ui.chatKeepExpandedOff,
-               v.chatLogKeepExpanded, kButton, 2);
-
-        // a43: chat-log text size (small = pre-a43 size).
-        line(524, 327, ui.chatFontSize, kMutedText);
-        button(DashboardButton::ChatFontSmall, ui.chatFontSmall,
-               v.chatLogFontSize == ChatLogFontSize::Small, kButton,
-               2);
-        button(DashboardButton::ChatFontMedium, ui.chatFontMedium,
-               v.chatLogFontSize == ChatLogFontSize::Medium, kButton,
-               2);
-        button(DashboardButton::ChatFontLarge, ui.chatFontLarge,
-               v.chatLogFontSize == ChatLogFontSize::Large, kButton,
-               2);
-
-        // a44: chat-log popup size (medium = pre-a44 size).
-        line(524, 379, ui.chatPopupSize, kMutedText);
-        button(DashboardButton::ChatPopupSmall, ui.chatFontSmall,
-               v.chatLogPopupSize == ChatLogPopupSize::Small,
-               kButton, 2);
-        button(DashboardButton::ChatPopupMedium, ui.chatFontMedium,
-               v.chatLogPopupSize == ChatLogPopupSize::Medium,
-               kButton, 2);
-        button(DashboardButton::ChatPopupLarge, ui.chatFontLarge,
-               v.chatLogPopupSize == ChatLogPopupSize::Large,
-               kButton, 2);
-
-        // a43: chat-log preview (real bubble rendering at the
-        // selected text size), replacing the wrist-panel mini
-        // preview that did not match the actual panel.
-        // a44: shrunk to make room for the popup-size row;
-        // the preview also scales with the popup size.
-        int y = infoBox(524, 424, 468, 256, ui.chatPreview);
-        drawChatLogPreview(c, v, 548, y, 420, 424 + 256 - y - 16);
-        if (!v.chatDiag.empty())
-            line(524, 692, truncChars(v.chatDiag, 29), kMutedText);
-    } else if (v.tab == SettingsTab::Input) {
-        sectionLabel(32, 164, ui.sectionOwnLaser);
-        button(DashboardButton::ToggleOwnLaser,
-               v.ownLaser ? ui.ownLaserOn : ui.ownLaserOff, v.ownLaser);
-
-        sectionLabel(32, 252, ui.sectionLaserAngle);
-        c.textCentered(368, 252, ui.laserYaw, 2, kMutedText);
+        sectionLabel(32, 508, ui.sectionLaserAngle);
+        line(32, 538, ui.laserPitch, kMutedText);
+        line(32, 586, ui.laserYaw, kMutedText);
         button(DashboardButton::LaserPitchDown, "-", false);
         button(DashboardButton::LaserPitchUp, "+", false);
         button(DashboardButton::LaserYawDown, "-", false);
@@ -729,33 +734,71 @@ bool DashboardPanel::render(const DashboardView& v) {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "%+.0f",
                           (double)v.laserPitchDegrees);
-            valueBox({92, 272, 92, 52}, buf);
+            valueBox({212, 528, 132, 40}, buf);
             std::snprintf(buf, sizeof(buf), "%+.0f",
                           (double)v.laserYawDegrees);
-            valueBox({320, 272, 92, 52}, buf);
+            valueBox({212, 576, 132, 40}, buf);
         }
         button(DashboardButton::LaserAngleReset, ui.laserAngleReset,
                v.laserPitchDegrees == kLaserPitchDefaultDegrees &&
                    v.laserYawDegrees == kLaserYawDefaultDegrees,
                kButton, 2);
+        button(DashboardButton::OpenBindingUi, ui.openBindingUi,
+               false, kButton, 2);
+        line(32, 744,
+             ja ? "独自レーザーポインターは常時オンです"
+                : "OWN LASER POINTER: ALWAYS ON",
+             kMutedText);
+        line(32, 772,
+             ja ? "グローバル入力はオフ固定です"
+                : "GLOBAL INPUT: FIXED OFF",
+             kMutedText);
 
-        sectionLabel(32, 408, ui.sectionInput);
-        button(DashboardButton::InputLegacy, ui.legacy,
-               v.inputMode == "legacy");
-        button(DashboardButton::InputActionSet, ui.actionSet,
-               v.inputMode == "actionset");
+        // Panel position adjustment: six rows relative to
+        // the follow target (move 1 cm / rotate 2 degrees
+        // per press; saved automatically).
+        sectionLabel(524, 164, ui.sectionPanelPosition);
+        {
+            const char* labels[6] = {ui.offsetX, ui.offsetY,
+                                     ui.offsetZ, ui.offsetPitch,
+                                     ui.offsetYaw, ui.offsetRoll};
+            const DashboardButton downs[6] = {
+                DashboardButton::OffsetXDown,
+                DashboardButton::OffsetYDown,
+                DashboardButton::OffsetZDown,
+                DashboardButton::OffsetPitchDown,
+                DashboardButton::OffsetYawDown,
+                DashboardButton::OffsetRollDown};
+            const DashboardButton ups[6] = {
+                DashboardButton::OffsetXUp,
+                DashboardButton::OffsetYUp,
+                DashboardButton::OffsetZUp,
+                DashboardButton::OffsetPitchUp,
+                DashboardButton::OffsetYawUp,
+                DashboardButton::OffsetRollUp};
+            Vec3 euler =
+                panelOffsetEulerDegrees(v.panelOffset.rotation);
+            const float values[6] = {
+                v.panelOffset.position.x * 100.0f,
+                v.panelOffset.position.y * 100.0f,
+                v.panelOffset.position.z * 100.0f,
+                euler.x, euler.y, euler.z};
+            for (int i = 0; i < 6; ++i) {
+                int ry = 184 + i * 42;
+                line(524, ry + 11, labels[i], kMutedText);
+                button(downs[i], "-", false, kButton, 2);
+                button(ups[i], "+", false, kButton, 2);
+                char buf[32];
+                std::snprintf(buf, sizeof(buf),
+                              i < 3 ? "%+.0f cm" : "%+.0f",
+                              (double)values[i]);
+                valueBox({694, ry, 202, 36}, buf);
+            }
+        }
+        button(DashboardButton::ResetPlacement, ui.resetPos,
+               v.offsetCustomized, kButton, 2);
 
-        // Explicit opt-in global input (see a4) + one-tap
-        // binding UI (a40), side by side as in the mock.
-        button(DashboardButton::ToggleGlobalInput,
-               v.input.globalInputOn ? ui.globalInputOn
-                                     : ui.enableGlobalInput,
-               v.input.globalInputOn,
-               v.input.globalInputOn ? kButton : kDanger, 2);
-        button(DashboardButton::OpenBindingUi, ui.openBindingUi, false,
-               kButton, 2);
-
-        int y = infoBox(524, 164, 468, 196, ui.infoBindings);
+        int y = infoBox(524, 488, 468, 144, ui.infoBindings);
         auto bindLine = [&](int yy, const std::string& text) {
             if (!ja) {
                 line(548, yy, truncChars(text, 35));
@@ -776,18 +819,14 @@ bool DashboardPanel::render(const DashboardView& v) {
                                  : ui.bindTalk) +
                      (v.museName.empty() ? std::string("MUSE")
                                          : v.museName.substr(0, 12)));
-        bindLine(y + 24, ui.bindStartEnd);
-        bindLine(y + 48, ui.bindMute);
-        bindLine(y + 72, ui.bindPointer);
-        line(548, y + 104,
-             std::string(ui.talkModeLabel) + (ja ? "" : " ") +
-                 (v.talkMode == TalkMode::Toggle ? ui.talkToggle
-                                                 : ui.talkHold),
+        bindLine(y + 21, ui.bindStartEnd);
+        bindLine(y + 42, ui.bindMute);
+        bindLine(y + 63, ui.bindPointer);
+        line(548, y + 84, truncChars(ui.bindChange, boxChars),
              kMutedText);
-        line(548, y + 128, truncChars(ui.bindChange, boxChars), kMutedText);
 
-        y = infoBox(524, 376, 468, 300, ui.infoDiagnostics);
-        auto diagLine = [&](int yy, const std::string& name, bool active,
+        y = infoBox(524, 644, 468, 192, ui.infoDiagnostics);
+        auto diagLine = [&](int yy, const char* name, bool active,
                             bool pressed) {
             c.circle(556, yy + 7, 6,
                      pressed ? kTalkActive : active ? kAccent : kDanger);
@@ -798,25 +837,11 @@ bool DashboardPanel::render(const DashboardView& v) {
         };
         diagLine(y, ui.diagTalk, v.input.talkActive,
                  v.input.talkPressed);
-        diagLine(y + 24, ui.diagStartEnd, v.input.toggleActive,
+        diagLine(y + 22, ui.diagStartEnd, v.input.toggleActive,
                  v.input.togglePressed);
-        diagLine(y + 48, ui.diagMute, v.input.muteActive,
+        diagLine(y + 44, ui.diagMute, v.input.muteActive,
                  v.input.mutePressed);
-        line(548, y + 80,
-             truncChars(std::string(ui.globalInputPrefix) +
-                            (!v.input.globalInputKnown
-                                 ? ui.unknown
-                                 : v.input.globalInputOn
-                                       ? (v.input.globalInputJustChanged
-                                              ? ui.onRestart
-                                              : ui.on)
-                                       : ui.off) +
-                            "  " + ui.dashPrefix +
-                            (v.input.dashboardVisible ? ui.dashOpen
-                                                      : ui.dashClosed),
-                        boxChars),
-             v.input.globalInputOn ? kText : kAccent);
-        line(548, y + 104,
+        line(548, y + 66,
              truncChars((ja ? std::string(ui.lastPrefix) +
                                   v.input.lastEvent.substr(0, 12)
                             : std::string(ui.lastPrefix) +
@@ -831,50 +856,87 @@ bool DashboardPanel::render(const DashboardView& v) {
                                                  v.input.lastEventAgeSec) +
                                              "S")
                                  : ""),
-                        boxChars),
+                        ja ? 32 : 35),
              kMutedText);
-        line(548, y + 128,
-             truncChars(std::string(ui.modePrefix) +
-                            (v.input.legacyMode
-                                 ? ui.legacy
-                                 : ja ? "アクション方式" : "ACTSET") +
-                            (v.inputRestartNeeded
-                                 ? std::string(" ") + ui.restart
-                                 : ""),
-                        boxChars),
-             v.inputRestartNeeded ? kAccent : kMutedText);
-        line(548, y + 152,
+        line(548, y + 88,
              truncChars(std::string(ui.laserPrefix) +
                             (v.input.aimingAtPanel ? ui.laserAiming
                                                    : ui.laserOffPanel) +
-                            (v.ownLaser ? ui.ownLaserOn
-                                        : v.input.laserInteractive
-                                              ? ui.laserInteractOn
-                                              : ui.laserInteractOff),
-                        boxChars),
-             v.input.laserInteractive && !v.input.aimingAtPanel
-                 ? kDanger
-                 : kText);
-        line(548, y + 176,
-             v.input.inputAvailable ? ui.inputOk : ui.inputBlocked,
-             v.input.inputAvailable ? kText : kDanger);
-        line(548, y + 200,
-             truncChars("DEV L" + std::to_string(v.input.leftDevice) +
-                            " R" +
+                            "  " + ui.dashPrefix +
+                            (v.input.dashboardVisible ? ui.dashOpen
+                                                      : ui.dashClosed),
+                        ja ? 32 : 35));
+        line(548, y + 110,
+             truncChars(std::string(v.input.inputAvailable
+                                        ? ui.inputOk
+                                        : ui.inputBlocked) +
+                            "  DEV L" +
+                            std::to_string(v.input.leftDevice) + " R" +
                             std::to_string(v.input.rightDevice) +
                             " SCENE " +
                             std::to_string(v.input.scenePid),
-                        boxChars),
+                        ja ? 32 : 35),
+             v.input.inputAvailable ? kText : kDanger);
+    } else if (v.tab == SettingsTab::ChatLog) {
+        // a47: all chat-log settings in one tab, with the
+        // live preview (test sentences) on the right.
+        sectionLabel(32, 164, ui.sectionChatLog);
+        button(DashboardButton::ToggleChatLog,
+               v.chatLogEnabled ? ui.chatLogOn : ui.chatLogOff,
+               v.chatLogEnabled, kButton, 2);
+        button(DashboardButton::ChatLogSecondsDown, "-", false);
+        button(DashboardButton::ChatLogSecondsUp, "+", false);
+        {
+            std::string secs = std::to_string(v.chatLogSeconds) +
+                               " " + ui.chatLogSeconds;
+            c.roundedRect(328, 184, 100, 52, 16,
+                          Color{23, 32, 48, 255});
+            c.textCentered(378, 200, secs, 2,
+                           v.chatLogEnabled ? kText : kMutedText);
+        }
+        button(DashboardButton::ToggleChatKeepExpanded,
+               v.chatLogKeepExpanded ? ui.chatKeepExpandedOn
+                                     : ui.chatKeepExpandedOff,
+               v.chatLogKeepExpanded, kButton, 2);
+
+        sectionLabel(32, 324, ui.chatFontSize);
+        button(DashboardButton::ChatFontSmall, ui.chatFontSmall,
+               v.chatLogFontSize == ChatLogFontSize::Small, kButton,
+               2);
+        button(DashboardButton::ChatFontMedium, ui.chatFontMedium,
+               v.chatLogFontSize == ChatLogFontSize::Medium, kButton,
+               2);
+        button(DashboardButton::ChatFontLarge, ui.chatFontLarge,
+               v.chatLogFontSize == ChatLogFontSize::Large, kButton,
+               2);
+
+        sectionLabel(32, 404, ui.chatPopupSize);
+        button(DashboardButton::ChatPopupSmall, ui.chatFontSmall,
+               v.chatLogPopupSize == ChatLogPopupSize::Small,
+               kButton, 2);
+        button(DashboardButton::ChatPopupMedium, ui.chatFontMedium,
+               v.chatLogPopupSize == ChatLogPopupSize::Medium,
+               kButton, 2);
+        button(DashboardButton::ChatPopupLarge, ui.chatFontLarge,
+               v.chatLogPopupSize == ChatLogPopupSize::Large,
+               kButton, 2);
+
+        line(32, 492,
+             ja ? "プレビューはテスト文章です"
+                : "PREVIEW USES TEST TEXT",
              kMutedText);
-        line(548, y + 224,
-             truncChars("RAW " + v.input.rawPressed, boxChars),
-             kMutedText);
+        if (!v.chatDiag.empty())
+            line(32, 520, truncChars(v.chatDiag, 29), kMutedText);
+
+        int y = infoBox(524, 164, 468, 540, ui.chatPreview);
+        drawChatLogPreview(c, v, 548, y, 420, 164 + 540 - y - 16);
     } else if (v.tab == SettingsTab::Browser) {
         bool webAdapter =
             v.adapter == "browser" || v.adapter == "embedded";
         line(32, 164, truncChars(connectionLine(), ja ? 30 : 36),
              webAdapter ? kAccent : kMutedText);
-        line(32, 188, truncChars(connectionDetail(), ja ? 30 : 36), kMutedText);
+        line(32, 188, truncChars(connectionDetail(), ja ? 30 : 36),
+             kMutedText);
         // a11 manual recovery / show embedded window.
         button(DashboardButton::RelaunchBrowser,
                v.adapter == "embedded" ? ui.showEmbeddedWindow
@@ -925,25 +987,31 @@ bool DashboardPanel::render(const DashboardView& v) {
                    ui.openDesktopSettings, false, kButton, 2);
         }
     } else {  // Other
+        // a47: auto-start and showing the settings window on
+        // the desktop are separate items.
         sectionLabel(32, 164, ui.sectionStartup);
         button(DashboardButton::ToggleAutoLaunch,
-               v.autoLaunch ? ui.autoOn : ui.autoOff, v.autoLaunch);
-        button(DashboardButton::ToggleDesktopWindow,
-               v.desktopWindowVisible ? ui.desktopOn : ui.desktopOff,
-               v.desktopWindowVisible);
+               v.autoLaunch ? ui.autoOn : ui.autoOff, v.autoLaunch,
+               kButton, 2);
 
-        sectionLabel(32, 252, ui.sectionUpdate);
-        c.roundedRect(32, 272, 460, 52, 16, Color{23, 32, 48, 255});
-        line(56, 290,
+        sectionLabel(32, 252, ui.sectionDesktopSettings);
+        button(DashboardButton::ToggleDesktopWindow,
+               v.desktopWindowVisible ? ui.desktopSettingsOn
+                                      : ui.desktopSettingsOff,
+               v.desktopWindowVisible, kButton, 2);
+
+        sectionLabel(32, 340, ui.sectionUpdate);
+        c.roundedRect(32, 360, 460, 52, 16, Color{23, 32, 48, 255});
+        line(56, 378,
              truncChars(localizeLine(v.language, v.updateStatus),
-                           ja ? 26 : 34),
+                        ja ? 26 : 34),
              v.updateAttention ? kAccent : kText);
         button(DashboardButton::UpdateAction,
                localizeLine(v.language, v.updateButtonLabel),
                v.updateAttention,
                v.updateAttention ? kDanger : kButton, 2);
 
-        sectionLabel(32, 408, ui.sectionConfigFile);
+        sectionLabel(32, 488, ui.sectionConfigFile);
         button(DashboardButton::OpenConfigFolder, ui.openConfigFolder,
                false, kButton, 2);
 

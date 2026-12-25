@@ -7,7 +7,10 @@ namespace muse_voice {
 // a34: tee logging to a file. Until a33 the only log was the
 // console, so on-device reports meant copy-pasting a console
 // window (with Japanese mojibake from the console code page).
-// Now every logPrintf() line goes to stdout AND to
+// a47: the Windows build is a GUI-subsystem app with no
+// console window; logPrintf() goes to the log file only
+// there (stdout only for explicit CLI modes that attach to
+// the parent terminal). Every line goes to
 // muse-voice.log next to the executable (UTF-8 with BOM, so
 // it opens correctly in Windows editors and can be attached
 // or pasted as-is). a35 moved the config into the per-user
@@ -39,8 +42,13 @@ bool initLogFileAt(const std::string& path);
 std::string logFilePath();
 void closeLogFile();
 
-// printf-style log line: stdout + log file, thread-safe,
-// flushed immediately (a crash keeps the tail).
+// printf-style log line: log file (+ stdout when enabled),
+// thread-safe, flushed immediately (a crash keeps the tail).
 void logPrintf(const char* fmt, ...);
+// a47: stdout echo on/off. Default on (Linux / tests / CLI
+// modes); the Windows GUI launch turns it off so no console
+// is involved at all.
+void setLogToStdout(bool enabled);
+bool logToStdout();
 
 }  // namespace muse_voice

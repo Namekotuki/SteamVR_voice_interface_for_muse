@@ -17,6 +17,7 @@ struct DesktopSettingsWindow::Impl {
     ViewProvider view;
     ButtonHandler onButton;
     std::string version;
+    QuitHandler onQuit;
     HWND hwnd = nullptr;
     DashboardPanel panel;
     DashboardHoverTracker hover;
@@ -25,6 +26,17 @@ struct DesktopSettingsWindow::Impl {
     bool trayAdded = false;
     static constexpr UINT kTrayMessage = WM_APP + 1;
     static constexpr UINT_PTR kTimerId = 1;
+
+    // a47: hit-test context from the live view (tab +
+    // browser-kind row visibility/platform).
+    DashboardPanel::HitContext hitContext() {
+        DashboardView v = view();
+        DashboardPanel::HitContext ctx;
+        ctx.tab = v.tab;
+        ctx.browserKindVisible = v.adapter == "browser";
+        ctx.windowsBrowserKinds = v.windowsBrowserKinds;
+        return ctx;
+    }
 
     // Client-area point -> dashboard pixel coordinates.
     bool toPanel(int cx, int cy, int& px, int& py) const {
@@ -113,7 +125,7 @@ struct DesktopSettingsWindow::Impl {
                 int px, py;
                 if (self->toPanel((short)LOWORD(lp), (short)HIWORD(lp),
                                   px, py) &&
-                    self->hover.update(px, py, self->lastTab))
+                    self->hover.update(px, py, self->hitContext()))
                     InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
@@ -126,7 +138,7 @@ struct DesktopSettingsWindow::Impl {
                 if (self->toPanel((short)LOWORD(lp), (short)HIWORD(lp),
                                   px, py)) {
                     DashboardButton b = DashboardPanel::hitTest(
-                        px, py, self->lastTab);
+                        px, py, self->hitContext());
                     if (b != DashboardButton::None) {
                         self->onButton(b);
                         self->lastTab = self->view().tab;
@@ -148,6 +160,31 @@ struct DesktopSettingsWindow::Impl {
                         ShowWindow(hwnd, SW_SHOW);
                         SetForegroundWindow(hwnd);
                     }
+                } else if (lp == WM_RBUTTONUP) {
+                    // a47: tray menu (show settings / exit).
+                    // The debug console is gone, so Exit here
+                    // is the desktop quit path.
+                    bool ja = self->view().language ==
+                              Language::Japanese;
+                    HMENU menu = CreatePopupMenu();
+                    AppendMenuW(menu, MF_STRING, 1,
+                                ja ? L"設定画面を表示"
+                                   : L"Show settings");
+                    AppendMenuW(menu, MF_STRING, 2,
+                                ja ? L"終了" : L"Exit");
+                    POINT pt;
+                    GetCursorPos(&pt);
+                    SetForegroundWindow(hwnd);
+                    UINT cmd = TrackPopupMenu(
+                        menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                        pt.x, pt.y, 0, hwnd, nullptr);
+                    DestroyMenu(menu);
+                    if (cmd == 1) {
+                        ShowWindow(hwnd, SW_SHOW);
+                        SetForegroundWindow(hwnd);
+                    } else if (cmd == 2 && self->onQuit) {
+                        self->onQuit();
+                    }
                 }
                 return 0;
             case WM_DESTROY:
@@ -163,9 +200,10 @@ struct DesktopSettingsWindow::Impl {
 
 DesktopSettingsWindow::DesktopSettingsWindow(ViewProvider view,
                                              ButtonHandler onButton,
-                                             std::string version)
+                                             std::string version,
+                                             QuitHandler onQuit)
     : impl_(new Impl{std::move(view), std::move(onButton),
-                     std::move(version)}) {}
+                     std::move(version), std::move(onQuit)}) {}
 
 DesktopSettingsWindow::~DesktopSettingsWindow() {
     if (impl_->hwnd) DestroyWindow(impl_->hwnd);
@@ -209,7 +247,7 @@ bool DesktopSettingsWindow::create() {
     impl_->tray.hIcon = LoadIconA(nullptr, IDI_APPLICATION);
     std::snprintf(impl_->tray.szTip, sizeof(impl_->tray.szTip),
                   "SteamVR Voice Interface for Muse %s - "
-                  "click for settings",
+                  "click for settings, right-click to exit",
                   impl_->version.c_str());
     impl_->trayAdded =
         Shell_NotifyIconA(NIM_ADD, &impl_->tray) != FALSE;
