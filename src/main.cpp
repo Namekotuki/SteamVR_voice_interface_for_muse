@@ -5825,10 +5825,14 @@ int main(int argc, char** argv) {
         app.cachedAvatar = loadAvatarCache(app.avatarCacheFile);
         if (app.cachedAvatar)
             logPrintf("[muse-voice] avatar cache loaded "
-                      "(%dx%d) from %s; a fresh fetch will "
-                      "replace it\n",
+                      "(%dx%d) fp=%08llx from %s; a fresh "
+                      "fetch will replace it\n",
                       app.cachedAvatar->width,
                       app.cachedAvatar->height,
+                      (unsigned long long)(
+                          avatarFingerprint(
+                              *app.cachedAvatar) &
+                          0xffffffffull),
                       app.avatarCacheFile.c_str());
     }
     if (browserTest) return runBrowserTest(app.cfg);

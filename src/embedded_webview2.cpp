@@ -2178,8 +2178,8 @@ struct EmbeddedAdapter::Impl {
         // URL never changes.
         if (!st.loginLikely && a->browser_.detectAvatar &&
             avatarVerifyDue(
-                avatarNameKnown, st.avatar != nullptr,
-                st.avatarSuspectDefault,
+                avatarNameKnown, st.avatarProvisional,
+                st.avatar != nullptr, st.avatarSuspectDefault,
                 (int)std::chrono::duration_cast<
                     std::chrono::seconds>(now - lastAvatarFetchOk)
                     .count())) {

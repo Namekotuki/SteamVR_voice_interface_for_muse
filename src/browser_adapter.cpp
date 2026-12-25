@@ -1852,19 +1852,33 @@ const char* avatarStageLabel(bool nameKnown) {
 }
 
 int avatarVerifyDelaySeconds(bool suspectDefault) {
-    // b3: suspect pictures re-check within the minute (the
-    // real one may swap in any moment); accepted ones are
-    // re-verified rarely, as a safety net only. One 128px
-    // canvas read at either cadence cannot jank the page.
-    return suspectDefault ? 45 : 300;
+    // b3: suspect pictures re-check soon (the real one may
+    // swap in any moment); accepted ones are re-verified
+    // rarely, as a safety net only. One 128px canvas read
+    // at either cadence cannot jank the page. The suspect
+    // delay was 45 s until the b17 standalone log showed
+    // the default/icon-like picture sitting on screen for
+    // that whole window before the verify rescan found
+    // the real candidate; 10 s bounds that window while
+    // still spacing the rescans out.
+    return suspectDefault ? 10 : 300;
 }
 
-bool avatarVerifyDue(bool nameKnown, bool haveAvatar,
-                     bool suspectDefault,
+bool avatarVerifyDue(bool nameKnown, bool provisional,
+                     bool haveAvatar, bool suspectDefault,
                      int secondsSinceFetch) {
-    if (!nameKnown || !haveAvatar) return false;
+    if (!haveAvatar) return false;
+    if (!nameKnown && !provisional) return false;
+    // A provisional (pre-name) fetch is unverified by
+    // definition: re-check it at the suspect cadence even
+    // if the name never appears, instead of leaving the
+    // first-screen picture up for the whole session.
+    if (provisional || suspectDefault)
+        return secondsSinceFetch >=
+               avatarVerifyDelaySeconds(true);
+    if (!nameKnown) return false;
     return secondsSinceFetch >=
-           avatarVerifyDelaySeconds(suspectDefault);
+           avatarVerifyDelaySeconds(false);
 }
 
 int avatarRetryDelaySeconds(int attempts) {
@@ -4265,8 +4279,8 @@ void BrowserAdapter::workerMain() {
         if (cdp.ws.isOpen() && !st.loginLikely &&
             cfg_.detectAvatar &&
             avatarVerifyDue(
-                avatarNameKnown, st.avatar != nullptr,
-                st.avatarSuspectDefault,
+                avatarNameKnown, st.avatarProvisional,
+                st.avatar != nullptr, st.avatarSuspectDefault,
                 (int)std::chrono::duration_cast<
                     std::chrono::seconds>(now - lastAvatarFetchOk)
                     .count())) {

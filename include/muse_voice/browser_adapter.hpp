@@ -491,8 +491,8 @@ const char* avatarStageLabel(bool nameKnown);
 // suspect fetches verify soon, accepted ones rarely.
 // Pure for tests.
 int avatarVerifyDelaySeconds(bool suspectDefault);
-bool avatarVerifyDue(bool nameKnown, bool haveAvatar,
-                     bool suspectDefault,
+bool avatarVerifyDue(bool nameKnown, bool provisional,
+                     bool haveAvatar, bool suspectDefault,
                      int secondsSinceFetch);
 // Effective state-probe interval (seconds), clamped to sane ranges.
 // Login wait never polls faster than 5s, whatever the config says:

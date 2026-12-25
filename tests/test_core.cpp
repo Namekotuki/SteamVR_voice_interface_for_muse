@@ -5261,14 +5261,27 @@ static void testB3() {
                                           "defaultHint=0"));
         CHECK(avatarVerifyDelaySeconds(true) <
               avatarVerifyDelaySeconds(false));
-        CHECK(!avatarVerifyDue(false, true, true, 9999));
-        CHECK(!avatarVerifyDue(true, false, true, 9999));
-        CHECK(avatarVerifyDue(true, true, true,
+        // Suspect recovery is prompt (b17 standalone log:
+        // the icon-like default sat on screen for the old
+        // 45 s verify window).
+        CHECK(avatarVerifyDelaySeconds(true) <= 10);
+        CHECK(!avatarVerifyDue(false, false, true, true,
+                              9999));
+        CHECK(!avatarVerifyDue(true, false, false, true,
+                              9999));
+        CHECK(avatarVerifyDue(true, false, true, true,
                               avatarVerifyDelaySeconds(true)));
-        CHECK(!avatarVerifyDue(true, true, false,
+        CHECK(!avatarVerifyDue(true, false, true, false,
                                avatarVerifyDelaySeconds(true)));
-        CHECK(avatarVerifyDue(true, true, false,
+        CHECK(avatarVerifyDue(true, false, true, false,
                               avatarVerifyDelaySeconds(false)));
+        // Provisional (pre-name) fetches re-verify at the
+        // suspect cadence even if the name never appears.
+        CHECK(!avatarVerifyDue(
+            false, true, true, false,
+            avatarVerifyDelaySeconds(true) - 1));
+        CHECK(avatarVerifyDue(false, true, true, false,
+                              avatarVerifyDelaySeconds(true)));
         CHECK(avatarFetchSource(
                   "{\"ok\":true,\"source\":\"live-x\"}") ==
               "live-x");
@@ -5506,7 +5519,7 @@ static void testB4() {
     CHECK(!avatarSameAsEarly(false, 12345, 12345));
     CHECK(!avatarSameAsEarly(true, 12345, 0));
     // Suspect fetches still verify soon (recovery path).
-    CHECK(avatarVerifyDue(true, true, true,
+    CHECK(avatarVerifyDue(true, false, true, true,
                           avatarVerifyDelaySeconds(true)));
     // 3) Icon recovery crop from a live frame: square,
     // top-centre (head), invalid frames rejected.
