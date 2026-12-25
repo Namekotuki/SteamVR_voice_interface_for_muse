@@ -317,13 +317,23 @@ private:
 
 // b5: delayed (lagged) follow for the separated chat log:
 // the strip eases toward its follow target's transform
-// with an exponential time constant instead of being
-// rigidly attached, so head/hand motion feels softer.
+// instead of being rigidly attached, so head/hand motion
+// feels softer. The easing is a critically damped spring
+// (second order, exact integration for a constant target
+// over dt): unlike a first-order exponential it keeps the
+// strip's velocity continuous when the head starts, stops
+// or reverses, and it rolls off predicted-pose jitter
+// twice as fast, both of which otherwise show as uneven
+// per-frame steps (a doubled/blurred strip) while moving.
 // Speed 0..100 maps to a time constant of about
 // 0.45 s (slow, floaty) .. 0.05 s (nearly rigid);
-// the default 50 is about 0.18 s. A jump farther than
-// kSnapDistance (follow-target switch, tracking loss)
-// snaps instead of gliding across the room.
+// the default 50 is about 0.15 s. The spring rate is
+// omega = 2/tau, so the steady-state lag behind a target
+// moving at constant speed is still tau seconds, exactly
+// as the old exponential filter: the speed setting keeps
+// its meaning. A jump farther than kSnapDistance
+// (follow-target switch, tracking loss) snaps instead of
+// gliding across the room.
 constexpr int kChatLagSpeedDefault = 50;
 constexpr int kChatLagSpeedStep = 10;
 int clampChatLagSpeed(int speed);
@@ -343,14 +353,35 @@ double chatLagTimeConstantSeconds(int speed);
 // than the smoothing can benefit from.
 double chatLagFramePeriodSeconds(double displayHz);
 double chatLagPosePredictionSeconds(double displayHz);
+// Pose prediction aligned to the display instant: a
+// transform sampled `sinceVsyncSeconds` after a vsync is
+// shown at the next vsync, i.e. one period minus the
+// sample phase later, not a full period later. Predicting
+// a fixed full period over-predicts by however much loop
+// work ran before the sample, and that work varies frame
+// to frame, turning into target jitter proportional to
+// head velocity. The result is floored at half a period:
+// a sample taken late in the frame may miss the
+// compositor deadline and only show at the vsync after
+// next, so predicting near zero would under-predict by
+// almost a full frame in that case. Unknown phase
+// (negative) falls back to the fixed one-period value.
+double chatLagPosePredictionForPhaseSeconds(
+    double sinceVsyncSeconds, double displayHz);
 class LaggedTransform {
 public:
     static constexpr float kSnapDistanceMeters = 1.5f;
     bool initialized() const { return initialized_; }
     const Transform& current() const { return current_; }
-    void reset() { initialized_ = false; }
+    void reset() {
+        initialized_ = false;
+        velocity_ = {};
+        angularVelocity_ = {};
+    }
     void snap(const Transform& target) {
         current_ = target;
+        velocity_ = {};
+        angularVelocity_ = {};
         initialized_ = true;
     }
     // Ease toward `target`. Disabled (or first call)
@@ -360,6 +391,10 @@ public:
 
 private:
     Transform current_ = Transform::identity();
+    // Spring state: linear velocity (m/s) and angular
+    // velocity (rad/s, world axis) of the strip itself.
+    Vec3 velocity_;
+    Vec3 angularVelocity_;
     bool initialized_ = false;
 };
 

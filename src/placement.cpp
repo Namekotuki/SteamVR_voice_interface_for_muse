@@ -296,20 +296,52 @@ double chatLagPosePredictionSeconds(double displayHz) {
     return chatLagFramePeriodSeconds(displayHz);
 }
 
+double chatLagPosePredictionForPhaseSeconds(
+    double sinceVsyncSeconds, double displayHz) {
+    double period = chatLagFramePeriodSeconds(displayHz);
+    if (!(sinceVsyncSeconds >= 0.0)) return period;
+    double phase = std::fmod(sinceVsyncSeconds, period);
+    // Time until the next vsync, floored at half a period
+    // (late samples may miss the compositor deadline and
+    // show one vsync later still; see placement.hpp).
+    return std::clamp(period - phase, 0.5 * period, period);
+}
+
 namespace {
-// Shortest-path quaternion interpolation (nlerp is
-// plenty at these small per-frame angles).
-Quat slerpQuat(const Quat& a, const Quat& b, float t) {
-    Quat bb = b.normalized();
-    float dot = a.x * bb.x + a.y * bb.y + a.z * bb.z +
-                a.w * bb.w;
-    if (dot < 0) {
-        bb = {-bb.x, -bb.y, -bb.z, -bb.w};
-        dot = -dot;
-    }
-    Quat r{a.x + (bb.x - a.x) * t, a.y + (bb.y - a.y) * t,
-           a.z + (bb.z - a.z) * t, a.w + (bb.w - a.w) * t};
-    return r.normalized();
+// Rotation vector (axis * angle, shortest path) of q.
+Vec3 quatToRotationVector(const Quat& qIn) {
+    Quat q = qIn.normalized();
+    if (q.w < 0) q = {-q.x, -q.y, -q.z, -q.w};
+    float s = std::sqrt(std::max(
+        0.0f, q.x * q.x + q.y * q.y + q.z * q.z));
+    if (s < 1e-6f) return {2.0f * q.x, 2.0f * q.y, 2.0f * q.z};
+    float angle = 2.0f * std::atan2(s, q.w);
+    float scale = angle / s;
+    return {q.x * scale, q.y * scale, q.z * scale};
+}
+Quat quatFromRotationVector(const Vec3& r) {
+    float angle = r.length();
+    if (angle < 1e-8f)
+        return Quat{r.x * 0.5f, r.y * 0.5f, r.z * 0.5f, 1.0f}
+            .normalized();
+    float half = angle * 0.5f;
+    float scale = std::sin(half) / angle;
+    return {r.x * scale, r.y * scale, r.z * scale,
+            std::cos(half)};
+}
+// One exact critically-damped-spring step for a scalar
+// error e (target - current) whose derivative is eDot:
+// e'' = -omega^2 e - 2 omega e'. Exact for a constant
+// target over dt, so the result does not depend on the
+// frame rate or on dt jitter beyond the sample timing
+// itself. Returns the new error; eDot is updated in place.
+double springStepError(double e, double& eDot, double omega,
+                       double dt) {
+    double decay = std::exp(-omega * dt);
+    double a = eDot + omega * e;
+    double eNew = (e + a * dt) * decay;
+    eDot = (eDot - omega * a * dt) * decay;
+    return eNew;
 }
 }  // namespace
 
@@ -326,11 +358,51 @@ Transform LaggedTransform::update(const Transform& target,
         return current_;
     }
     double dt = std::clamp(dtSeconds, 0.0, 0.1);
-    double tau = chatLagTimeConstantSeconds(speed);
-    float k = (float)(1.0 - std::exp(-dt / tau));
-    current_.position = current_.position + delta * k;
-    current_.rotation =
-        slerpQuat(current_.rotation, target.rotation, k);
+    if (dt <= 0.0) return current_;
+    // omega = 2/tau keeps the constant-speed lag at tau
+    // seconds, matching the old exponential filter (see
+    // placement.hpp), while the velocity state keeps the
+    // strip's motion continuous across head start/stop/
+    // reversal and attenuates predicted-pose jitter more.
+    double omega = 2.0 / chatLagTimeConstantSeconds(speed);
+    {
+        // Position: error e = target - current, e' = -v
+        // (target treated as constant over this step; it
+        // is re-sampled, predicted to display time, every
+        // frame).
+        double eDot[3] = {-velocity_.x, -velocity_.y,
+                          -velocity_.z};
+        double e[3] = {delta.x, delta.y, delta.z};
+        for (int i = 0; i < 3; ++i)
+            e[i] = springStepError(e[i], eDot[i], omega, dt);
+        current_.position = {target.position.x - (float)e[0],
+                             target.position.y - (float)e[1],
+                             target.position.z - (float)e[2]};
+        velocity_ = {(float)-eDot[0], (float)-eDot[1],
+                     (float)-eDot[2]};
+    }
+    {
+        // Rotation: same spring on the world-frame
+        // rotation-vector error log(qTarget * qCurrent^-1),
+        // whose derivative is -angularVelocity for a fixed
+        // target. Rebuilt from the target each step, so
+        // no quaternion drift accumulates.
+        Quat qTarget = target.rotation.normalized();
+        Vec3 err = quatToRotationVector(
+            qTarget * current_.rotation.conjugate());
+        double eDot[3] = {-angularVelocity_.x,
+                          -angularVelocity_.y,
+                          -angularVelocity_.z};
+        double e[3] = {err.x, err.y, err.z};
+        for (int i = 0; i < 3; ++i)
+            e[i] = springStepError(e[i], eDot[i], omega, dt);
+        Vec3 errNew{(float)e[0], (float)e[1], (float)e[2]};
+        current_.rotation =
+            (quatFromRotationVector(errNew * -1.0f) * qTarget)
+                .normalized();
+        angularVelocity_ = {(float)-eDot[0], (float)-eDot[1],
+                            (float)-eDot[2]};
+    }
     return current_;
 }
 

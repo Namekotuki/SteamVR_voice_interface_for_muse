@@ -6218,6 +6218,131 @@ static void testB5() {
         turned.rotation = {0, h, 0, h};  // yaw 90 deg
         Transform r = rot.update(turned, 0.016, 50, true);
         CHECK(r.rotation.y > 0.0f && r.rotation.y < h);
+        // Phase-aligned prediction: sampled just after a
+        // vsync -> almost a full period; a quarter period
+        // in -> three quarters; late in the frame -> the
+        // half-period floor; unknown phase -> full period.
+        double period = chatLagFramePeriodSeconds(90.0);
+        CHECK(std::fabs(chatLagPosePredictionForPhaseSeconds(
+                            0.0, 90.0) -
+                        period) < 1e-9);
+        CHECK(std::fabs(chatLagPosePredictionForPhaseSeconds(
+                            period * 0.25, 90.0) -
+                        period * 0.75) < 1e-9);
+        CHECK(std::fabs(chatLagPosePredictionForPhaseSeconds(
+                            period * 0.9, 90.0) -
+                        period * 0.5) < 1e-9);
+        CHECK(std::fabs(chatLagPosePredictionForPhaseSeconds(
+                            -1.0, 90.0) -
+                        period) < 1e-9);
+        // Critically damped spring: a step never overshoots
+        // and the per-frame step grows then shrinks
+        // smoothly (velocity starts at rest instead of
+        // jumping, unlike the old exponential filter).
+        {
+            LaggedTransform spring;
+            spring.snap(origin);
+            float prev = 0.0f, prevStep = 0.0f;
+            bool stepGrew = false, stepShrankAfterGrowth = false;
+            for (int i = 0; i < 180; ++i) {
+                float x = spring
+                              .update(target, 1.0 / 90.0, 50,
+                                      true)
+                              .position.x;
+                CHECK(x >= prev && x <= 0.3f);
+                float step = x - prev;
+                if (step > prevStep + 1e-7f) stepGrew = true;
+                if (stepGrew && step < prevStep - 1e-7f)
+                    stepShrankAfterGrowth = true;
+                prev = x;
+                prevStep = step;
+            }
+            CHECK(stepGrew && stepShrankAfterGrowth);
+            CHECK(std::fabs(prev - 0.3f) < 0.001f);
+        }
+        // Constant-speed target: the steady-state lag is
+        // tau seconds of travel (the speed setting's old
+        // meaning), at any frame rate, and the strip does
+        // not jitter once settled into the ramp.
+        for (double fps : {30.0, 60.0, 90.0, 120.0}) {
+            LaggedTransform ramp;
+            ramp.snap(origin);
+            double dt = 1.0 / fps;
+            double tau = chatLagTimeConstantSeconds(50);
+            float x = 0.0f;
+            for (int i = 1; i <= (int)(3.0 * fps); ++i) {
+                Transform moving;
+                moving.position = {(float)(0.5 * i * dt), 0, 0};
+                x = ramp.update(moving, dt, 50, true)
+                        .position.x;
+            }
+            double lagMeters = 0.5 * 3.0 - x;
+            CHECK(std::fabs(lagMeters - 0.5 * tau) < 0.01);
+        }
+        // Frame-rate independence: the same step sampled
+        // at 30/60/120 fps lands at nearly the same place
+        // after the same elapsed time.
+        {
+            float at30 = 0.0f, at60 = 0.0f, at120 = 0.0f;
+            for (auto [fps, out] :
+                 {std::pair{30.0, &at30},
+                  std::pair{60.0, &at60},
+                  std::pair{120.0, &at120}}) {
+                LaggedTransform f;
+                f.snap(origin);
+                for (int i = 0; i < (int)(0.4 * fps); ++i)
+                    *out = f.update(target, 1.0 / fps, 50, true)
+                               .position.x;
+            }
+            CHECK(std::fabs(at30 - at120) < 0.005f);
+            CHECK(std::fabs(at60 - at120) < 0.005f);
+        }
+        // Static target: no tremor -- once converged the
+        // strip stays put to sub-micron steps, and a
+        // snap() clears the spring velocity so re-enabling
+        // does not lurch.
+        {
+            LaggedTransform still;
+            still.snap(origin);
+            Transform cur;
+            for (int i = 0; i < 360; ++i)
+                cur = still.update(target, 1.0 / 90.0, 50,
+                                   true);
+            float settled = cur.position.x;
+            for (int i = 0; i < 90; ++i)
+                cur = still.update(target, 1.0 / 90.0, 50,
+                                   true);
+            CHECK(std::fabs(cur.position.x - settled) < 1e-5f);
+            LaggedTransform lurch;
+            lurch.snap(origin);
+            for (int i = 0; i < 30; ++i)
+                lurch.update(target, 1.0 / 90.0, 50, true);
+            lurch.snap(target);
+            Transform after =
+                lurch.update(target, 1.0 / 90.0, 50, true);
+            CHECK(std::fabs(after.position.x - 0.3f) < 1e-6f);
+        }
+        // Rotation ramp: constant yaw rate settles to a
+        // tau-seconds angular lag without overshoot.
+        {
+            LaggedTransform yaw;
+            yaw.snap(origin);
+            double dt = 1.0 / 90.0;
+            double tau = chatLagTimeConstantSeconds(50);
+            Transform cur;
+            for (int i = 1; i <= 270; ++i) {
+                double ang = 1.0 * i * dt;  // 1 rad/s
+                Transform moving;
+                moving.rotation = {0, (float)std::sin(ang / 2),
+                                   0, (float)std::cos(ang / 2)};
+                cur = yaw.update(moving, dt, 50, true);
+            }
+            double curAng =
+                2.0 * std::atan2(cur.rotation.y, cur.rotation.w);
+            double lagAng = 3.0 - curAng;
+            CHECK(lagAng > 0.0 &&
+                  std::fabs(lagAng - tau) < 0.03);
+        }
     }
     // Dashboard lag rows: Chat Log tab, separated only.
     {

@@ -2414,6 +2414,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // hand whose ray currently aims at the chat strip
     // (either hand; see the laser block).
     LaggedTransform chatLag;
+    // When the delayed-follow target was last sampled.
+    // The spring integrates over the real interval between
+    // samples, not the loop-top dt: the work before the
+    // sample point varies (device check, placement), and
+    // integrating with a dt that does not match the sample
+    // spacing makes the per-frame step uneven.
+    std::chrono::steady_clock::time_point lastChatLagSample;
+    bool haveChatLagSample = false;
     // HMD refresh rate, refreshed in the 1 s device check;
     // paces the loop and the pose prediction while delayed
     // follow is driving the strip (see placement.hpp).
@@ -3848,18 +3856,38 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         // off/docked/grabbing this just tracks the target
         // so re-enabling never glides from a stale pose.
         {
-            // While easing, sample the follow pose one display
-            // frame ahead: this absolute transform is what the
-            // compositor shows at the next vsync, so an
-            // unpredicted pose is already a frame stale (the
-            // rigid relative placement gets this prediction
-            // from SteamVR for free).
-            Transform target = targetChatTransform(
-                chatLagActive()
-                    ? (float)chatLagPosePredictionSeconds(displayHz)
-                    : 0.0f);
+            // While easing, sample the follow pose predicted
+            // to when this absolute transform is shown (the
+            // next vsync): an unpredicted pose is already a
+            // frame stale (the rigid relative placement gets
+            // this prediction from SteamVR for free). The
+            // prediction is aligned to the vsync phase at
+            // the sample instant instead of a fixed full
+            // period, so variable loop work before the sample
+            // does not turn into over-prediction jitter.
+            auto sampleNow = std::chrono::steady_clock::now();
+            double lagDt = haveChatLagSample
+                               ? std::chrono::duration<double>(
+                                     sampleNow - lastChatLagSample)
+                                     .count()
+                               : (double)dt;
+            lastChatLagSample = sampleNow;
+            haveChatLagSample = true;
+            float predictSeconds = 0.0f;
             if (chatLagActive()) {
-                chatLag.update(target, dt,
+                float sinceVsync = -1.0f;
+                uint64_t frameCounter = 0;
+                if (!vr::VRSystem()->GetTimeSinceLastVsync(
+                        &sinceVsync, &frameCounter))
+                    sinceVsync = -1.0f;
+                predictSeconds =
+                    (float)chatLagPosePredictionForPhaseSeconds(
+                        (double)sinceVsync, displayHz);
+            }
+            Transform target =
+                targetChatTransform(predictSeconds);
+            if (chatLagActive()) {
+                chatLag.update(target, lagDt,
                                app.cfg.chatLogLagSpeed, true);
                 if (chatOverlay !=
                     vr::k_ulOverlayHandleInvalid) {
