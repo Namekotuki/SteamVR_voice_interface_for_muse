@@ -130,27 +130,10 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
         !v.chatLogDocked && v.chatLogFollowTarget != "hmd";
     pv.showAvatar = !v.chatLogDocked && v.chatLogShowAvatar;
     pv.avatar = v.avatar;
-    // a47: preview uses obvious test sentences.
-    if (v.language == Language::Japanese) {
-        pv.entries = {
-            {"user", "これはプレビュー用のテスト発言です。",
-             90.0, 90.0},
-            {"muse",
-             "プレビュー表示を確認するためのテスト返答です。"
-             "文字サイズや吹き出しの大きさを確認できます。",
-             95.0, 95.0},
-        };
-    } else {
-        pv.entries = {
-            {"user", "This is a test message for the preview.",
-             90.0, 90.0},
-            {"muse",
-             "This is a test reply for checking the preview. "
-             "You can check the text size and the bubble size "
-             "here.",
-             95.0, 95.0},
-        };
-    }
+    // a47: preview uses obvious test sentences. a49: shared
+    // with the in-VR position-adjustment preview
+    // (chatLogPreviewEntries), so both show identical bubbles.
+    pv.entries = chatLogPreviewEntries(v.language, 100.0);
     // Reused across renders; its frame gate makes repeat
     // renders of the same preview free.
     static thread_local ChatPopupPanel panel;

@@ -2586,7 +2586,7 @@ static void testBranding() {
     // ASCII reduction for the bitmap-font panels.
     CHECK(asciiDisplayName("MyMuse") == "MYMUSE");
     CHECK(asciiDisplayName("Muse") == "MUSE");
-    CHECK(asciiDisplayName("\xe3\x82\xaf\xe3\x83\xac\xe3\x82\xa4\xe3\x82\xa2") ==
+    CHECK(asciiDisplayName("サンプル") ==
           "MUSE");  // Japanese-only name: panel fallback
     CHECK(asciiDisplayName("MyMuse (Wolf)") == "MYMUSE WOLF");
     // Probe JS carries name detection + selector, and the page
@@ -3769,6 +3769,180 @@ void testA48() {
     CHECK(ChatPopupPanel::grabBarRect(cv).w == 0);
 }
 
+
+static void testA49() {
+    // 1) Own bubbles carry no role label / header row; Muse
+    // bubbles keep theirs, so an own bubble is shorter.
+    {
+        ChatPopupView v;
+        v.now = 100.0;
+        v.seconds = 60;
+        v.language = Language::Japanese;
+        v.entries = {{"user", "こんにちは", 90.0, 90.0},
+                     {"muse", "こんにちは", 95.0, 95.0}};
+        auto layout = chatPopupLayout(v);
+        CHECK(layout.size() == 2);
+        CHECK(layout[0].headerH <
+              chatFontMetrics(v.fontSize).headerHeight);
+        CHECK(layout[1].headerH ==
+              chatFontMetrics(v.fontSize).headerHeight);
+        CHECK(layout[0].h < layout[1].h);
+        // Unknown role keeps a label row too.
+        v.entries = {{"", "こんにちは", 90.0, 90.0}};
+        layout = chatPopupLayout(v);
+        CHECK(layout.size() == 1);
+        CHECK(layout[0].headerH ==
+              chatFontMetrics(v.fontSize).headerHeight);
+    }
+    // 2) Preview test sentences are shared (settings preview
+    // and position-adjustment preview show identical text).
+    {
+        auto ja = chatLogPreviewEntries(Language::Japanese, 100.0);
+        CHECK(ja.size() == 2);
+        CHECK(ja[0].role == "user" && ja[1].role == "muse");
+        CHECK(ja[0].text.find("プレビュー") != std::string::npos);
+        CHECK(ja[0].shownAt == 90.0 && ja[1].shownAt == 95.0);
+        auto en = chatLogPreviewEntries(Language::English, 50.0);
+        CHECK(en.size() == 2);
+        CHECK(en[0].text.find("preview") != std::string::npos);
+        CHECK(kChatPositionPreviewSeconds > 0);
+    }
+    // 4) Name from the chat-page title form; the
+    // parenthesised romanisation is dropped.
+    CHECK(museNameFromPageTitle("チャット — サンプル (Sample)") ==
+          "サンプル");
+    CHECK(museNameFromPageTitle("チャット — サンプル") ==
+          "サンプル");
+    CHECK(museNameFromPageTitle("Chat — Sample Muse (Sample)") ==
+          "Sample Muse");
+    CHECK(museNameFromPageTitle("Chat - Sample") == "Sample");
+    CHECK(museNameFromPageTitle("チャット — Muse").empty());
+    CHECK(museNameFromPageTitle("チャット").empty());
+    CHECK(museNameFromPageTitle("週間レポート — サンプル")
+              .empty());
+    {
+        BrowserConfig bc;
+        std::string js = buildBrowserActionJs("state", bc);
+        // Probe carries the same title pattern, the rescan
+        // action and the expanded avatar diagnostics.
+        CHECK(js.find("チャット|chat") != std::string::npos);
+        CHECK(js.find("state-rescan") != std::string::npos);
+        CHECK(js.find("__museVoiceAvatarCache=null") !=
+              std::string::npos);
+        CHECK(js.find("tagged=") != std::string::npos);
+        CHECK(js.find("nourl=") != std::string::npos);
+        CHECK(js.find("why=") != std::string::npos);
+        BrowserPageState page;
+        CHECK(!browserPageLooksUsable(page));
+        page.buttons = "通話";
+        CHECK(browserPageLooksUsable(page));
+        page.pageError = "timed-out";
+        CHECK(!browserPageLooksUsable(page));
+    }
+    // 4) Avatar cache: round-trip, broken caches rejected.
+    {
+        namespace fs = std::filesystem;
+        std::string dir = "muse_voice_test_a49_avatar";
+        fs::remove_all(dir);
+        std::string path = avatarCachePath(dir);
+        CHECK(path == dir + "/avatar-cache.rgba");
+        CHECK(avatarCachePath("").empty());
+        CHECK(!loadAvatarCache(path));  // missing: no crash
+        AvatarImage img;
+        img.width = 16;
+        img.height = 16;
+        img.rgba.resize(16 * 16 * 4);
+        for (size_t i = 0; i < img.rgba.size(); ++i)
+            img.rgba[i] = (uint8_t)(i % 251);
+        CHECK(saveAvatarCache(path, img));
+        AvatarImagePtr loaded = loadAvatarCache(path);
+        CHECK(loaded && loaded->valid());
+        CHECK(loaded->width == 16 && loaded->height == 16);
+        CHECK(loaded->rgba == img.rgba);
+        // Truncated cache: rejected, not a startup failure.
+        {
+            std::ofstream out(path, std::ios::binary |
+                                        std::ios::trunc);
+            out << "MVA1\x10\x00";
+        }
+        CHECK(!loadAvatarCache(path));
+        // Wrong magic / trailing junk: rejected.
+        CHECK(saveAvatarCache(path, img));
+        {
+            std::ofstream out(path, std::ios::binary |
+                                        std::ios::app);
+            out << "junk";
+        }
+        CHECK(!loadAvatarCache(path));
+        CHECK(!saveAvatarCache("", img));
+        AvatarImage bad;
+        CHECK(!saveAvatarCache(path, bad));
+        fs::remove_all(dir);
+    }
+    // 5) Update-leftover cleanup: known patterns only, a
+    // pending (newer) staged update is kept.
+    {
+        namespace fs = std::filesystem;
+        std::string base = "muse_voice_test_a49_cleanup";
+        fs::remove_all(base);
+        auto touch = [](const std::string& path) {
+            fs::create_directories(
+                fs::path(path).parent_path());
+            std::ofstream(path) << "x";
+        };
+        touch(base + "/steamvr-voice-interface-for-muse.exe");
+        touch(base + "/steamvr-voice-interface-for-muse.exe"
+                     ".update-old");
+        touch(base + "/openvr_api.dll.update-old2");
+        touch(base + "/assets/input/actions.json.update-new");
+        touch(base + "/keep.txt");
+        touch(base + "/notes.update-old.txt");  // not a pattern
+        touch(base + "/updates/"
+                     "steamvr-voice-interface-for-muse-win64-"
+                     "a48.zip");
+        touch(base + "/updates/a48/"
+                     "steamvr-voice-interface-for-muse-a48/"
+                     "steamvr-voice-interface-for-muse.exe");
+        touch(base + "/updates/"
+                     "steamvr-voice-interface-for-muse-win64-"
+                     "a50.zip");  // pending: newer than a49
+        touch(base + "/updates/a50/staged.txt");
+        touch(base + "/updates/random.zip");  // unknown: keep
+        touch(base + "/updates/readme.txt");
+        std::vector<std::string> removed;
+        int n = cleanupUpdateArtifacts(base, "a49", &removed);
+        CHECK(n == 5);
+        CHECK(removed.size() == 5);
+        CHECK(!fs::exists(base + "/steamvr-voice-interface-for-"
+                                 "muse.exe.update-old"));
+        CHECK(!fs::exists(base + "/openvr_api.dll.update-old2"));
+        CHECK(!fs::exists(base +
+                          "/assets/input/actions.json"
+                          ".update-new"));
+        CHECK(!fs::exists(base + "/updates/a48"));
+        CHECK(fs::exists(base + "/steamvr-voice-interface-for-"
+                                "muse.exe"));
+        CHECK(fs::exists(base + "/keep.txt"));
+        CHECK(fs::exists(base + "/notes.update-old.txt"));
+        CHECK(fs::exists(base + "/updates/"
+                                "steamvr-voice-interface-for-"
+                                "muse-win64-a50.zip"));
+        CHECK(fs::exists(base + "/updates/a50/staged.txt"));
+        CHECK(fs::exists(base + "/updates/random.zip"));
+        CHECK(fs::exists(base + "/updates/readme.txt"));
+        // Second run: nothing left to remove.
+        CHECK(cleanupUpdateArtifacts(base, "a49") == 0);
+        // Once a50 is the running version, its leftovers go
+        // too, but unrecognised files still keep updates/.
+        CHECK(cleanupUpdateArtifacts(base, "a50") == 2);
+        CHECK(fs::exists(base + "/updates/random.zip"));
+        fs::remove_all(base);
+        CHECK(cleanupUpdateArtifacts("", "a49") == 0);
+        CHECK(cleanupUpdateArtifacts("no_such_dir_a49", "a49") ==
+              0);
+    }
+}
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -3794,6 +3968,7 @@ int main() {
     testAvatar();
     testChatLog();
     testA48();
+    testA49();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

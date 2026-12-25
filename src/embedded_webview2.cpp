@@ -310,6 +310,8 @@ struct EmbeddedAdapter::Impl {
     std::chrono::steady_clock::time_point lastAvatarTry =
         std::chrono::steady_clock::now() - std::chrono::seconds(3600);
     std::string lastAvatarDiagLog;
+    std::string lastNameDiagLog;  // a49: title -> name verdict
+    bool avatarRescanPending = false;  // a49: usable-edge rescan
     // a32: navigation / white-screen tracking. pageUsable
     // becomes true once a page-state poll has succeeded; only
     // before that may the watchdog retry navigation or show
@@ -1280,6 +1282,18 @@ struct EmbeddedAdapter::Impl {
                     "(title=%.60s)",
                     page.title.c_str());
                 refreshController("page-usable", true);
+                // a49: rescan for the avatar right away,
+                // cache dropped. The first screen (where
+                // the avatar element lives) can be gone a
+                // few seconds later, and a miss cached
+                // during loading would block the scan
+                // exactly through that window.
+                if (!st.avatar && avatarWantedUrl.empty() &&
+                    a->browser_.detectAvatar) {
+                    avatarRescanPending = true;
+                    lastPoll = std::chrono::steady_clock::now() -
+                               std::chrono::seconds(10);
+                }
             }
         } else {
             if (pageUsable) {
@@ -1301,12 +1315,24 @@ struct EmbeddedAdapter::Impl {
                                    ? "no-call-controls"
                                    : page.pageError);
         }
-        if (page.loginLikely != st.loginLikely)
+        if (page.loginLikely != st.loginLikely) {
             log("%s", page.loginLikely
                           ? "login wait: sign in in the embedded "
                             "window (polling slowed, input "
                             "untouched)"
                           : "login detected: resuming control");
+            // a49: sign-in finishing is the other moment the
+            // first screen (with the avatar) appears; the
+            // page may already count as usable from the
+            // login form, so rescan on this edge too.
+            if (!page.loginLikely && !st.avatar &&
+                avatarWantedUrl.empty() &&
+                a->browser_.detectAvatar) {
+                avatarRescanPending = true;
+                lastPoll = std::chrono::steady_clock::now() -
+                           std::chrono::seconds(10);
+            }
+        }
         st.connected = true;
         st.pageFound = true;
         st.loginLikely = page.loginLikely;
@@ -1338,6 +1364,24 @@ struct EmbeddedAdapter::Impl {
         if (st.chatDiag != lastChatDiagLog) {
             lastChatDiagLog = st.chatDiag;
             log("%s", st.chatDiag.c_str());
+        }
+        // a49: name-detection diagnostics, once per title
+        // change: the page title and what the probe made of
+        // it, so a missed name is explainable from the log
+        // alone (the a48 log had the title but no verdict).
+        if (!page.loginLikely && !page.title.empty()) {
+            std::string diag = page.title + "|" + page.museName +
+                               "|" + page.museNameSource;
+            if (diag != lastNameDiagLog) {
+                lastNameDiagLog = diag;
+                log("name check: title='%.80s' -> %s",
+                    page.title.c_str(),
+                    page.museName.empty()
+                        ? "no name detected"
+                        : ("name='" + page.museName + "' via " +
+                           page.museNameSource)
+                              .c_str());
+            }
         }
         if (!page.museName.empty() &&
             page.museName != st.museName)
@@ -1900,7 +1944,11 @@ struct EmbeddedAdapter::Impl {
                 std::chrono::seconds(browserPollIntervalSeconds(
                     a->browser_, st.loginLikely))) {
             lastPoll = now;
-            runAction("state");
+            // a49: usable-edge avatar rescan (cache dropped
+            // in-page) instead of the regular state poll.
+            runAction(avatarRescanPending ? "state-rescan"
+                                          : "state");
+            avatarRescanPending = false;
             return;
         }
         // a39: unmute a muted call-audio output first (a38
@@ -2026,6 +2074,7 @@ void EmbeddedAdapter::workerMain() {
     WNDCLASSW wc{};
     wc.lpfnWndProc = embeddedWndProc;
     wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));  // a49
     wc.lpszClassName = L"MuseVoiceEmbeddedBrowser";
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);

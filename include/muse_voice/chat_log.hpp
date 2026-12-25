@@ -209,6 +209,12 @@ constexpr int kChatMaxExpandedLines = 30;
 struct ChatBubbleLayout {
     int entryIndex = -1;
     int x = 0, y = 0, w = 0, h = 0;          // bubble rect
+    // a49: height above the first text line. Muse / unknown
+    // bubbles carry a role-label row there; the user's own
+    // bubbles have no label (the blue border already says
+    // who spoke), so theirs is just top padding and the
+    // bubble is that much shorter.
+    int headerH = 0;
     int arrowX = 0, arrowY = 0, arrowW = 0, arrowH = 0;
     bool expandable = false;  // text wraps past 3 lines
     bool expanded = false;
@@ -222,6 +228,20 @@ struct ChatBubbleLayout {
 // off the top are omitted, as before).
 std::vector<ChatBubbleLayout> chatPopupLayout(
     const ChatPopupView& view);
+
+// a49: the obvious test sentences the settings preview shows,
+// shared verbatim with the in-VR position-adjustment preview:
+// while the chat-log position is being adjusted (settings
+// +/- rows, reset, grab-bar drag) the real strip shows these
+// same entries, so placement can be judged against the same
+// bubbles the preview promised. `now` is the caller's clock;
+// entries are stamped a few seconds in the past so they are
+// fully faded in and do not slide.
+std::vector<ChatPopupEntry> chatLogPreviewEntries(Language language,
+                                                  double now);
+// How long the adjustment preview stays up after the last
+// adjustment input (it also stays for the whole grab drag).
+constexpr double kChatPositionPreviewSeconds = 6.0;
 
 // Software-rendered popup strip shown above the wrist panel as
 // its own overlay. Transparent background: only the bubbles

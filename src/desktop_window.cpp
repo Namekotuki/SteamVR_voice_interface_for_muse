@@ -217,6 +217,11 @@ bool DesktopSettingsWindow::create() {
     WNDCLASSA wc{};
     wc.lpfnWndProc = Impl::wndProc;
     wc.hInstance = inst;
+    // a49: window/taskbar icon = the embedded app icon
+    // (resource id 1, src/app.rc), same generic Muse mark
+    // as the exe and the SteamVR dashboard tab. Falls back
+    // to the stock icon if the resource is absent.
+    wc.hIcon = LoadIconA(inst, MAKEINTRESOURCEA(1));
     wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszClassName = className;
@@ -245,7 +250,11 @@ bool DesktopSettingsWindow::create() {
     impl_->tray.uID = 1;
     impl_->tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     impl_->tray.uCallbackMessage = Impl::kTrayMessage;
-    impl_->tray.hIcon = LoadIconA(nullptr, IDI_APPLICATION);
+    // a49: tray icon is the app icon too (was the stock
+    // Windows application icon before).
+    impl_->tray.hIcon = LoadIconA(inst, MAKEINTRESOURCEA(1));
+    if (!impl_->tray.hIcon)
+        impl_->tray.hIcon = LoadIconA(nullptr, IDI_APPLICATION);
     std::snprintf(impl_->tray.szTip, sizeof(impl_->tray.szTip),
                   "SteamVR Voice Interface for Muse %s - "
                   "click for settings, right-click to exit",

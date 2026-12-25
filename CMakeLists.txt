@@ -121,6 +121,31 @@ if(WIN32)
   # Desktop settings window (a8): Windows PC only. A Steam Frame
   # standalone build omits this file; the VR dashboard remains.
   target_sources(steamvr-voice-interface-for-muse PRIVATE src/desktop_window.cpp)
+  # a49: application icon (exe / taskbar / tray / window),
+  # embedded as a Windows resource. The .ico is generated
+  # from the generic Muse mark by tools/gen-app-icon.py
+  # (needs Pillow); generate it at configure time when it
+  # is missing (e.g. a fresh source checkout, where the
+  # binary asset may not be present) and build without an
+  # icon, with a warning, when that is not possible.
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app-icon.ico")
+    find_program(MUSE_VOICE_PYTHON NAMES python3 python)
+    if(MUSE_VOICE_PYTHON)
+      execute_process(
+        COMMAND "${MUSE_VOICE_PYTHON}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen-app-icon.py"
+        RESULT_VARIABLE _icon_result
+        OUTPUT_QUIET ERROR_QUIET)
+    endif()
+  endif()
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app-icon.ico")
+    target_sources(steamvr-voice-interface-for-muse PRIVATE src/app.rc)
+  else()
+    message(WARNING
+      "assets/app-icon.ico missing and could not be generated "
+      "(tools/gen-app-icon.py needs Python + Pillow); "
+      "building without an application icon")
+  endif()
   target_link_libraries(steamvr-voice-interface-for-muse PRIVATE gdi32 user32 shell32)
 endif()
 target_link_libraries(steamvr-voice-interface-for-muse PRIVATE steamvr_voice_interface_for_muse_core)

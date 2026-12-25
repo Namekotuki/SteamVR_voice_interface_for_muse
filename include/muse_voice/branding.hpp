@@ -30,10 +30,12 @@ std::string sanitizeMuseName(const std::string& raw);
 // found" so the fallback wording is used instead.
 bool isGenericMuseName(const std::string& name);
 
-// Extracts a Muse name from a page title such as "MyMuse | Muse"
-// or "Chat with MyMuse - Muse". Conservative on purpose: a chat
-// title must not become the assistant's name. Returns "" when no
-// confident pattern matches.
+// Extracts a Muse name from a page title such as "MyMuse | Muse",
+// "Chat with MyMuse - Muse", or the chat-page form
+// "チャット — <名前> (<Name>)" / "Chat — <name>" (a49; the
+// parenthesised part is dropped). Conservative on purpose: a
+// chat title must not become the assistant's name. Returns ""
+// when no confident pattern matches.
 std::string museNameFromPageTitle(const std::string& title);
 
 // Resolution order: explicit config (display_name, unless empty or

@@ -95,6 +95,27 @@ struct App {
     ChatPopupPanel chatPanel;
     ChatLogPopups chatPopups;
     int chatHoverEntry = -1;  // a26: arrow under the laser
+    // a49: position-adjustment preview. While the chat-log
+    // position is being adjusted (settings +/- rows, reset,
+    // docked/separated or follow-target switch, grab-bar
+    // drag) the real strip shows the settings preview's test
+    // sentences (chatLogPreviewEntries) instead of the live
+    // entries, for kChatPositionPreviewSeconds after the
+    // last adjustment input and for the whole grab drag.
+    // Epoch stamps the preview entries so they stay faded in
+    // and still instead of re-sliding every frame.
+    double chatPreviewEpoch = -1;
+    double chatPreviewUntil = -1;
+    void showChatPositionPreview(double now) {
+        if (now >= chatPreviewUntil &&
+            !chatPlacement.grabbing())
+            chatPreviewEpoch = now;
+        chatPreviewUntil = now + kChatPositionPreviewSeconds;
+    }
+    bool chatPositionPreviewActive(double now) const {
+        return chatPlacement.grabbing() ||
+               now < chatPreviewUntil;
+    }
     PanelPlacement placement;
     // a48: separated chat-log placement (own offset/grab).
     PanelPlacement chatPlacement;
@@ -109,11 +130,20 @@ struct App {
     std::string museNameOverride;       // preview rendering only
     AvatarImagePtr avatarOverride;      // preview rendering only
     bool previewWindowsKinds = false;   // preview rendering only
+    // a49: avatar saved from a previous successful fetch
+    // (avatarCachePath under the per-user data folder),
+    // shown from startup until a fresh fetch replaces it.
+    AvatarImagePtr cachedAvatar;
+    std::string avatarCacheFile;
     // a24: connected Muse's avatar (fetched by the adapter from
     // the web page); null = generic mark in the top-left icon.
+    // a49: a fresh fetch wins, then the saved cache.
     AvatarImagePtr museAvatar() const {
         if (avatarOverride) return avatarOverride;
-        return adapter ? adapter->museAvatar() : nullptr;
+        if (adapter && adapter->museAvatar())
+            return adapter->museAvatar();
+        if (cfg.browser.detectAvatar) return cachedAvatar;
+        return nullptr;
     }
     // a17: resolved display name of the connected Muse:
     // display_name config > name detected on the web page >
@@ -362,15 +392,24 @@ struct App {
     }
     ChatPopupView chatView(double now) const {
         ChatPopupView v;
-        v.entries = chatPopups.entries();
+        // a49: adjustment preview replaces the live entries
+        // (same test bubbles as the settings preview) and
+        // does not expire mid-adjustment.
+        bool preview = chatPositionPreviewActive(now);
+        v.entries = preview
+                        ? chatLogPreviewEntries(
+                              cfg.language,
+                              chatPreviewEpoch < 0 ? now
+                                                   : chatPreviewEpoch)
+                        : chatPopups.entries();
         v.now = now;
-        v.seconds = cfg.chatLogSeconds;
+        v.seconds = preview ? 60 : cfg.chatLogSeconds;
         v.language = cfg.language;
         v.museName = museNameDisplay();
         v.keepExpanded = cfg.chatLogKeepExpanded;
         v.fontSize = cfg.chatLogFontSize;  // a43
         v.popupSize = cfg.chatLogPopupSize;  // a44
-        v.hoverEntry = chatHoverEntry;
+        v.hoverEntry = preview ? -1 : chatHoverEntry;
         // a48: separated-log extras.
         v.showGrabBar = !cfg.chatLogDocked &&
                         cfg.chatLogFollowTarget != "hmd";
@@ -845,6 +884,27 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (installDir.empty()) installDir = exeDir;
         // Relaunch target after applying an update.
         app.exePath = installDir + "/" + exeFileName();
+        // a49: this process starting is the update-success
+        // confirmation, so now the previous update's
+        // leftovers (downloaded zip, staged tree,
+        // .update-old rollback copies) can go. Only known
+        // app-created naming patterns are removed; a staged
+        // update newer than this version is kept.
+        {
+            std::vector<std::string> removed;
+            int n = cleanupUpdateArtifacts(
+                installDir, MUSE_VOICE_VERSION_LABEL, &removed);
+            if (n > 0) {
+                std::string list;
+                for (const std::string& r : removed) {
+                    if (!list.empty()) list += ", ";
+                    list += r;
+                }
+                logPrintf("[muse-voice][update] cleaned up "
+                          "%d update leftover(s): %s\n",
+                          n, list.c_str());
+            }
+        }
         app.updater.init(app.cfg.update, MUSE_VOICE_VERSION_LABEL, installDir);
         if (app.updater.enabled() && app.cfg.update.checkOnStart)
             app.updater.checkAsync();
@@ -1373,6 +1433,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         vr::k_unTrackedDeviceIndexInvalid;
     bool prevTalk = false;
     auto appStart = std::chrono::steady_clock::now();
+    // a49: seconds since start, the chat-log clock, for the
+    // position-adjustment preview triggers below.
+    auto nowSecOf = [&]() {
+        return std::chrono::duration<double>(
+                   std::chrono::steady_clock::now() - appStart)
+            .count();
+    };
     auto lastInputEventAt = appStart;
     bool haveInputEvent = false;
     auto lastDeviceCheck = std::chrono::steady_clock::now() -
@@ -1600,6 +1667,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (!devicePose(pointerIdx, pointer)) return;
         app.chatPlacement.beginGrab(pointer,
                                     currentChatTransform());
+        app.showChatPositionPreview(nowSecOf());  // a49
         chatGrabSource = GrabSource::Mouse;
         chatGrabDevice = pointerIdx;
         chatForceRedraw = true;
@@ -1623,6 +1691,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             return;
         }
         Transform off = app.chatPlacement.endGrab(wrist);
+        // a49: keep the test bubbles up a few seconds after
+        // the drop so the settled position can be judged.
+        app.showChatPositionPreview(nowSecOf());
         chatGrabSource = GrabSource::None;
         chatGrabDevice = vr::k_unTrackedDeviceIndexInvalid;
         placementDirty = true;
@@ -1636,6 +1707,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     };
     auto resetChatPlacement = [&]() {
         app.chatPlacement.resetToDefault();
+        app.showChatPositionPreview(nowSecOf());  // a49
         chatGrabSource = GrabSource::None;
         placementDirty = true;
         app.dashDirty = true;
@@ -1694,6 +1766,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             beginChatGrab(pointerDevice);
             return;
         }
+        // a49: preview bubbles are not live entries; their
+        // arrows (none, they are short) must not toggle one.
+        if (app.chatPositionPreviewActive(nowSec)) return;
         int hit = ChatPopupPanel::hitTestArrow(cv, x, y);
         if (hit >= 0 &&
             app.chatPopups.toggleExpanded((size_t)hit, nowSec)) {
@@ -2221,6 +2296,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     app.cfg.chatLogDocked = docked;
                     placementDirty = true;
                     chatForceRedraw = true;
+                    app.showChatPositionPreview(nowSecOf());  // a49
                     logPrintf("[muse-voice] chat log: %s\n",
                                 docked ? "docked to panel"
                                        : "separated");
@@ -2261,6 +2337,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         std::chrono::seconds(2);
                     placementDirty = true;
                     chatForceRedraw = true;
+                    app.showChatPositionPreview(nowSecOf());  // a49
                     logPrintf("[muse-voice] chat log follows: "
                                 "%s\n",
                                 target.c_str());
@@ -2331,6 +2408,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 adjustPanelOffset(off, axis, dir);
                 app.chatPlacement.setOffset(off);
                 placementDirty = true;
+                // a49: show the preview test bubbles on the
+                // real strip while adjusting its position.
+                app.showChatPositionPreview(nowSecOf());
+                chatForceRedraw = true;
                 Vec3 euler = panelOffsetEulerDegrees(off.rotation);
                 logPrintf("[muse-voice] chat log offset (%s): "
                             "pos=(%+.2f,%+.2f,%+.2f) m "
@@ -3192,7 +3273,30 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // dashboard (dirty above via avatarDiag) and
             // re-upload the dashboard tab thumbnail with it.
             static AvatarImagePtr lastThumbAvatar;
+            static AvatarImagePtr lastSavedAvatar;
             AvatarImagePtr avatar = app.museAvatar();
+            // a49: persist a freshly fetched avatar (not the
+            // cache itself, not a preview override) so the
+            // next start shows it immediately.
+            if (avatar && avatar != lastSavedAvatar &&
+                avatar != app.cachedAvatar &&
+                avatar != app.avatarOverride &&
+                app.adapter &&
+                app.adapter->museAvatar() == avatar &&
+                !app.avatarCacheFile.empty()) {
+                lastSavedAvatar = avatar;
+                if (saveAvatarCache(app.avatarCacheFile,
+                                    *avatar)) {
+                    app.cachedAvatar = avatar;
+                    logPrintf("[muse-voice] avatar cache saved "
+                              "to %s\n",
+                              app.avatarCacheFile.c_str());
+                } else {
+                    logPrintf("[muse-voice] WARNING: could "
+                              "not save avatar cache to %s\n",
+                              app.avatarCacheFile.c_str());
+                }
+            }
             if (avatar != lastThumbAvatar) {
                 lastThumbAvatar = avatar;
                 app.dirty = true;
@@ -3233,6 +3337,21 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             double nowSec =
                 std::chrono::duration<double>(now - appStart).count();
             bool chatChanged = app.updateChatPopups(nowSec);
+            // a49: adjustment preview start/end swaps the
+            // strip content; force a redraw on the edge, and
+            // keep a long grab drag's preview from ageing out.
+            static bool chatPreviewWasActive = false;
+            bool chatPreviewActive =
+                app.chatPositionPreviewActive(nowSec);
+            if (chatPreviewActive != chatPreviewWasActive) {
+                chatPreviewWasActive = chatPreviewActive;
+                chatChanged = true;
+            }
+            if (app.chatPlacement.grabbing() &&
+                nowSec - app.chatPreviewEpoch > 30.0) {
+                app.chatPreviewEpoch = nowSec;
+                chatChanged = true;
+            }
             if (app.chatHoverEntry >=
                 (int)app.chatPopups.entries().size())
                 app.chatHoverEntry = -1;
@@ -3244,14 +3363,19 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // panel's visibility and stays up while enabled
             // (grab bar / avatar column / positioning), even
             // between entries. Docked keeps the old rule.
+            // a49: the adjustment preview shows even with
+            // the log itself off (it is a temporary
+            // positioning aid), docked still needs the panel.
             bool wantChat =
                 chatOverlay != vr::k_ulOverlayHandleInvalid &&
                 (app.cfg.chatLogDocked
                      ? (app.wristVisible &&
                         (app.chatPopups.visible() ||
+                         chatPreviewActive ||
                          app.chatPanel.animating() ||
                          (chatShown && chatChanged)))
-                     : app.cfg.chatLogEnabled);
+                     : (app.cfg.chatLogEnabled ||
+                        chatPreviewActive));
             if (wantChat != chatShown) {
                 chatShown = wantChat;
                 if (chatShown)
@@ -3540,6 +3664,20 @@ int main(int argc, char** argv) {
         app.state.setTalkMode(app.cfg.talkMode, ignored);
         logPrintf("[muse-voice] talk mode: %s\n",
                     talkModeCode(app.cfg.talkMode));
+    }
+    // a49: show the last fetched avatar from the first
+    // frame. A broken cache loads as nothing (generic mark)
+    // and never blocks startup.
+    if (app.cfg.browser.detectAvatar) {
+        app.avatarCacheFile = avatarCachePath(appDataBaseDir());
+        app.cachedAvatar = loadAvatarCache(app.avatarCacheFile);
+        if (app.cachedAvatar)
+            logPrintf("[muse-voice] avatar cache loaded "
+                      "(%dx%d) from %s; a fresh fetch will "
+                      "replace it\n",
+                      app.cachedAvatar->width,
+                      app.cachedAvatar->height,
+                      app.avatarCacheFile.c_str());
     }
     if (browserTest) return runBrowserTest(app.cfg);
     if (checkUpdate) {

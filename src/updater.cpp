@@ -973,6 +973,138 @@ bool applyStagedUpdate(const std::string& installDir,
     return true;
 }
 
+
+// ---- a49 update-leftover cleanup ---------------------------------
+namespace {
+
+// "<name>.update-old" / ".update-old2"..".update-old9" (the
+// rollback copies applyStagedUpdate makes) and
+// "<name>.update-new" (its staging temp, left only by a
+// crash mid-apply).
+bool isUpdateTempName(const std::string& name) {
+    if (endsWith(name, ".update-new")) return true;
+    size_t pos = name.rfind(".update-old");
+    if (pos == std::string::npos || pos == 0) return false;
+    std::string tail = name.substr(pos + 11);
+    return tail.empty() ||
+           (tail.size() == 1 && tail[0] >= '2' && tail[0] <= '9');
+}
+
+// Version embedded in a downloaded asset name, e.g.
+// "steamvr-voice-interface-for-muse-win64-a48.zip" -> "a48".
+// "" when the name carries no trailing "-a<number>.zip".
+std::string versionFromAssetName(const std::string& name) {
+    std::string low = lowerStr(name);
+    if (!endsWith(low, ".zip")) return "";
+    std::string stem = low.substr(0, low.size() - 4);
+    size_t pos = stem.rfind("-a");
+    if (pos == std::string::npos) return "";
+    std::string num = stem.substr(pos + 2);
+    if (num.empty() ||
+        !std::all_of(num.begin(), num.end(), [](char c) {
+            return std::isdigit((unsigned char)c) != 0;
+        }))
+        return "";
+    return "a" + num;
+}
+
+}  // namespace
+
+int cleanupUpdateArtifacts(const std::string& installDir,
+                           const std::string& currentVersion,
+                           std::vector<std::string>* removedOut) {
+    std::error_code ec;
+    fs::path root(installDir);
+    if (installDir.empty() || !fs::is_directory(root, ec))
+        return 0;
+    std::vector<fs::path> targets;
+    // 1) Rollback/temp files anywhere under the install dir,
+    //    except inside updates/ (handled as whole artifacts
+    //    below, so a pending staged tree is never gutted).
+    for (auto it = fs::recursive_directory_iterator(
+             root, fs::directory_options::skip_permission_denied,
+             ec);
+         it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        if (ec) break;
+        std::error_code sec;
+        if (it->is_symlink(sec)) {
+            if (it->is_directory(sec))
+                it.disable_recursion_pending();
+            continue;
+        }
+        fs::path rel = fs::relative(it->path(), root, sec);
+        if (sec) continue;
+        if (it->is_directory(sec)) {
+            if (rel.generic_string() == "updates")
+                it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(sec) &&
+            isUpdateTempName(it->path().filename().string()))
+            targets.push_back(it->path());
+    }
+    // 2) updates/: downloaded zips and staged trees at or
+    //    below the running version. Newer = pending apply,
+    //    kept. Unrecognised names kept.
+    fs::path updatesDir = root / "updates";
+    if (fs::is_directory(updatesDir, ec) &&
+        !fs::is_symlink(updatesDir, ec)) {
+        for (auto it = fs::directory_iterator(
+                 updatesDir,
+                 fs::directory_options::skip_permission_denied,
+                 ec);
+             it != fs::directory_iterator(); it.increment(ec)) {
+            if (ec) break;
+            std::error_code sec;
+            if (it->is_symlink(sec)) continue;
+            std::string name = it->path().filename().string();
+            std::string version;
+            if (it->is_regular_file(sec))
+                version = versionFromAssetName(name);
+            else if (it->is_directory(sec)) {
+                std::vector<int> parts;
+                if (parseVersionLabel(name, parts))
+                    version = name;
+            }
+            if (version.empty()) continue;
+            // compareVersionLabels: 2 = unparseable (keep).
+            int cmp = compareVersionLabels(version,
+                                           currentVersion);
+            if (cmp == 2 || cmp > 0) continue;
+            targets.push_back(it->path());
+        }
+    }
+    int removed = 0;
+    for (const fs::path& target : targets) {
+        std::error_code rec;
+        // remove_all on a staged tree; plain remove would
+        // fail on the non-empty directory. The target list
+        // only holds known-pattern artifacts (above).
+        uintmax_t n = fs::remove_all(target, rec);
+        if (rec || n == 0) continue;
+        ++removed;
+        if (removedOut) {
+            std::error_code relEc;
+            fs::path rel = fs::relative(target, root, relEc);
+            removedOut->push_back(
+                relEc ? target.string()
+                      : rel.generic_string());
+        }
+    }
+    // The staging folder itself, once empty.
+    if (fs::is_directory(updatesDir, ec) &&
+        !fs::is_symlink(updatesDir, ec) &&
+        fs::is_empty(updatesDir, ec) && !ec) {
+        std::error_code rec;
+        if (fs::remove(updatesDir, rec) && !rec) {
+            ++removed;
+            if (removedOut) removedOut->push_back("updates/");
+        }
+    }
+    return removed;
+}
+
 // ---- HTTPS fetch ----------------------------------------------------------
 // Windows: WinHTTP (system TLS, follows the github.com ->
 // objects.githubusercontent.com redirect). Linux/SteamOS: the

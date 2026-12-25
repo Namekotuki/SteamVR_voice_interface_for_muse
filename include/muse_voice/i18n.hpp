@@ -106,7 +106,6 @@ struct UiStrings {
     const char* chatLogOn;
     const char* chatLogOff;
     const char* chatLogSeconds;
-    const char* chatYou;
     const char* chatMuse;
     const char* chatUnknown;
     const char* chatExpand;

@@ -520,7 +520,12 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
         }
         b.x = bubbleLeft(v);
         b.w = bubbleW;
-        b.h = fm.headerHeight + (int)b.lines.size() * fm.lineHeight +
+        // a49: no role label on the user's own bubbles, so no
+        // header row either -- just top padding (see
+        // ChatBubbleLayout::headerH).
+        b.headerH = e.role == "user" ? 6 * fm.textScale
+                                     : fm.headerHeight;
+        b.h = b.headerH + (int)b.lines.size() * fm.lineHeight +
               (b.expandable ? kArrowRowH : kBottomPad);
         b.y = bottom - b.h;
         if (b.y < 4) break;  // older bubbles fall off the top
@@ -536,6 +541,32 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
     }
     std::reverse(out.begin(), out.end());  // oldest first
     return out;
+}
+
+std::vector<ChatPopupEntry> chatLogPreviewEntries(Language language,
+                                                  double now) {
+    // a47 test sentences, a49 shared: settings preview and
+    // the in-VR position-adjustment preview must show the
+    // exact same bubbles, so the text lives in one place.
+    if (language == Language::Japanese) {
+        return {
+            {"user", "これはプレビュー用のテスト発言です。",
+             now - 10.0, now - 10.0},
+            {"muse",
+             "プレビュー表示を確認するためのテスト返答です。"
+             "文字サイズや吹き出しの大きさを確認できます。",
+             now - 5.0, now - 5.0},
+        };
+    }
+    return {
+        {"user", "This is a test message for the preview.",
+         now - 10.0, now - 10.0},
+        {"muse",
+         "This is a test reply for checking the preview. "
+         "You can check the text size and the bubble size "
+         "here.",
+         now - 5.0, now - 5.0},
+    };
 }
 
 int ChatPopupPanel::hitTestArrow(const ChatPopupView& view, int x,
@@ -695,20 +726,25 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
                       fade(border));
         c.roundedRect(b.x + 3 + ox, b.y + 3 + oy, b.w - 6,
                       b.h - 6, 15, fade(Color{16, 22, 35, 238}));
-        std::string who = isUser ? ui.chatYou
-                          : isMuse
-                              ? (!v.museName.empty() ? v.museName
-                                                     : ui.chatMuse)
-                              : ui.chatUnknown;
-        // Role label grows with the text (a43), capped at
-        // scale 3 so a long Muse name still fits the bubble.
-        c.text(b.x + 20 + ox,
-               b.y + oy + (fm.headerHeight - 7 * fm.textScale) / 2,
-               who, std::min(fm.textScale, 3),
-               fade(isUser ? Color{147, 197, 253, 255}
-                    : isMuse ? kAccent
-                             : Color{203, 213, 225, 255}));
-        int ty = b.y + oy + fm.headerHeight;
+        // a49: the user's own bubbles carry no role label at
+        // all (no header row in the layout either); Muse /
+        // unknown bubbles keep theirs. Role label grows with
+        // the text (a43), capped at scale 3 so a long Muse
+        // name still fits the bubble.
+        if (!isUser) {
+            std::string who = isMuse
+                                  ? (!v.museName.empty()
+                                         ? v.museName
+                                         : ui.chatMuse)
+                                  : ui.chatUnknown;
+            c.text(b.x + 20 + ox,
+                   b.y + oy +
+                       (fm.headerHeight - 7 * fm.textScale) / 2,
+                   who, std::min(fm.textScale, 3),
+                   fade(isMuse ? kAccent
+                               : Color{203, 213, 225, 255}));
+        }
+        int ty = b.y + oy + b.headerH;
         for (const std::string& line : b.lines) {
             c.text(b.x + 20 + ox, ty, line, fm.textScale,
                    fade(kText));

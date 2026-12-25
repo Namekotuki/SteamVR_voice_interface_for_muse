@@ -45,6 +45,22 @@ bool parseAvatarFetchResult(const std::string& json,
 bool decodeBase64(const std::string& text,
                   std::vector<uint8_t>& out);
 
+// a49: persistent avatar cache. The avatar element often
+// exists only on the page's first screen, so a fetch that
+// succeeds once should not have to succeed again on every
+// start: the fetched pixels are saved under the per-user
+// data folder (appDataBaseDir(), e.g.
+// %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\) and shown
+// immediately on the next start, until a fresh fetch
+// replaces them. Format is a tiny header + raw RGBA (no
+// image codec needed either way); a missing, truncated or
+// otherwise broken cache loads as nullptr and never blocks
+// startup. Still a still image: no realtime updates.
+std::string avatarCachePath(const std::string& appDataDir);
+bool saveAvatarCache(const std::string& path,
+                     const AvatarImage& img);
+AvatarImagePtr loadAvatarCache(const std::string& path);
+
 // Abstract placeholder used ONLY by --preview-avatar so the
 // circular avatar rendering can be checked headlessly. It is a
 // plain gradient with soft circles -- deliberately not any

@@ -1,7 +1,17 @@
 #include "muse_voice/avatar.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include "muse_voice/json.hpp"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace muse_voice {
 
@@ -71,6 +81,128 @@ bool parseAvatarFetchResult(const std::string& json,
     out.rgba = std::move(rgba);
     if (errorOut) errorOut->clear();
     return true;
+}
+
+
+// ---- a49 persistent avatar cache ------------------------------
+// File layout: "MVA1" magic, width/height as little-endian
+// u32, then width*height*4 raw RGBA bytes. Deliberately not
+// PNG/JPEG: the fetch already delivers raw pixels and the
+// renderer consumes raw pixels, so no codec is needed and a
+// broken cache is trivially detectable by size.
+namespace {
+namespace fs = std::filesystem;
+// Paths are UTF-8; on Windows go through wide strings so a
+// non-ASCII user name in %LOCALAPPDATA% survives (a32).
+fs::path fsPathUtf8(const std::string& utf8) {
+#ifdef _WIN32
+    if (utf8.empty()) return fs::path();
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                (int)utf8.size(), nullptr, 0);
+    if (n <= 0) return fs::path();
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                        (int)utf8.size(), w.data(), n);
+    return fs::path(w);
+#else
+    return fs::path(utf8);
+#endif
+}
+void putU32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back((uint8_t)(v & 0xff));
+    out.push_back((uint8_t)((v >> 8) & 0xff));
+    out.push_back((uint8_t)((v >> 16) & 0xff));
+    out.push_back((uint8_t)((v >> 24) & 0xff));
+}
+uint32_t getU32(const uint8_t* p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+bool cacheSizeOk(int w, int h) {
+    return w >= 8 && h >= 8 && w <= 512 && h <= 512;
+}
+}  // namespace
+
+std::string avatarCachePath(const std::string& appDataDir) {
+    if (appDataDir.empty()) return "";
+    // Forward slash works on Windows too and keeps the
+    // UTF-8 path handling in fsPathUtf8 simple.
+    return appDataDir + "/avatar-cache.rgba";
+}
+
+bool saveAvatarCache(const std::string& path,
+                     const AvatarImage& img) {
+    if (path.empty() || !img.valid() ||
+        !cacheSizeOk(img.width, img.height))
+        return false;
+    std::vector<uint8_t> bytes;
+    bytes.reserve(12 + img.rgba.size());
+    bytes.insert(bytes.end(), {'M', 'V', 'A', '1'});
+    putU32(bytes, (uint32_t)img.width);
+    putU32(bytes, (uint32_t)img.height);
+    bytes.insert(bytes.end(), img.rgba.begin(), img.rgba.end());
+    fs::path dest = fsPathUtf8(path);
+    if (dest.empty()) return false;
+    std::error_code ec;
+    if (dest.has_parent_path())
+        fs::create_directories(dest.parent_path(), ec);
+    // Write-then-rename so a crash mid-save cannot leave a
+    // half-written cache behind (load would reject it, but
+    // the previous good cache would be lost).
+    fs::path tmp = dest;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write((const char*)bytes.data(),
+                  (std::streamsize)bytes.size());
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    fs::rename(tmp, dest, ec);
+    if (ec) {
+        // Windows rename does not replace; remove + retry.
+        std::error_code rec;
+        fs::remove(dest, rec);
+        ec.clear();
+        fs::rename(tmp, dest, ec);
+        if (ec) {
+            fs::remove(tmp, rec);
+            return false;
+        }
+    }
+    return true;
+}
+
+AvatarImagePtr loadAvatarCache(const std::string& path) {
+    if (path.empty()) return nullptr;
+    fs::path src = fsPathUtf8(path);
+    if (src.empty()) return nullptr;
+    std::error_code ec;
+    uintmax_t size = fs::file_size(src, ec);
+    if (ec || size < 12 || size > 12 + (uintmax_t)512 * 512 * 4)
+        return nullptr;
+    std::ifstream in(src, std::ios::binary);
+    if (!in) return nullptr;
+    std::vector<uint8_t> bytes((size_t)size);
+    in.read((char*)bytes.data(), (std::streamsize)bytes.size());
+    if (!in.good() && !in.eof()) return nullptr;
+    if (std::memcmp(bytes.data(), "MVA1", 4) != 0)
+        return nullptr;
+    int w = (int)getU32(&bytes[4]);
+    int h = (int)getU32(&bytes[8]);
+    if (!cacheSizeOk(w, h)) return nullptr;
+    if (bytes.size() != 12 + (size_t)w * (size_t)h * 4)
+        return nullptr;  // truncated / trailing junk
+    auto img = std::make_shared<AvatarImage>();
+    img->width = w;
+    img->height = h;
+    img->rgba.assign(bytes.begin() + 12, bytes.end());
+    return img;
 }
 
 AvatarImagePtr makePreviewAvatarImage() {

@@ -108,8 +108,9 @@ browser_detect_chat = true
 
 # Display name of your Muse in the UI (a17). Empty / auto =
 # detect it from the Muse web page (either connection;
-# e.g. a "talk to <name>" button or the page title), falling
-# back to "Muse". Set a name to always show that instead:
+# e.g. a "talk to <name>" button, or a page title such as
+# "<chat> -- <name> (<Name>)" since a49), falling back to
+# "Muse". Set a name to always show that instead:
 # display_name = MyMuse
 display_name = auto
 # Page element whose text is your Muse's name, if detection
@@ -131,6 +132,13 @@ browser_detect_name = true
 # (20s/60s/120s) instead of giving up, and a fetched avatar /
 # detected name is reflected on the panel, settings UI,
 # dashboard tab icon and separated chat log.
+# a49: the page is rescanned for the avatar as soon as it
+# becomes usable (and after sign-in), and a fetched avatar
+# is saved as avatar-cache.rgba in the per-user data folder
+# (%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\ on Windows)
+# and shown from the next start until a fresh fetch replaces
+# it. Delete that file to forget the saved avatar.
+# browser_detect_avatar = false also hides the saved cache.
 browser_detect_avatar = true
 # a48: "thinking" centre line. Shown only when the page shows
 # a typing/generating indicator (aria-busy, typing classes,
@@ -271,8 +279,12 @@ desktop_settings_window = true
 # (account access is only needed on the publishing side).
 # Setting screen UPDATE row: CHECK UPDATE -> DOWNLOAD (SHA-256
 # verified, staged under updates/) -> APPLY + RESTART (the
-# config file is preserved; replaced binaries remain as
-# .update-old). a20+ releases ship only the project-name zip;
+# config file is preserved). Since a49, leftovers from a
+# completed update (downloaded zip, staged tree under
+# updates/, .update-old backups) are deleted automatically
+# when the new version starts; a staged update that has not
+# been applied yet is kept. a20+ releases ship only the
+# project-name zip;
 # a19 and earlier cannot update to a20 in-app (download the
 # a20 zip manually once).
 update_repo = Namekotuki/SteamVR_voice_interface_for_muse

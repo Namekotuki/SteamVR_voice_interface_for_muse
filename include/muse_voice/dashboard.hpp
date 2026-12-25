@@ -338,7 +338,10 @@ public:
 
     // Renders the dashboard tab thumbnail into a caller-provided
     // kThumbSize*kThumbSize RGBA buffer: the connected Muse's
-    // avatar when given (a24), else the generic Muse mark.
+    // avatar when given (a24; a49 keeps avatar priority here,
+    // including the saved avatar cache), else the generic
+    // Muse mark -- the same tile design as the Windows app
+    // icon (tools/gen-app-icon.py mirrors this rendering).
     static void renderThumbnail(uint8_t* rgba,
                                 const AvatarImagePtr& avatar = nullptr);
 

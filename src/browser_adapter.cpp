@@ -614,6 +614,27 @@ function museName(){
     }
   }
   var title=(document.title||'').replace(/\s+/g,' ').trim();
+  // a49: chat page title "<chat> -- <name> (<Name>)" (the
+  // observed form is a Japanese/English "chat" word, an em
+  // dash, then the Muse's name, optionally followed by a
+  // parenthesised romanisation). The tail is the name; the
+  // parenthesised part is dropped so the display name is
+  // the part before it. Before a49 only "<name> | Muse"
+  // style titles matched, so this form was always rejected
+  // and the name stayed MUSE.
+  var cm=title.match(/^(?:チャット|chat)\s*[—–\-:|]\s*(.+)$/i);
+  if(cm){
+    var cand=cm[1]
+      .replace(/\s*[|:—–-]\s*(muse|meta ai)$/i,'')
+      .replace(/\s*[(（][^()（）]*[)）]\s*$/,'');
+    cand=cleanName(cand);
+    if(cand&&cand.length<=32) return [cand,'title'];
+    // The chat-title form matched but the tail is not a
+    // name (e.g. just the product name): do not fall
+    // through, or the generic separator rule below would
+    // adopt the "chat" word itself as the name.
+    return ['',''];
+  }
   var seps=[' | ',' - ',' \u2013 ',' \u2014 ',': '];
   for(var j=0;j<seps.length;j++){
     var pos=title.lastIndexOf(seps[j]);
@@ -672,54 +693,79 @@ function avatarCandidateScan(){
   function consider(url,score,src){
     if(url&&score>bestScore){ best=url;bestScore=score;bestSrc=src; }
   }
+  // a49 diagnostics: why candidates were rejected / scored
+  // low, counts and shapes only -- never alt/class text or
+  // URLs. The a48 diag ("imgs=6 best=0") could not tell a
+  // page with no avatar element from one whose avatar was
+  // filtered out, which is exactly the distinction needed.
+  var tagDiag='tagged=0',imgDiag=[];
   // Elements explicitly classed as avatar/profile pictures
   // (often a div with a background image, not an <img>).
   try{
     var tagged=document.querySelectorAll(
       '[class*="avatar" i],[class*="profile-pic" i],'+
       '[class*="profilepic" i],[data-testid*="avatar" i]');
+    var tagRej={hidden:0,size:0,ratio:0,nourl:0},tagOk=0;
     for(var t=0;t<tagged.length&&t<40;t++){
       var te=tagged[t];
-      if(!te.getClientRects||!te.getClientRects().length) continue;
+      if(!te.getClientRects||!te.getClientRects().length){
+        tagRej.hidden++; continue;
+      }
       var tr=te.getBoundingClientRect();
-      if(tr.width<20||tr.width>420||tr.height<20) continue;
+      if(tr.width<20||tr.width>420||tr.height<20){
+        tagRej.size++; continue;
+      }
       var ratio=tr.width/Math.max(1,tr.height);
-      if(ratio<0.6||ratio>1.67) continue;
-      consider(imgUrlOf(te),95,'tagged');
+      if(ratio<0.6||ratio>1.67){ tagRej.ratio++; continue; }
+      var tu=imgUrlOf(te);
+      if(!tu){ tagRej.nourl++; continue; }
+      tagOk++;
+      consider(tu,95,'tagged');
     }
+    tagDiag='tagged='+tagged.length+' ok='+tagOk+
+      ' rej[hidden='+tagRej.hidden+' size='+tagRej.size+
+      ' ratio='+tagRej.ratio+' nourl='+tagRej.nourl+']';
   }catch(e){}
   var imgs=document.images||[];
+  var imgSkip={nosrc:0,hidden:0,small:0};
   for(var i=0;i<imgs.length&&i<120;i++){
     var im=imgs[i];
     var src=im.currentSrc||im.src||'';
-    if(!src) continue;
-    if(!im.getClientRects||!im.getClientRects().length) continue;
+    if(!src){ imgSkip.nosrc++; continue; }
+    if(!im.getClientRects||!im.getClientRects().length){
+      imgSkip.hidden++; continue;
+    }
     var r=im.getBoundingClientRect();
-    if(r.width<20||r.height<20) continue;
+    if(r.width<20||r.height<20){ imgSkip.small++; continue; }
     var hints=((im.alt||'')+' '+
       (im.getAttribute&&im.getAttribute('aria-label')||'')+' '+
       (im.title||'')+' '+(im.className||'')+' '+(im.id||'')+' '+
       src).toLowerCase();
-    var score=0,src2='img';
-    if(hints.indexOf('avatar')>=0) score+=60;
-    if(hints.indexOf('profile')>=0) score+=35;
-    if(hints.indexOf('portrait')>=0||hints.indexOf('headshot')>=0)
-      score+=30;
-    if(hints.indexOf('muse')>=0||hints.indexOf('assistant')>=0)
-      score+=20;
+    var score=0,src2='img',why=[];
+    if(hints.indexOf('avatar')>=0){ score+=60; why.push('+avatar'); }
+    if(hints.indexOf('profile')>=0){ score+=35; why.push('+profile'); }
+    if(hints.indexOf('portrait')>=0||hints.indexOf('headshot')>=0){
+      score+=30; why.push('+portrait');
+    }
+    if(hints.indexOf('muse')>=0||hints.indexOf('assistant')>=0){
+      score+=20; why.push('+muse');
+    }
     if(hints.indexOf('logo')>=0||hints.indexOf('favicon')>=0||
-       hints.indexOf('icon')>=0) score-=60;
+       hints.indexOf('icon')>=0){ score-=60; why.push('-logo/icon'); }
     if(hints.indexOf('banner')>=0||hints.indexOf('cover')>=0||
-       hints.indexOf('wallpaper')>=0) score-=50;
-    if(hints.indexOf('emoji')>=0||hints.indexOf('sticker')>=0)
-      score-=40;
+       hints.indexOf('wallpaper')>=0){
+      score-=50; why.push('-banner');
+    }
+    if(hints.indexOf('emoji')>=0||hints.indexOf('sticker')>=0){
+      score-=40; why.push('-emoji');
+    }
     var ar=r.width/Math.max(1,r.height);
-    if(ar>=0.75&&ar<=1.34) score+=20;
-    else if(ar>=0.6&&ar<=1.67) score+=8;
-    else score-=25;
-    if(r.width>=28&&r.width<=180) score+=20;
-    else if(r.width<=340) score+=8;
-    else score-=30;
+    if(ar>=0.75&&ar<=1.34){ score+=20; why.push('+square'); }
+    else if(ar>=0.6&&ar<=1.67){ score+=8; why.push('+near-square'); }
+    else { score-=25; why.push('-aspect'); }
+    if(r.width>=28&&r.width<=180){ score+=20; why.push('+size'); }
+    else if(r.width<=340){ score+=8; why.push('+big'); }
+    else { score-=30; why.push('-huge'); }
     // Ancestors: avatar/profile class, or inside a
     // "talk to <name>" control (that picture is the Muse).
     var node=im.parentElement,depth=0;
@@ -727,13 +773,15 @@ function avatarCandidateScan(){
       var nh=((node.className||'')+' '+
         (node.getAttribute&&node.getAttribute('aria-label')||''))
         .toLowerCase();
-      if(nh.indexOf('avatar')>=0){ score+=25; break; }
+      if(nh.indexOf('avatar')>=0){
+        score+=25; why.push('+ancestor-avatar'); break;
+      }
       if(node.tagName==='BUTTON'||node.tagName==='A'||
          (node.getAttribute&&
           node.getAttribute('role')==='button')){
         var bl=label(node);
         if(/^(talk to|talk with|chat with|call)\s+/.test(bl)){
-          score+=55; src2='talk-button';
+          score+=55; src2='talk-button'; why.push('+talk-button');
         }
         break;
       }
@@ -743,10 +791,25 @@ function avatarCandidateScan(){
     // style / class hints only (no computed-style reads, a9).
     var br=parseFloat(im.style&&im.style.borderRadius)||0;
     if(br>=r.width*0.4||hints.indexOf('rounded-full')>=0||
-       hints.indexOf('circle')>=0) score+=15;
+       hints.indexOf('circle')>=0){
+      score+=15; why.push('+round');
+    }
+    // Per-image diag (a49): shape, alt/class presence (not
+    // their text), score and the reasons behind it. Only
+    // the first few are kept; the diag is length-capped.
+    if(imgDiag.length<6)
+      imgDiag.push(Math.round(r.width)+'x'+Math.round(r.height)+
+        ' alt='+((im.alt||'').trim()?1:0)+
+        ' cls='+((im.className||'').trim()?1:0)+
+        ' score='+score+
+        (why.length?' why='+why.join(','):' why=none'));
     consider(src,score,src2);
   }
-  var diag='imgs='+imgs.length+' best='+bestScore;
+  var diag=('imgs='+imgs.length+' best='+bestScore+' '+tagDiag+
+    ' skip[nosrc='+imgSkip.nosrc+' hidden='+imgSkip.hidden+
+    ' small='+imgSkip.small+']'+
+    (imgDiag.length?' img['+imgDiag.join('; ')+']':''))
+    .slice(0,600);
   if(bestScore>=70) return [best,bestSrc,diag];
   return ['','',diag];
 }
@@ -1261,6 +1324,13 @@ if(loginForm()){
                                      :'login-wait:ignored-'+ACTION);
 }
 if(ACTION==='state') return state('state');
+if(ACTION==='state-rescan'){
+  // a49: the host saw the page become usable; drop the
+  // avatar-scan cache so this poll rescans instead of
+  // replaying a miss cached while the page was loading.
+  try{ window.__museVoiceAvatarCache=null; }catch(e){}
+  return state('state');
+}
 var target=null;
 if(ACTION==='output-unmute'){
   // a39: repair a muted call-audio output (left muted by
@@ -1304,6 +1374,14 @@ return new Promise(function(resolve){
 })()
 )JS";
     return js;
+}
+
+bool browserPageLooksUsable(const BrowserPageState& page) {
+    if (!page.pageError.empty()) return false;
+    return page.loginLikely || page.inCall ||
+           !page.startLabel.empty() || !page.endLabel.empty() ||
+           !page.muteLabel.empty() || !page.unmuteLabel.empty() ||
+           !page.buttons.empty();
 }
 
 bool parseBrowserPageState(const std::string& json,
@@ -2626,9 +2704,27 @@ void BrowserAdapter::workerMain() {
                          std::chrono::seconds(3600);
     std::string lastAvatarDiagLog;
     std::string lastChatDiagLog;  // a25
+    std::string lastNameDiagLog;  // a49: title -> name verdict
+    bool pageWasUsable = false;   // a49: usable-edge rescan
+    bool avatarRescanPending = false;
 
     auto applyPageState = [&](const BrowserPageState& page,
                               const std::string& detail) {
+        // a49: usable-edge avatar rescan, same as embedded:
+        // drop the in-page scan cache and poll again at once
+        // while the first screen (with the avatar element)
+        // is still up.
+        {
+            bool usable = browserPageLooksUsable(page) &&
+                          !page.loginLikely;
+            if (usable && !pageWasUsable && !st.avatar &&
+                avatarWantedUrl.empty() && cfg_.detectAvatar) {
+                avatarRescanPending = true;
+                lastPoll = std::chrono::steady_clock::now() -
+                           std::chrono::seconds(10);
+            }
+            pageWasUsable = usable;
+        }
         if (page.loginLikely != st.loginLikely) {
             logPrintf("[muse-voice][adapter:browser] %s\n",
                         page.loginLikely
@@ -2672,6 +2768,24 @@ void BrowserAdapter::workerMain() {
             logPrintf("[muse-voice][adapter:browser] %s\n",
                         st.chatDiag.c_str());
             std::fflush(stdout);
+        }
+        // a49: name-detection diagnostics, once per title
+        // change (see the embedded adapter).
+        if (!page.loginLikely && !page.title.empty()) {
+            std::string diag = page.title + "|" + page.museName +
+                               "|" + page.museNameSource;
+            if (diag != lastNameDiagLog) {
+                lastNameDiagLog = diag;
+                logPrintf("[muse-voice][adapter:browser] name "
+                          "check: title='%.80s' -> %s\n",
+                          page.title.c_str(),
+                          page.museName.empty()
+                              ? "no name detected"
+                              : ("name='" + page.museName +
+                                 "' via " + page.museNameSource)
+                                    .c_str());
+                std::fflush(stdout);
+            }
         }
         if (!page.museName.empty() &&
             page.museName != st.museName) {
@@ -3317,7 +3431,9 @@ void BrowserAdapter::workerMain() {
                 std::chrono::seconds(
                     browserPollIntervalSeconds(cfg_, st.loginLikely))) {
             lastPoll = now;
-            runAction("state");
+            runAction(avatarRescanPending ? "state-rescan"
+                                          : "state");
+            avatarRescanPending = false;
         }
 
         // a24: avatar fetch, once a candidate is known and the

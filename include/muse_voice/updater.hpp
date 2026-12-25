@@ -128,13 +128,39 @@ bool extractZipToStaging(const std::string& zipPath,
 // the updates/ staging area are never touched.
 // Files that cannot be overwritten in place (the running exe and
 // loaded DLLs on Windows) are renamed to "<name>.update-old" first
-// and left behind as a manual rollback. On failure, already
+// (a49: cleaned up when the new version starts, see
+// cleanupUpdateArtifacts). On failure, already
 // replaced files are restored from their backups when possible.
 bool applyStagedUpdate(const std::string& installDir,
                        const std::string& stagedRoot, std::string& error);
 
 // Launches the (new) executable detached, so this process can exit.
 bool relaunchExecutable(const std::string& exePath, std::string& error);
+
+// a49: delete update leftovers once an update has clearly
+// completed, i.e. at startup of the (new) version. Before
+// a49 nothing ever removed them: every in-app update left
+// its downloaded zip and staged tree under updates/, plus
+// a "<name>.update-old" rollback copy of every replaced
+// in-use file, forever. Only artifacts this app itself
+// creates, by known naming pattern, are touched:
+//   - "<anything>.update-old" / ".update-old2"..".update-old9"
+//     and "<anything>.update-new" regular files anywhere
+//     under installDir (except inside updates/ itself);
+//   - under updates/: downloaded zips and staged trees
+//     whose version is <= currentVersion (already applied
+//     or superseded), and the updates/ folder itself when
+//     it ends up empty.
+// A staged update NEWER than the running version is a
+// pending apply, not a leftover, and is kept, as is
+// anything whose name does not match a known pattern.
+// Symlinks are never followed or deleted. Returns the
+// number of paths removed; removedOut (when given) lists
+// them relative to installDir, for the log.
+int cleanupUpdateArtifacts(const std::string& installDir,
+                           const std::string& currentVersion,
+                           std::vector<std::string>* removedOut =
+                               nullptr);
 
 // ---- manager ---------------------------------------------------------
 enum class UpdateState {

@@ -206,11 +206,7 @@ bool embeddedNavTimedOut(double startedSeconds, double nowSeconds,
 }
 
 bool embeddedPageLooksUsable(const BrowserPageState& page) {
-    if (!page.pageError.empty()) return false;
-    return page.loginLikely || page.inCall ||
-           !page.startLabel.empty() || !page.endLabel.empty() ||
-           !page.muteLabel.empty() || !page.unmuteLabel.empty() ||
-           !page.buttons.empty();
+    return browserPageLooksUsable(page);
 }
 
 int embeddedAutoReloadMaxAttempts() { return 3; }

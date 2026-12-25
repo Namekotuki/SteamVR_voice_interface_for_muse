@@ -31,6 +31,18 @@ if ! [[ "$VERSION" =~ ^a[0-9]+$ ]]; then
 fi
 echo "Packaging SteamVR Voice Interface for Muse $VERSION"
 
+# MinGW cross tools (compiler + windres for the a49 app
+# icon resource) may live in the workspace cache toolchain
+# instead of on PATH.
+if ! command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
+  for d in "$HOME"/workspace/.cache/llvm-mingw-*/bin; do
+    if [ -x "$d/x86_64-w64-mingw32-windres" ]; then
+      PATH="$d:$PATH"
+      break
+    fi
+  done
+fi
+
 OPENVR_DIR="${MUSE_VOICE_OPENVR_DIR:-$HOME/workspace/.cache/openvr-master}"
 if [ ! -d "$OPENVR_DIR/headers" ]; then
   echo "OpenVR SDK not found at $OPENVR_DIR (set MUSE_VOICE_OPENVR_DIR)" >&2

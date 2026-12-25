@@ -378,13 +378,24 @@ CallAction callGateAction(const CallGate& gate, bool inCall,
                           bool loginLikely);
 
 // Builds the in-page JS for one action ("start" | "end" | "mute" |
-// "unmute" | "state"). The script returns a JSON string describing
-// the page state after the action. Exposed for unit tests.
+// "unmute" | "state" | "state-rescan"). The script returns a JSON
+// string describing the page state after the action.
+// "state-rescan" is "state" with the avatar-scan cache dropped
+// first (a49, see browserPageLooksUsable). Exposed for tests.
 std::string buildBrowserActionJs(const std::string& action,
                                  const BrowserConfig& cfg);
 // Parses the JSON string the probe script returns.
 bool parseBrowserPageState(const std::string& json,
                            BrowserPageState& out);
+// True when a page reading actually looks like the app (call
+// controls / buttons present, no page error), as opposed to a
+// loading or error page. a44 embedded auto-reload keyed on
+// this; a49 both adapters also use the not-usable -> usable
+// edge to drop the avatar-scan cache and rescan immediately:
+// the avatar element often exists only on the first screen,
+// and a miss cached during loading (imgs=0) otherwise blocks
+// the scan for 5 s, by which time that screen is gone.
+bool browserPageLooksUsable(const BrowserPageState& page);
 // a24: builds the in-page JS that loads the avatar image URL
 // and renders it (center-cropped, 128x128) to raw RGBA,
 // returned as a JSON string for parseAvatarFetchResult. Doing
