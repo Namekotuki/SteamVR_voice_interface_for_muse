@@ -1,5 +1,7 @@
 # SteamVR Voice Interface for Muse（ベータ版 b6）
 
+日本語 | [English README](README.en.md)
+
 SteamVRの中でMuseと音声会話するためのオーバーレイアプリです。
 手首に追従するパネルとコントローラーボタン（プッシュトゥトーク等）から、
 Web版Museの音声会話を操作します。公式リポジトリ:

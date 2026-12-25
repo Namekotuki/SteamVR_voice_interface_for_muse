@@ -82,7 +82,7 @@ mkdir -p "$STAGE/docs"
 cp docs/embedded-browser.md docs/github-update.md "$STAGE/docs/"
 # assets/ includes the SteamVR manifests and input bindings.
 cp -r assets "$STAGE/"
-cp "$BASE.cfg.example" README.md CHANGELOG.md VERSION LICENSE-noto.txt "$STAGE/"
+cp "$BASE.cfg.example" README.md README.en.md CHANGELOG.md VERSION LICENSE-noto.txt "$STAGE/"
 # OpenVR license, if present in the SDK checkout
 for lic in "$OPENVR_DIR/LICENSE" "$OPENVR_DIR/LICENSE.txt"; do
   [ -f "$lic" ] && cp "$lic" "$STAGE/LICENSE-openvr.txt" && break
