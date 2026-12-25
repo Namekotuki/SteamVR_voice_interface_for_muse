@@ -560,14 +560,30 @@ tar.gzをダウンロードして展開し、中身を好きな
 
 ### アンインストール
 
-- アプリのフォルダ `~/steamvr-voice-interface-for-muse`
-  を削除する
-- デスクトップエントリ
-  `~/.local/share/applications/steamvr-voice-interface-for-muse.desktop`
-  を削除する
-- 設定とログインも消したい場合は
-  `~/.local/share/steamvr-voice-interface-for-muse/`
-  も削除する
+現在のバージョン（b10）では、フォルダを削除する
+方法でアンインストールします。まずアプリを終了
+してから、デスクトップモードのKonsoleで次の
+コマンドを実行してください。
+
+```bash
+rm -rf ~/steamvr-voice-interface-for-muse ~/.local/share/applications/steamvr-voice-interface-for-muse.desktop
+```
+
+設定とログイン（ブラウザープロファイル）も
+消したい場合は、次も実行してください。消すと
+再インストール時にログインのやり直しが必要です。
+
+```bash
+rm -rf ~/.local/share/steamvr-voice-interface-for-muse
+```
+
+なお、SteamVRダッシュボードのプログラム起動
+一覧への登録はSteamVR側に保存されているため、
+フォルダを削除しても登録自体は消えません。
+SteamVRを再起動すると一覧から消えることが
+ありますが、保証はありません。登録の解除も
+含めて1コマンドでアンインストールできる仕組みは、
+今後のバージョンで対応予定です。
 
 ### 既知の制限（単体版）
 

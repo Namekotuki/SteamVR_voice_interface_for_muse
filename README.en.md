@@ -563,11 +563,29 @@ Logs are written to `muse-voice.log` in the app folder.
 
 ### Uninstall
 
-- Delete the app folder `~/steamvr-voice-interface-for-muse`
-- Delete the desktop entry
-  `~/.local/share/applications/steamvr-voice-interface-for-muse.desktop`
-- To also remove settings and login, delete
-  `~/.local/share/steamvr-voice-interface-for-muse/` as well
+With the current version (b10), uninstalling means
+deleting the folders. Quit the app first, then run
+this command in Konsole in desktop mode:
+
+```bash
+rm -rf ~/steamvr-voice-interface-for-muse ~/.local/share/applications/steamvr-voice-interface-for-muse.desktop
+```
+
+To also remove your settings and login (browser
+profile), run this as well. Note that you will need
+to log in again if you reinstall:
+
+```bash
+rm -rf ~/.local/share/steamvr-voice-interface-for-muse
+```
+
+Note that the registration in the SteamVR dashboard's
+program launch list is stored on SteamVR's side, so
+deleting the folders does not remove the registration
+itself. It may disappear from the list after restarting
+SteamVR, but that is not guaranteed. A one-command
+uninstall that also removes the registration is planned
+for a future version.
 
 ### Known limitations (standalone build)
 
