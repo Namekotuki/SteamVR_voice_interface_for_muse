@@ -1416,6 +1416,24 @@ static void testBrowserAdapter() {
     CHECK(browserReconnectDelaySeconds(3) == 15);
     CHECK(browserReconnectDelaySeconds(4) == 30);
     CHECK(browserReconnectDelaySeconds(99) == 30);
+    // External-browser page-error auto-reload + CDP-stuck
+    // restart escalation (standalone timeout report: the
+    // timeout display never returned to reconnecting).
+    CHECK(browserPageAutoReloadMaxAttempts() == 3);
+    CHECK(browserPageAutoReloadDelaySeconds(0) == 5.0);
+    CHECK(browserPageAutoReloadDelaySeconds(1) == 10.0);
+    CHECK(browserPageAutoReloadDelaySeconds(2) == 20.0);
+    CHECK(browserPageAutoReloadDelaySeconds(99) == 20.0);
+    CHECK(browserPageAutoReloadAllowed(0, false, false));
+    CHECK(browserPageAutoReloadAllowed(2, false, false));
+    CHECK(!browserPageAutoReloadAllowed(3, false, false));
+    CHECK(!browserPageAutoReloadAllowed(0, true, false));
+    CHECK(!browserPageAutoReloadAllowed(0, false, true));
+    CHECK(!browserCdpStuckRestartDue(4, 60, 0));
+    CHECK(!browserCdpStuckRestartDue(5, 24, 0));
+    CHECK(browserCdpStuckRestartDue(5, 25, 0));
+    CHECK(browserCdpStuckRestartDue(9, 90, 1));
+    CHECK(!browserCdpStuckRestartDue(9, 90, 2));
     BrowserConfig rcfg;
     CHECK(browserShouldRelaunch(rcfg, false, 0, 0));
     CHECK(!browserShouldRelaunch(rcfg, false, 1, 5));   // cooldown
@@ -1740,6 +1758,10 @@ static void testBrowserAdapter() {
         // detector and only flags control-less pages.
         CHECK(muteJs.find("function pageError") !=
               std::string::npos);
+        // Chromium's English ERR_TIMED_OUT page says "took
+        // too long to respond", with no "timeout" word.
+        CHECK(muteJs.find("took too long to respond") !=
+              std::string::npos);
         BrowserPageState pe;
         CHECK(parseBrowserPageState(
             "{\"ok\":true,\"detail\":\"state\","
@@ -1869,6 +1891,30 @@ static void testLogFile() {
     CHECK(second.find("テスト") == std::string::npos);
     std::remove(path);
     std::remove("muse_voice_test.prev.log");
+    // appendLogLine (refused duplicate launch): appends to
+    // the existing muse-voice.log without rotating or
+    // truncating the running copy's log.
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(
+            "muse_voice_test_logdir", ec);
+        const char* logPath =
+            "muse_voice_test_logdir/muse-voice.log";
+        {
+            std::ofstream out(logPath, std::ios::binary);
+            out << "existing line\n";
+        }
+        CHECK(appendLogLine("muse_voice_test_logdir",
+                            "[muse-voice] refused\n"));
+        std::string appended = readAll(logPath);
+        CHECK(appended.find("existing line") !=
+              std::string::npos);
+        CHECK(appended.find("refused") != std::string::npos);
+        CHECK(!std::filesystem::exists(
+            "muse_voice_test_logdir/muse-voice.prev.log"));
+        std::filesystem::remove_all("muse_voice_test_logdir",
+                                    ec);
+    }
 }
 
 static void testBrowserLaunch() {
@@ -1899,6 +1945,40 @@ static void testBrowserLaunch() {
     CHECK(normalizeBrowserKind("edge", false) == "auto");
     CHECK(normalizeBrowserKind("chrome", true) == "chrome");
     CHECK(normalizeBrowserKind("edge", true) == "edge");
+    // Dedicated-profile matching for update-restart browser
+    // termination: exact --user-data-dir only, never a
+    // substring or another profile (the user's own browser
+    // must not be killed).
+    {
+        std::string prof = "/home/u/.local/share/app/"
+                           "browser-profile-chromium";
+        std::string cmd = "/app/chromium/chrome";
+        cmd.push_back('\0');
+        cmd += "--type=renderer";
+        cmd.push_back('\0');
+        cmd += "--user-data-dir=" + prof;
+        cmd.push_back('\0');
+        cmd += "--remote-debugging-port=9335";
+        cmd.push_back('\0');
+        CHECK(cmdlineUsesProfile(cmd, prof));
+        std::string twoArg = "chrome";
+        twoArg.push_back('\0');
+        twoArg += "--user-data-dir";
+        twoArg.push_back('\0');
+        twoArg += prof;
+        twoArg.push_back('\0');
+        CHECK(cmdlineUsesProfile(twoArg, prof));
+        CHECK(!cmdlineUsesProfile(cmd, prof + "-recovery"));
+        CHECK(!cmdlineUsesProfile(
+            cmd, "/home/u/.local/share/app/browser-profile"));
+        std::string other = "chrome";
+        other.push_back('\0');
+        other += "--user-data-dir=/home/u/.config/chromium";
+        other.push_back('\0');
+        CHECK(!cmdlineUsesProfile(other, prof));
+        CHECK(!cmdlineUsesProfile(cmd, ""));
+        CHECK(!cmdlineUsesProfile("", prof));
+    }
     CHECK(normalizeBrowserKind("custom", false) == "custom");
     CHECK(normalizeBrowserKind("Firefox", true) == "auto");
     CHECK(normalizeBrowserKind("nonsense", true) == "auto");
@@ -5201,9 +5281,13 @@ static void testB3() {
     // 5) Preview rule (b4): only the SteamVR dashboard
     // counts; the desktop Chat Log tab never does, so
     // closing the dashboard always returns to normal.
-    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, true));
-    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false));
-    CHECK(!chatTabPreviewShown(SettingsTab::Call, true));
+    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, true, true));
+    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false, true));
+    // Dashboard closed / another tab showing: no preview,
+    // even with the Chat Log tab still selected (b14 report).
+    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, true, false));
+    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false, false));
+    CHECK(!chatTabPreviewShown(SettingsTab::Call, true, true));
 }
 
 
@@ -6107,6 +6191,16 @@ static void testB5() {
               chatLagTimeConstantSeconds(50));
         CHECK(chatLagTimeConstantSeconds(50) >
               chatLagTimeConstantSeconds(100));
+        // Frame pacing / pose prediction: one display frame,
+        // 90 Hz fallback for unknown rates, capped at 120 Hz.
+        CHECK(std::fabs(chatLagFramePeriodSeconds(72.0) -
+                        1.0 / 72.0) < 1e-9);
+        CHECK(std::fabs(chatLagFramePeriodSeconds(0.0) -
+                        1.0 / 90.0) < 1e-9);
+        CHECK(std::fabs(chatLagFramePeriodSeconds(144.0) -
+                        1.0 / 120.0) < 1e-9);
+        CHECK(chatLagPosePredictionSeconds(90.0) ==
+              chatLagFramePeriodSeconds(90.0));
         LaggedTransform off;
         off.snap(origin);
         CHECK(off.update(target, 0.016, 50, false)

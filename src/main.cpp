@@ -27,6 +27,7 @@
 #include "muse_voice/log.hpp"
 #include "muse_voice/branding.hpp"
 #include "muse_voice/browser_adapter.hpp"
+#include "muse_voice/browser_launch.hpp"
 #include "muse_voice/chat_log.hpp"
 #include "muse_voice/color_space.hpp"
 #include "muse_voice/embedded_adapter.hpp"
@@ -141,7 +142,8 @@ struct App {
     }
     bool chatTabPreviewActive() const {
         return chatTabPreviewShown(settingsTab,
-                                   diag.dashboardVisible);
+                                   diag.dashboardVisible,
+                                   diag.dashboardTabVisible);
     }
     bool chatPreviewActive(double now) const {
         return chatPlacement.grabbing() ||
@@ -919,12 +921,16 @@ Transform fromVr(const vr::HmdMatrix34_t& in) {
     return transformFromMat34(m);
 }
 // Absolute (standing universe) pose of a tracked device, if valid.
-bool devicePose(vr::TrackedDeviceIndex_t idx, Transform& out) {
+// predictedSecondsFromNow > 0 asks SteamVR for the pose as it
+// will be that far in the future (used by delayed follow, whose
+// absolute transform is only composited on the next frame).
+bool devicePose(vr::TrackedDeviceIndex_t idx, Transform& out,
+                float predictedSecondsFromNow = 0.0f) {
     if (idx == vr::k_unTrackedDeviceIndexInvalid) return false;
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
     vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(
-        vr::TrackingUniverseStanding, 0.0f, poses,
-        vr::k_unMaxTrackedDeviceCount);
+        vr::TrackingUniverseStanding, predictedSecondsFromNow,
+        poses, vr::k_unMaxTrackedDeviceCount);
     if (!poses[idx].bDeviceIsConnected || !poses[idx].bPoseIsValid)
         return false;
     out = fromVr(poses[idx].mDeviceToAbsoluteTracking);
@@ -1718,6 +1724,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         char nowName[256] = "";
         char nowSource[256] = "";
         char nowLaunchType[256] = "";
+        char nowImagePath[1024] = "";
         readProp(vr::VRApplicationProperty_BinaryPath_String,
                  nowBinary, sizeof(nowBinary));
         readProp(vr::VRApplicationProperty_WorkingDirectory_String,
@@ -1728,6 +1735,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                  sizeof(nowSource));
         readProp(vr::VRApplicationProperty_LaunchType_String,
                  nowLaunchType, sizeof(nowLaunchType));
+        // Dashboard/library tile artwork: log what SteamVR
+        // stored for image_path so a blank tile can be told
+        // apart from a dashboard-side rendering problem
+        // (e.g. streamed/headset-side dashboards that never
+        // fetch external-app artwork).
+        readProp(vr::VRApplicationProperty_ImagePath_String,
+                 nowImagePath, sizeof(nowImagePath));
         vr::EVRApplicationError berr = vr::VRApplicationError_None;
         bool isDashboard = vr::VRApplications()
                                ->GetApplicationPropertyBool(
@@ -1748,7 +1762,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     "identify=%d name=%s source=%s launchType=%s "
                     "dashboardOverlay=%d hidden=%d internal=%d "
                     "actionManifest=%s (err=%d) "
-                    "binary=%s workDir=%s autoLaunch=%d\n",
+                    "binary=%s workDir=%s imagePath=%s "
+                    "autoLaunch=%d\n",
                     steamVrAppKey(), installed ? 1 : 0, (int)ie,
                     nowName[0] ? nowName : "(none)",
                     nowSource[0] ? nowSource : "(none)",
@@ -1758,6 +1773,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     prop[0] ? prop : "(none)", (int)perr,
                     nowBinary[0] ? nowBinary : "(none)",
                     nowWorkDir[0] ? nowWorkDir : "(none)",
+                    nowImagePath[0] ? nowImagePath : "(none)",
                     vr::VRApplications()
                             ->GetApplicationAutoLaunch(
                                 steamVrAppKey())
@@ -2275,9 +2291,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                        DashboardPanel::kThumbSize * 4);
             DashboardPanel::renderThumbnail(thumb.data(),
                                             app.museAvatar());
-            uploadRawLinear(dashThumb, thumb.data(),
-                            DashboardPanel::kThumbSize,
-                            DashboardPanel::kThumbSize);
+            auto thumbErr = uploadRawLinear(
+                dashThumb, thumb.data(),
+                DashboardPanel::kThumbSize,
+                DashboardPanel::kThumbSize);
+            if (thumbErr != vr::VROverlayError_None)
+                logPrintf("[muse-voice] WARNING: dashboard "
+                          "tab icon upload failed (%d)\n",
+                          (int)thumbErr);
             {
                 DashboardView v = app.dashboardView();
                 if (!hoverHighlightEnabled(useDashGpuTexture))
@@ -2393,6 +2414,10 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // hand whose ray currently aims at the chat strip
     // (either hand; see the laser block).
     LaggedTransform chatLag;
+    // HMD refresh rate, refreshed in the 1 s device check;
+    // paces the loop and the pose prediction while delayed
+    // follow is driving the strip (see placement.hpp).
+    double displayHz = 0.0;
     vr::TrackedDeviceIndex_t laserDevice =
         vr::k_unTrackedDeviceIndexInvalid;
     vr::TrackedDeviceIndex_t chatLaserDevice =
@@ -2581,13 +2606,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // easing after the target while delayed follow is on
     // (separated only; docked stays rigid with the panel,
     // grabbing stays rigid with the hand).
-    auto targetChatTransform = [&]() {
+    auto targetChatTransform = [&](float predictedSeconds = 0.0f) {
         if (app.cfg.chatLogDocked)
             return currentPanelTransform() * chatLocalOffset();
         if (app.chatPlacement.grabbing())
             return app.chatPlacement.grabTransform();
         Transform pose;
-        if (devicePose(chatDevice, pose)) {
+        if (devicePose(chatDevice, pose, predictedSeconds)) {
             lastChatPose = pose;
             haveChatPose = true;
             return pose * separatedChatOffsetApplied();
@@ -3035,6 +3060,21 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 // copied over the install directory.
                 std::string error;
                 if (app.updater.pressButton(error)) {
+                    // Close the dedicated-profile browser
+                    // before relaunching: left alive it
+                    // outlives this process (detached on
+                    // purpose for normal quits) and, before
+                    // the lock fd got O_CLOEXEC, kept the
+                    // single-instance lock so the new version
+                    // could not start at all (b14 report).
+                    // Exact-profile match only; the login
+                    // profile itself is untouched, and the
+                    // new copy launches a fresh browser.
+                    ResolvedBrowser rb =
+                        resolveBrowser(app.cfg.browser);
+                    terminateBrowsersForProfiles(
+                        {rb.profileDir,
+                         browserRecoveryProfileDir(rb)});
                     std::string relaunchError;
                     if (relaunchExecutable(app.exePath, relaunchError))
                         logPrintf("[muse-voice][update] new version "
@@ -3682,6 +3722,21 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // log-only and no longer force a redraw.
             refreshGlobalInput(false);
             {
+                vr::ETrackedPropertyError err;
+                float hz = vr::VRSystem()
+                               ->GetFloatTrackedDeviceProperty(
+                                   vr::k_unTrackedDeviceIndex_Hmd,
+                                   vr::Prop_DisplayFrequency_Float,
+                                   &err);
+                if (err == vr::TrackedProp_Success && hz > 0 &&
+                    hz != displayHz) {
+                    displayHz = hz;
+                    logPrintf("[muse-voice] display frequency: "
+                              "%.1f Hz\n",
+                              displayHz);
+                }
+            }
+            {
                 ControllerKind kindBefore = app.controllerKind;
                 auto li = vr::VRSystem()
                               ->GetTrackedDeviceIndexForControllerRole(
@@ -3793,7 +3848,16 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         // off/docked/grabbing this just tracks the target
         // so re-enabling never glides from a stale pose.
         {
-            Transform target = targetChatTransform();
+            // While easing, sample the follow pose one display
+            // frame ahead: this absolute transform is what the
+            // compositor shows at the next vsync, so an
+            // unpredicted pose is already a frame stale (the
+            // rigid relative placement gets this prediction
+            // from SteamVR for free).
+            Transform target = targetChatTransform(
+                chatLagActive()
+                    ? (float)chatLagPosePredictionSeconds(displayHz)
+                    : 0.0f);
             if (chatLagActive()) {
                 chatLag.update(target, dt,
                                app.cfg.chatLogLagSpeed, true);
@@ -4533,9 +4597,32 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         // visible immediately while adjusting them.
         {
             bool dashVisible = vr::VROverlay()->IsDashboardVisible();
+            // This app's dashboard tab visibility, polled as
+            // well as event-driven below: the chat-log
+            // settings preview must end when the dashboard
+            // closes or another tab takes over, and
+            // IsDashboardVisible alone did not end it on the
+            // standalone (b14 report).
+            bool dashTabVisible =
+                dashOverlay != vr::k_ulOverlayHandleInvalid &&
+                vr::VROverlay()->IsOverlayVisible(dashOverlay);
+            if (dashTabVisible != app.diag.dashboardTabVisible) {
+                app.diag.dashboardTabVisible = dashTabVisible;
+                if (!dashTabVisible) {
+                    app.chatPreviewUntil = -1;
+                    chatForceRedraw = true;
+                }
+            }
             if (dashVisible != app.diag.dashboardVisible) {
                 app.diag.dashboardVisible = dashVisible;
                 app.dashDirty = true;
+                if (!dashVisible) {
+                    // Closing the dashboard ends any
+                    // position-adjustment preview too, not
+                    // just the tab preview.
+                    app.chatPreviewUntil = -1;
+                    chatForceRedraw = true;
+                }
                 // On open, always re-present the current frame
                 // (see SurfacePresentGate): updates are no
                 // longer uploaded while the dashboard is closed,
@@ -4569,8 +4656,21 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     // re-present as the dashboard-open edge above
                     // (covers tab switches within an already-open
                     // dashboard).
+                    app.diag.dashboardTabVisible = true;
                     dashGate.requestForce();
                     app.dashDirty = true;
+                    continue;
+                }
+                if (devent.eventType == vr::VREvent_OverlayHidden ||
+                    devent.eventType ==
+                        vr::VREvent_DashboardDeactivated) {
+                    // Our tab went away (dashboard closed or
+                    // another tab selected): end the chat-log
+                    // settings preview at once instead of
+                    // leaving test bubbles in the real log.
+                    app.diag.dashboardTabVisible = false;
+                    app.chatPreviewUntil = -1;
+                    chatForceRedraw = true;
                     continue;
                 }
                 if (devent.eventType == vr::VREvent_Quit) {
@@ -4824,9 +4924,15 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         DashboardPanel::kThumbSize * 4);
                     DashboardPanel::renderThumbnail(thumb.data(),
                                                     avatar);
-                    uploadRawLinear(dashThumb, thumb.data(),
-                                    DashboardPanel::kThumbSize,
-                                    DashboardPanel::kThumbSize);
+                    auto thumbErr = uploadRawLinear(
+                        dashThumb, thumb.data(),
+                        DashboardPanel::kThumbSize,
+                        DashboardPanel::kThumbSize);
+                    if (thumbErr != vr::VROverlayError_None)
+                        logPrintf("[muse-voice] WARNING: "
+                                  "dashboard tab icon upload "
+                                  "failed (%d)\n",
+                                  (int)thumbErr);
                     logPrintf("[muse-voice] dashboard tab icon: "
                                 "%s\n",
                                 avatar ? "connected Muse avatar"
@@ -4986,8 +5092,46 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         // would quantize uploads to ~45 fps). The popup is
         // up for seconds at a time, so the extra loop rate
         // is brief; idle behaviour is unchanged.
-        std::this_thread::sleep_for(std::chrono::milliseconds(
-            chatShown && app.chatPanel.animating() ? 5 : 11));
+        //
+        // Delayed follow instead paces to the display: the
+        // old fixed 11 ms sleep came *after* the loop work,
+        // so the absolute transform was only refreshed every
+        // work+11 ms (easily 15-20 ms on the standalone,
+        // where rendering/browser polling share the loop) at
+        // a phase unrelated to vsync. The strip therefore
+        // stepped unevenly while the head moved. Sleep until
+        // the next vsync so each display frame gets exactly
+        // one fresh transform; if this iteration already
+        // overran a frame, do not sleep at all (waiting for
+        // the following vsync would halve the rate). Without
+        // vsync info, fall back to deadline pacing at the
+        // display period measured from the loop top.
+        if (chatShown && chatLagActive()) {
+            double period = chatLagFramePeriodSeconds(displayHz);
+            double elapsed =
+                std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - lastFrame)
+                    .count();
+            float sinceVsync = 0.0f;
+            uint64_t frameCounter = 0;
+            if (elapsed < period &&
+                vr::VRSystem()->GetTimeSinceLastVsync(
+                    &sinceVsync, &frameCounter)) {
+                double phase = std::fmod((double)sinceVsync,
+                                         period);
+                double wait = period - phase;
+                if (wait > 0.0 && wait <= period)
+                    std::this_thread::sleep_for(
+                        std::chrono::duration<double>(wait));
+            } else if (elapsed < period) {
+                std::this_thread::sleep_until(
+                    lastFrame +
+                    std::chrono::duration<double>(period));
+            }
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(
+                chatShown && app.chatPanel.animating() ? 5 : 11));
+        }
     }
 }
 #endif  // MUSE_VOICE_HAVE_OPENVR
@@ -5075,7 +5219,23 @@ bool acquireSingleInstanceLock(std::string& note, int attempts = 20) {
     fs::create_directories(base, ec);
     std::string path =
         (fs::path(base) / (std::string(appBaseName()) + ".lock")).string();
+    // O_CLOEXEC is essential: without it every child this
+    // process execs inherits the lock fd -- the detached
+    // Chromium (which outlives the app on purpose) and,
+    // worst, the updater's relaunched new copy, which then
+    // blocks on a lock held by its own inherited fd and
+    // exits without ever starting (the b14 standalone
+    // "updated but will not launch" report: the surviving
+    // Chromium kept the lock, so even manual launches were
+    // refused). flock is released only when every fd
+    // referring to the locked open file description is
+    // closed, so one inheriting child is enough.
+#ifdef O_CLOEXEC
+    lockFd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC,
+                    0644);
+#else
     lockFd = ::open(path.c_str(), O_CREAT | O_RDWR, 0644);
+#endif
     if (lockFd < 0) {
         note = "could not open " + path;
         return true;
@@ -5399,19 +5559,30 @@ int main(int argc, char** argv) {
     // acquireSingleInstanceLock). Taken before the log file is
     // rotated/opened and before any adapter/browser starts, so a
     // duplicate launch touches nothing the running copy owns.
+    std::string exePath = currentExePath(argv[0]);
+    std::string exeDir = fs::path(exePath).parent_path().string();
+    if (exeDir.empty()) exeDir = ".";
     std::string instanceLockNote;
     if (!browserTest && !checkUpdate &&
         !acquireSingleInstanceLock(instanceLockNote)) {
-        std::fprintf(stderr,
-                     "[muse-voice] another copy is already "
-                     "running; exiting this one.\n");
+        // stderr is invisible for a dashboard launch, and the
+        // log file is not opened yet (by design, above), so
+        // without this a refused launch left no trace at all
+        // -- the b14 standalone report had a b13 log and no
+        // sign the new copy had ever been started. Append
+        // (never rotate) one line so the reason is in the
+        // file a bug report attaches.
+        std::string line =
+            "[muse-voice] " +
+            std::string(MUSE_VOICE_VERSION_LABEL) +
+            ": another copy is already running "
+            "(single-instance lock held); exiting this one.\n";
+        std::fprintf(stderr, "%s", line.c_str());
+        appendLogLine(exeDir, line);
         return 0;
     }
     App app;
     std::string error;
-    std::string exePath = currentExePath(argv[0]);
-    std::string exeDir = fs::path(exePath).parent_path().string();
-    if (exeDir.empty()) exeDir = ".";
     // a34/a47: log to muse-voice.log next to the exe
     // (UTF-8) only -- no console window. On-device reports
     // attach the file. The previous run is kept as

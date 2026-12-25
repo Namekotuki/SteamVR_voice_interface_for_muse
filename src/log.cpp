@@ -206,6 +206,33 @@ void closeLogFile() {
     g_bytes = 0;
 }
 
+bool appendLogLine(const std::string& exeDir,
+                   const std::string& line) {
+    // Deliberately not initLogFile(): that rotates the
+    // previous run's file away, which a refused duplicate
+    // launch must not do to the running copy's log. Append
+    // mode + one short line; the running copy flushes after
+    // every line, so interleaving risk is negligible.
+    auto appendTo = [&line](const std::string& path) {
+#ifdef _WIN32
+        std::FILE* f = _wfopen(widenUtf8(path).c_str(), L"ab");
+#else
+        std::FILE* f = std::fopen(path.c_str(), "ab");
+#endif
+        if (!f) return false;
+        bool ok = std::fwrite(line.data(), 1, line.size(), f) ==
+                  line.size();
+        std::fclose(f);
+        return ok;
+    };
+    std::string dir = exeDir.empty() ? "." : exeDir;
+    if (appendTo(joinPath(dir, "muse-voice.log"))) return true;
+    std::string fallback = fallbackLogDir();
+    if (!fallback.empty() && makeDirs(fallback))
+        return appendTo(joinPath(fallback, "muse-voice.log"));
+    return false;
+}
+
 void setLogToStdout(bool enabled) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_stdout = enabled;

@@ -179,7 +179,7 @@ stage_common() {
   # Sanity: required notices/docs present, build-time icon absent.
   local f
   for f in LICENSE THIRD-PARTY-NOTICES.md docs/development.md \
-           docs/images assets/app-icon.png; do
+           docs/images assets/app-icon.png assets/app-header.png; do
     if [ ! -e "$stage/$f" ]; then
       echo "ERROR: staged package is missing $f ($stage)" >&2
       exit 1

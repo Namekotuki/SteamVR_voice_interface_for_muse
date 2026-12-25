@@ -2,9 +2,12 @@
 #include "muse_voice/log.hpp"
 #include "muse_voice/naming.hpp"
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <thread>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -527,6 +530,86 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
         _exit(127);
     }
     return true;
+#endif
+}
+
+
+bool cmdlineUsesProfile(const std::string& cmdline,
+                        const std::string& profileDir) {
+    if (profileDir.empty()) return false;
+    const std::string flag = "--user-data-dir=" + profileDir;
+    size_t pos = 0;
+    bool prevWasFlag = false;
+    while (pos < cmdline.size()) {
+        size_t nul = cmdline.find('\0', pos);
+        if (nul == std::string::npos) nul = cmdline.size();
+        std::string arg = cmdline.substr(pos, nul - pos);
+        if (arg == flag) return true;
+        if (prevWasFlag && arg == profileDir) return true;
+        prevWasFlag = arg == "--user-data-dir";
+        pos = nul + 1;
+    }
+    return false;
+}
+
+int terminateBrowsersForProfiles(
+    const std::vector<std::string>& profileDirs) {
+#ifdef _WIN32
+    (void)profileDirs;
+    return 0;
+#else
+    auto scan = [&profileDirs]() {
+        std::vector<pid_t> pids;
+        std::error_code ec;
+        for (const auto& entry :
+             fs::directory_iterator("/proc", ec)) {
+            std::string name =
+                entry.path().filename().string();
+            if (name.empty() ||
+                name.find_first_not_of("0123456789") !=
+                    std::string::npos)
+                continue;
+            pid_t pid = (pid_t)std::atoi(name.c_str());
+            if (pid <= 1 || pid == ::getpid()) continue;
+            std::ifstream in(entry.path() / "cmdline",
+                             std::ios::binary);
+            if (!in) continue;
+            std::string cmdline(
+                (std::istreambuf_iterator<char>(in)),
+                std::istreambuf_iterator<char>());
+            for (const std::string& dir : profileDirs) {
+                if (cmdlineUsesProfile(cmdline, dir)) {
+                    pids.push_back(pid);
+                    break;
+                }
+            }
+        }
+        return pids;
+    };
+    std::vector<pid_t> pids = scan();
+    if (pids.empty()) return 0;
+    logPrintf("[muse-voice][adapter:browser] terminating %d "
+              "browser process(es) on the dedicated profile "
+              "before update restart\n",
+              (int)pids.size());
+    std::fflush(stdout);
+    for (pid_t pid : pids) ::kill(pid, SIGTERM);
+    // Chromium flushes the profile (login state) on SIGTERM;
+    // give it a few seconds before escalating.
+    for (int i = 0; i < 30 && !scan().empty(); ++i)
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(100));
+    std::vector<pid_t> stubborn = scan();
+    for (pid_t pid : stubborn) ::kill(pid, SIGKILL);
+    for (int i = 0; i < 10 && !scan().empty(); ++i)
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(100));
+    logPrintf("[muse-voice][adapter:browser] dedicated "
+              "browser terminated (%d process(es), %d needed "
+              "SIGKILL)\n",
+              (int)pids.size(), (int)stubborn.size());
+    std::fflush(stdout);
+    return (int)pids.size();
 #endif
 }
 

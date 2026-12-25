@@ -1268,7 +1268,7 @@ function pageError(start,end,mute,unmute){
     if(document.body&&document.body.textContent)
       body=document.body.textContent.slice(0,3000).toLowerCase();
     var hay=title+'\n'+body;
-    if(/timed out|timeout|タイムアウト/.test(hay))
+    if(/timed out|timeout|took too long to respond|err_timed_out|err_connection_timed_out|タイムアウト|応答に時間がかかりすぎ/.test(hay))
       return 'timed-out';
     if(/\b503\b|service unavailable|bad gateway|\b502\b|\b504\b/.test(hay))
       return 'http-error';
@@ -2033,6 +2033,32 @@ CallAction callGateAction(const CallGate& gate, bool inCall,
     if (gate.attempts >= 6) return CallAction::None;
     return gate.desiredInCall ? CallAction::ClickStart
                               : CallAction::ClickEnd;
+}
+
+int browserPageAutoReloadMaxAttempts() { return 3; }
+
+double browserPageAutoReloadDelaySeconds(int attemptsAlready) {
+    // Same shape as the embedded adapter: 5 s first (a page
+    // that recovers on its own cancels by looking usable),
+    // then back off so a down server is not hammered.
+    static const double kDelays[] = {5.0, 10.0, 20.0};
+    int idx = std::clamp(attemptsAlready, 0, 2);
+    return kDelays[idx];
+}
+
+bool browserPageAutoReloadAllowed(int attemptsAlready, bool inCall,
+                                  bool loginLikely) {
+    return !inCall && !loginLikely &&
+           attemptsAlready < browserPageAutoReloadMaxAttempts();
+}
+
+bool browserCdpStuckRestartDue(int consecutiveStuckFailures,
+                               int secondsSinceFirstStuck,
+                               int restartAttempts) {
+    // ~30 s of CDP timeouts across several retries is no
+    // longer a slow start; two restarts bound the loop.
+    return consecutiveStuckFailures >= 5 &&
+           secondsSinceFirstStuck >= 25 && restartAttempts < 2;
 }
 
 int browserReconnectDelaySeconds(int consecutiveFailures) {
@@ -3086,6 +3112,27 @@ void BrowserAdapter::workerMain() {
     int avatarSameVerifyCount = 0;
     auto lastAvatarFetchOk = std::chrono::steady_clock::now() -
                              std::chrono::seconds(3600);
+    // Page-error auto-reload (external counterpart of the
+    // embedded a44 policy) and CDP-stuck restart escalation.
+    // The dashboard showed the timeout error forever on the
+    // standalone: the CDP socket reconnect loop retried, but
+    // a listening-yet-unresponsive CDP endpoint suppressed
+    // relaunch (a12) with no escalation, and a Chromium
+    // error page was never re-navigated at all.
+    int pageReloadAttempts = 0;
+    bool pageReloadPending = false;
+    bool pageReloadGaveUpLogged = false;
+    std::string pageReloadReason;
+    auto nextPageReloadAt = std::chrono::steady_clock::now();
+    int cdpStuckFailures = 0;
+    int cdpStuckRestartAttempts = 0;
+    auto cdpStuckSince = std::chrono::steady_clock::now();
+    auto resetPageReload = [&]() {
+        pageReloadAttempts = 0;
+        pageReloadPending = false;
+        pageReloadGaveUpLogged = false;
+        pageReloadReason.clear();
+    };
 
     auto applyPageState = [&](const BrowserPageState& page,
                               const std::string& detail) {
@@ -3103,6 +3150,48 @@ void BrowserAdapter::workerMain() {
                            std::chrono::seconds(10);
             }
             pageWasUsable = usable;
+            if (usable || page.loginLikely || page.inCall) {
+                if (usable &&
+                    (pageReloadAttempts > 0 || pageReloadPending))
+                    logPrintf("[muse-voice][adapter:browser] "
+                              "page recovered after %d auto "
+                              "reload(s)\n",
+                              pageReloadAttempts);
+                if (usable) resetPageReload();
+                else pageReloadPending = false;
+            } else if (!page.pageError.empty() &&
+                       !pageReloadPending) {
+                if (browserPageAutoReloadAllowed(
+                        pageReloadAttempts, page.inCall,
+                        page.loginLikely)) {
+                    double delay = browserPageAutoReloadDelaySeconds(
+                        pageReloadAttempts);
+                    pageReloadPending = true;
+                    pageReloadReason = page.pageError;
+                    nextPageReloadAt =
+                        std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(
+                            (int)(delay * 1000.0));
+                    logPrintf("[muse-voice][adapter:browser] "
+                              "page timed out / unusable "
+                              "detected (%s); auto reload in "
+                              "%ds (attempt %d/%d)\n",
+                              page.pageError.c_str(), (int)delay,
+                              pageReloadAttempts + 1,
+                              browserPageAutoReloadMaxAttempts());
+                    std::fflush(stdout);
+                } else if (!pageReloadGaveUpLogged) {
+                    pageReloadGaveUpLogged = true;
+                    logPrintf("[muse-voice][adapter:browser] "
+                              "page still unusable (%s) after "
+                              "%d auto reloads; giving up "
+                              "(manual reload in the browser "
+                              "tab still works)\n",
+                              page.pageError.c_str(),
+                              pageReloadAttempts);
+                    std::fflush(stdout);
+                }
+            }
         }
         if (page.loginLikely != st.loginLikely) {
             logPrintf("[muse-voice][adapter:browser] %s\n",
@@ -3322,10 +3411,25 @@ void BrowserAdapter::workerMain() {
                             ? "(none)"
                             : page.buttons.c_str()),
                 std::fflush(stdout);
-        st.error.clear();
-        st.detail = usingRecoveryProfile
-                        ? "RECOVERY PROFILE: SIGN IN AGAIN"
-                        : "";
+        if (!page.pageError.empty() && !page.inCall &&
+            !page.loginLikely) {
+            st.error = "PAGE TIMED OUT";
+            st.detail = pageReloadPending
+                            ? "PAGE TIMED OUT: AUTO RELOADING (" +
+                                  std::to_string(
+                                      pageReloadAttempts + 1) +
+                                  "/" +
+                                  std::to_string(
+                                      browserPageAutoReloadMaxAttempts()) +
+                                  ")"
+                            : "PAGE TIMED OUT: RELOAD IN "
+                              "BROWSER TAB";
+        } else {
+            st.error.clear();
+            st.detail = usingRecoveryProfile
+                            ? "RECOVERY PROFILE: SIGN IN AGAIN"
+                            : "";
+        }
         nextRetrySeconds = 0;
         if (!detail.empty())
             logPrintf("[muse-voice][adapter:browser] %s (inCall=%d "
@@ -3575,6 +3679,9 @@ void BrowserAdapter::workerMain() {
                 callStartLaunch = true;
                 launchAttempts = 0;
                 connectFailures = 0;
+                cdpStuckFailures = 0;
+                cdpStuckRestartAttempts = 0;
+                resetPageReload();
                 nextConnectTry = now;
                 logPrintf(
                     "[muse-voice][adapter:browser] call start "
@@ -3605,6 +3712,9 @@ void BrowserAdapter::workerMain() {
             }
             launchAttempts = 0;
             connectFailures = 0;
+            cdpStuckFailures = 0;
+            cdpStuckRestartAttempts = 0;
+            resetPageReload();
             if (cdp.ws.isOpen()) cdp.ws.close();
             st.connected = false;
             st.inCall = false;
@@ -3719,6 +3829,8 @@ void BrowserAdapter::workerMain() {
                 everConnected = true;
                 connectFailures = 0;
                 launchAttempts = 0;
+                cdpStuckFailures = 0;
+                cdpStuckRestartAttempts = 0;
                 st.connected = true;
                 st.error.clear();
                 st.detail =
@@ -3758,6 +3870,65 @@ void BrowserAdapter::workerMain() {
                     error != "PORT CLOSED" && error != "NO PAGE TAB";
                 if (tcpAnsweredButCdpStuck && !manualRelaunch)
                     mayRelaunch = false;
+                // Escalation the a12 wait lacked: CDP that
+                // keeps timing out (the panel/dashboard
+                // timeout display) never recovered, because
+                // every retry hit the same stuck endpoint
+                // and relaunch stayed suppressed. After a
+                // bounded wait, terminate only the dedicated
+                // profile's browser (login profile kept)
+                // and relaunch it; if nothing could be
+                // terminated (Windows no-op / no match),
+                // fall back to the recovery profile once.
+                bool cdpStuckRestart = false;
+                if (tcpAnsweredButCdpStuck) {
+                    if (cdpStuckFailures == 0)
+                        cdpStuckSince = now;
+                    ++cdpStuckFailures;
+                    int stuckSeconds =
+                        (int)std::chrono::duration_cast<
+                            std::chrono::seconds>(now -
+                                                  cdpStuckSince)
+                            .count();
+                    if (cfg_.autoLaunch &&
+                        browserCdpStuckRestartDue(
+                            cdpStuckFailures, stuckSeconds,
+                            cdpStuckRestartAttempts)) {
+                        ++cdpStuckRestartAttempts;
+                        cdpStuckFailures = 0;
+                        int killed =
+                            terminateBrowsersForProfiles(
+                                {target.profileDir});
+                        logPrintf(
+                            "[muse-voice][adapter:browser] "
+                            "CDP stuck (%s) for %ds: "
+                            "terminated %d dedicated-profile "
+                            "browser process(es), restarting "
+                            "(attempt %d/2)\n",
+                            error.c_str(), stuckSeconds, killed,
+                            cdpStuckRestartAttempts);
+                        std::fflush(stdout);
+                        if (killed == 0 &&
+                            !usingRecoveryProfile) {
+                            usingRecoveryProfile = true;
+                            logPrintf(
+                                "[muse-voice][adapter:browser] "
+                                "nothing terminated; switching "
+                                "to recovery profile %s on "
+                                "port %d (sign-in required)\n",
+                                browserRecoveryProfileDir(browser)
+                                    .c_str(),
+                                browserRecoveryDebugPort(browser));
+                            std::fflush(stdout);
+                        }
+                        launchAttempts = 0;
+                        mayRelaunch = true;
+                        cdpStuckRestart = true;
+                    }
+                } else {
+                    cdpStuckFailures = 0;
+                }
+                (void)cdpStuckRestart;
                 // Escalation exception: two launches already
                 // failed to open the port, so waiting out the
                 // full cooldown only delays the recovery-profile
@@ -3870,9 +4041,9 @@ void BrowserAdapter::workerMain() {
                                   " CLOSED: NO DEBUG PORT?";
                 } else if (tcpAnsweredButCdpStuck) {
                     st.detail =
-                        "TCP OK, CDP STUCK P" +
+                        "CDP TIMEOUT P" +
                         std::to_string(target.debugPort) +
-                        ": WAITING (NO NEW TABS)";
+                        ": RETRYING, AUTO RESTART IF STUCK";
                 } else if (error == "NO PAGE TAB") {
                     st.detail =
                         "TAB CLOSED: RELAUNCH = NEW TAB";
@@ -3986,6 +4157,43 @@ void BrowserAdapter::workerMain() {
                         "(stage=%s)\n",
                         avatarStageLabel(avatarNameKnown));
             std::fflush(stdout);
+        }
+
+        // Due page-error auto-reload: re-navigate the same
+        // tab to the Muse URL (login profile untouched).
+        // Never during a call or sign-in; a failed navigate
+        // drops the socket so the reconnect loop takes over.
+        if (pageReloadPending && cdp.ws.isOpen() &&
+            now >= nextPageReloadAt) {
+            pageReloadPending = false;
+            if (st.inCall || st.loginLikely) {
+                logPrintf("[muse-voice][adapter:browser] auto "
+                          "reload cancelled (inCall=%d "
+                          "login=%d)\n",
+                          st.inCall ? 1 : 0,
+                          st.loginLikely ? 1 : 0);
+                std::fflush(stdout);
+            } else {
+                ++pageReloadAttempts;
+                logPrintf("[muse-voice][adapter:browser] auto "
+                          "reload attempt %d/%d (%s)\n",
+                          pageReloadAttempts,
+                          browserPageAutoReloadMaxAttempts(),
+                          pageReloadReason.c_str());
+                std::fflush(stdout);
+                st.error = "PAGE TIMED OUT";
+                st.detail = "PAGE TIMED OUT: AUTO RELOADING";
+                setStatus(st);
+                if (!cdp.navigateTo(cfg_.url)) {
+                    cdp.ws.close();
+                    st.connected = false;
+                    st.error = "CONNECTION LOST";
+                    st.detail = "CONNECTION LOST: RECONNECTING";
+                    nextConnectTry = now;
+                    setStatus(st);
+                }
+                lastPoll = now;
+            }
         }
 
         // Periodic state poll keeps panel/dashboard honest even when

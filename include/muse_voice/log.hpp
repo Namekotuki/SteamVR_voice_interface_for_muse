@@ -41,6 +41,16 @@ bool initLogFileAt(const std::string& path);
 // Full path of the open log file, "" when file logging is off.
 std::string logFilePath();
 void closeLogFile();
+// Append one line to the existing muse-voice.log in exeDir
+// (same fallback as initLogFile) WITHOUT rotating or
+// truncating it. For a launch that must not touch the
+// running copy's log ownership -- a duplicate refused by
+// the single-instance lock -- so the refusal still leaves a
+// trace in the file a bug report would attach. The line is
+// written as given (include the trailing newline). Returns
+// true when the line was written.
+bool appendLogLine(const std::string& exeDir,
+                   const std::string& line);
 
 // printf-style log line: log file (+ stdout when enabled),
 // thread-safe, flushed immediately (a crash keeps the tail).

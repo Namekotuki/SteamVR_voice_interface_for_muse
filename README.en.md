@@ -278,7 +278,7 @@ also be opened from the Display+Input tab.
 
 | Action | Steam Frame | Oculus Touch | Index (Knuckles) |
 |---|---|---|---|
-| Talk (hold/toggle) | Left bumper | Left grip | Left grip |
+| Toggle microphone mute (hold/toggle) | Left bumper | Left grip | Left grip |
 | Start/end conversation | Left D-pad up | Left Y | Left B |
 | Chat log full text / fold | Left D-pad right | Right stick click | Right stick click |
 | Reset to default position | Left D-pad left | Left stick click | Left stick click |

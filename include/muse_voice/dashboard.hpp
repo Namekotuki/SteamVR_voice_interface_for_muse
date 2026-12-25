@@ -207,6 +207,13 @@ struct InputDiagnostics {
     bool globalInputKnown = false;
     bool globalInputOn = false;
     bool dashboardVisible = false;
+    // Whether this app's own dashboard tab is the visible
+    // one (IsOverlayVisible + Shown/Hidden events). The
+    // chat-log settings preview keys off this as well as
+    // dashboardVisible: on the standalone, closing the
+    // dashboard left the preview bubbles up (b14 report),
+    // so the tab's own visibility is the reliable edge.
+    bool dashboardTabVisible = false;
     std::string lastEvent = "NONE YET";  // e.g. "PUSH_TO_TALK PRESSED"
     int lastEventAgeSec = -1;  // seconds since lastEvent, -1 = none yet
     // a47: global input is fixed off from this app's side
@@ -327,7 +334,8 @@ struct DashboardView {
 // (b4; b3's last-operated-surface exception is gone).
 // Closing the dashboard therefore always returns the
 // log to normal. Pure for tests.
-bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible);
+bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible,
+                         bool dashboardTabVisible);
 
 // Chat Log tab display-time value, e.g. "8秒" / "8s".
 // The meaning is carried by the "ログの表示時間" /

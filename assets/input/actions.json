@@ -68,7 +68,7 @@
   "localization": [
     {
       "/actions/muse_voice": "Muse Voice",
-      "/actions/muse_voice/in/push_to_talk": "Push to talk to Muse (hold)",
+      "/actions/muse_voice/in/push_to_talk": "Toggle microphone mute",
       "/actions/muse_voice/in/toggle_conversation": "Start / end conversation",
       "language_tag": "en_us",
       "/actions/muse_voice_panel/in/grab_panel": "Grab panel (hold, point at grip bar)",
@@ -81,7 +81,7 @@
     },
     {
       "/actions/muse_voice": "Muse音声",
-      "/actions/muse_voice/in/push_to_talk": "Museに話しかける（長押し）",
+      "/actions/muse_voice/in/push_to_talk": "マイクのミュート切り替え",
       "/actions/muse_voice/in/toggle_conversation": "通話の開始／終了",
       "language_tag": "ja_jp",
       "/actions/muse_voice_panel/in/grab_panel": "パネルを掴む（長押し、グリップバーをポイント）",

@@ -394,6 +394,23 @@ bool parseBrowserPageState(const std::string& json,
 // and a miss cached during loading (imgs=0) otherwise blocks
 // the scan for 5 s, by which time that screen is gone.
 bool browserPageLooksUsable(const BrowserPageState& page);
+// External-browser counterpart of the embedded a44 auto-reload:
+// a timed-out / error page (probe pageError set, no call
+// controls) is re-navigated a bounded number of times with
+// backoff, never during a call or sign-in. Before this the
+// CDP adapter only reconnected the debug socket, so a
+// Chromium error page (ERR_TIMED_OUT etc.) sat there until
+// the user reloaded by hand (standalone b14 report).
+int browserPageAutoReloadMaxAttempts();
+double browserPageAutoReloadDelaySeconds(int attemptsAlready);
+bool browserPageAutoReloadAllowed(int attemptsAlready, bool inCall,
+                                  bool loginLikely);
+// CDP endpoint listening but timing out for a sustained
+// period: restart the dedicated-profile browser instead of
+// retrying the stuck endpoint forever. Bounded attempts.
+bool browserCdpStuckRestartDue(int consecutiveStuckFailures,
+                               int secondsSinceFirstStuck,
+                               int restartAttempts);
 // a24: builds the in-page JS that loads the avatar image URL
 // and renders it (center-cropped, 128x128) to raw RGBA,
 // returned as a JSON string for parseAvatarFetchResult. Doing

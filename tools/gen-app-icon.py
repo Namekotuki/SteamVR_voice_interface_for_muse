@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate the app icon (a49): assets/app-icon.ico + .png.
+"""Generate the app icon (a49): assets/app-icon.ico + .png
++ app-header.png (460x215 SteamVR manifest tile).
 
 The design is the generic Muse mark the app already draws
 (drawMuseMark in src/canvas.hpp -- teal ring, waveform-like
@@ -16,9 +17,12 @@ sync if the in-app mark ever changes. Drawn supersampled
 (4x) and downscaled per size so small icons stay smooth.
 
 Requires Pillow (pip install pillow). The generated .ico
-is embedded into the Windows exe via src/app.rc; the .png
-is referenced by the SteamVR manifest (image_path) and
-shipped in assets/.
+is embedded into the Windows exe via src/app.rc; the
+460x215 header .png is referenced by the SteamVR manifest
+(image_path -- the dashboard/library tile size SteamVR
+expects; a square 256px image there can leave the tile
+blank) and the square .png as image_path_capsule and the
+standalone desktop icon. Both ship in assets/.
 """
 import os
 import sys
@@ -91,11 +95,31 @@ def draw_icon(size):
     return img.resize((size, size), Image.LANCZOS)
 
 
+def draw_header(width=460, height=215):
+    """SteamVR manifest tile: mark centred on the tile bg."""
+    img = Image.new("RGBA", (width * SS, height * SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(
+        [4 * SS, 4 * SS, (width - 4) * SS, (height - 4) * SS],
+        radius=28 * SS, fill=K_BORDER)
+    d.rounded_rectangle(
+        [10 * SS, 10 * SS, (width - 10) * SS, (height - 10) * SS],
+        radius=24 * SS, fill=K_BG)
+    icon = draw_icon(height - 32)
+    img.alpha_composite(icon.resize(((height - 32) * SS,) * 2,
+                                     Image.LANCZOS),
+                        ((width - (height - 32)) * SS // 2, 16 * SS))
+    return img.resize((width, height), Image.LANCZOS)
+
+
 def main():
     os.makedirs(ASSETS, exist_ok=True)
     png_path = os.path.join(ASSETS, "app-icon.png")
     ico_path = os.path.join(ASSETS, "app-icon.ico")
     draw_icon(256).save(png_path)
+    header_path = os.path.join(ASSETS, "app-header.png")
+    draw_header().save(header_path)
+    print("wrote", header_path)
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     # Pillow embeds each requested size (PNG-compressed for
     # the large ones), which Windows uses for exe/taskbar/

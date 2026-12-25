@@ -5,7 +5,8 @@
       "action_manifest_path": "input/actions.json",
       "binary_path_linux": "../steamvr-voice-interface-for-muse",
       "binary_path_windows": "../steamvr-voice-interface-for-muse.exe",
-      "image_path": "app-icon.png",
+      "image_path": "app-header.png",
+      "image_path_capsule": "app-icon.png",
       "is_dashboard_overlay": true,
       "launch_type": "binary",
       "strings": {

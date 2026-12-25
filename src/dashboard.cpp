@@ -241,8 +241,15 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
 
 }  // namespace
 
-bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible) {
-    return tab == SettingsTab::ChatLog && dashboardVisible;
+bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible,
+                         bool dashboardTabVisible) {
+    // Both edges required: the dashboard is open AND this
+    // app's tab is the one showing. Either closing the
+    // dashboard or switching to another dashboard tab ends
+    // the preview (b14 standalone report: preview bubbles
+    // stayed up after the dashboard was closed).
+    return tab == SettingsTab::ChatLog && dashboardVisible &&
+           dashboardTabVisible;
 }
 
 std::string chatLogSecondsValueLabel(Language language,

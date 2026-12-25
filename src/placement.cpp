@@ -282,6 +282,20 @@ double chatLagTimeConstantSeconds(int speed) {
     return 0.45 * std::pow(0.05 / 0.45, t);
 }
 
+double chatLagFramePeriodSeconds(double displayHz) {
+    double hz = (displayHz >= 30.0 && displayHz <= 240.0)
+                    ? displayHz
+                    : 90.0;
+    return 1.0 / std::min(hz, 120.0);
+}
+
+double chatLagPosePredictionSeconds(double displayHz) {
+    // One display frame: the transform submitted this loop
+    // iteration is composited for the next vsync, so sample
+    // the follow pose as it will be then, not as it is now.
+    return chatLagFramePeriodSeconds(displayHz);
+}
+
 namespace {
 // Shortest-path quaternion interpolation (nlerp is
 // plenty at these small per-frame angles).

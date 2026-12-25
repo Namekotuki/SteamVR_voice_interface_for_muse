@@ -328,6 +328,21 @@ constexpr int kChatLagSpeedDefault = 50;
 constexpr int kChatLagSpeedStep = 10;
 int clampChatLagSpeed(int speed);
 double chatLagTimeConstantSeconds(int speed);
+// Display-frame pacing for delayed follow. Unlike the rigid
+// tracked-device-relative placement (which the compositor
+// re-evaluates with a predicted pose every display frame),
+// delayed follow submits an absolute transform from the app
+// loop, so the loop must run once per display frame and the
+// sampled pose must be predicted to when that frame is shown;
+// otherwise the strip steps at the (slower, jittery) loop rate
+// and looks blurred/juddery while the head moves, most
+// noticeably on the standalone where loop work is a larger
+// fraction of the frame. Unknown/implausible refresh rates
+// fall back to 90 Hz; the period is capped at 120 Hz so a
+// 144 Hz panel does not spin the loop (and battery) faster
+// than the smoothing can benefit from.
+double chatLagFramePeriodSeconds(double displayHz);
+double chatLagPosePredictionSeconds(double displayHz);
 class LaggedTransform {
 public:
     static constexpr float kSnapDistanceMeters = 1.5f;

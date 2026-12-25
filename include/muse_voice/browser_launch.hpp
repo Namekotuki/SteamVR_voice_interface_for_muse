@@ -167,4 +167,28 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
                           const ResolvedBrowser& browser,
                           std::string& error);
 
+// Whether a /proc/<pid>/cmdline blob (NUL-separated argv)
+// carries exactly --user-data-dir=<profileDir> (or the
+// two-argument form). Exact match only: a profile path that
+// merely contains the string, or another browser's profile,
+// never matches. Pure function, exposed for tests.
+bool cmdlineUsesProfile(const std::string& cmdline,
+                        const std::string& profileDir);
+
+// Terminate every process using one of the given dedicated
+// profile dirs (Linux/SteamOS: /proc scan + SIGTERM, then
+// SIGKILL for stragglers; returns how many processes were
+// signalled). Used before an update restart so the browser
+// this app launched does not outlive the old version: it
+// held the single-instance lock fd it had inherited and
+// blocked the new version from starting (b14 report), and
+// a fresh browser is cleaner for the new version anyway.
+// Only processes whose argv names the exact dedicated
+// profile are touched -- the user's own browser is never
+// matched. The profile itself (login state) is untouched.
+// Windows: no-op (the named mutex is not inherited and the
+// external browser is reused across restarts there).
+int terminateBrowsersForProfiles(
+    const std::vector<std::string>& profileDirs);
+
 }  // namespace muse_voice
