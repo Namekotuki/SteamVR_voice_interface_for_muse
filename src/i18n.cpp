@@ -57,8 +57,8 @@ const UiStrings& uiStrings(Language lang) {
         "SETTINGS AUTO-SAVED", "LANGUAGE",
         "TALK MODE", "HOLD", "TOGGLE",
         "L BUMPER TAP    TALK TO ",
-        "CHAT LOG POPUP (ABOVE PANEL)", "LOG: ON", "LOG: OFF",
-        "SEC", "MUSE", "CHAT",
+        "CHAT LOG SETTINGS", "SHOW LOG: ON", "SHOW LOG: OFF",
+        "LOG DISPLAY TIME", "MUSE", "CHAT",
         "FULL TEXT", "COLLAPSE",
         "KEEP EXPANDED: ON", "KEEP EXPANDED: OFF",
         "OPEN STEAMVR BINDING SETTINGS",
@@ -93,7 +93,7 @@ const UiStrings& uiStrings(Language lang) {
         "QUIT APP", "MIC INPUT", "MUTED", "STANDBY", "IN CALL",
         "CHAT LOG PLACEMENT", "DOCKED", "SEPARATED",
         "CHAT LOG FOLLOWS",
-        "AVATAR BESIDE LOG: ON", "AVATAR BESIDE LOG: OFF",
+        "LOG LEFT AVATAR: ON", "LOG LEFT AVATAR: OFF",
         "LAG FOLLOW: ON", "LAG FOLLOW: OFF",
         "CHAT LOG POSITION (MOVE CM / ROTATE DEG)",
         "RESET CHAT LOG POSITION",
@@ -104,6 +104,7 @@ const UiStrings& uiStrings(Language lang) {
         "PANEL VIEW SENSITIVITY",
         "RE-FETCH AVATAR", "RE-FETCHING AVATAR...",
         "LAG FOLLOW SPEED",
+        "UPDATE AVAILABLE",
     };
     static const UiStrings ja = {
         "Voice Interface for Muse", "Voice Interface for Muse",
@@ -150,9 +151,9 @@ const UiStrings& uiStrings(Language lang) {
         "設定は自動で保存されます", "言語",
         "話し方：", "長押し", "トグル",
         "左バンパーを押す　話しかける：",
-        "チャットログのポップアップ", "ログ：オン",
-        "ログ：オフ",
-        "秒", "Muse", "チャット",
+        "チャットログの表示設定", "ログの表示：オン",
+        "ログの表示：オフ",
+        "ログの表示時間", "Muse", "チャット",
         "全文を表示", "折りたたむ",
         "全文表示中はログを消さない：ON", "全文表示中はログを消さない：OFF",
         "SteamVRバインド設定を開く",
@@ -188,7 +189,7 @@ const UiStrings& uiStrings(Language lang) {
         "待機中", "通話中",
         "チャットログの表示方法", "パネルにドッキング", "分離",
         "チャットログの追従先",
-        "左隣にアバター表示：ON", "左隣にアバター表示：OFF",
+        "ログの左にアバターを表示：ON", "ログの左にアバターを表示：OFF",
         "遅延追従：ON", "遅延追従：OFF",
         "チャットログ位置の調整（移動cm・回転度）",
         "チャットログ位置をリセット",
@@ -199,6 +200,7 @@ const UiStrings& uiStrings(Language lang) {
         "パネル表示感度",
         "アバターを再取得する", "アバターを再取得中…",
         "遅延追従の速さ",
+        "更新があります",
     };
     return lang == Language::Japanese ? ja : en;
 }
@@ -289,8 +291,20 @@ std::string localizeLine(Language lang, const std::string& line) {
     if (line.rfind("UPDATE: DOWNLOADING", 0) == 0)
         return "アプリの更新：ダウンロード中" + line.substr(19);
     if (line.rfind("UPDATE: ", 0) == 0 &&
-        line.find(" AVAILABLE") != std::string::npos)
-        return "アプリの更新：" + line.substr(8);
+        line.find(" AVAILABLE") != std::string::npos) {
+        // "UPDATE: b6 AVAILABLE (NOW b5)" -> concise
+        // Japanese that fits the Other-tab status box
+        // (the verbatim tail used to truncate mid-tag).
+        std::string tag = line.substr(
+            8, line.find(" AVAILABLE") - 8);
+        std::string now;
+        size_t np = line.find("(NOW ");
+        if (np != std::string::npos &&
+            line.back() == ')')
+            now = line.substr(np + 5, line.size() - np - 6);
+        return "アプリの更新：" + tag + "があります" +
+               (now.empty() ? "" : "（現在 " + now + "）");
+    }
     if (line.rfind("UPDATE: ", 0) == 0 &&
         line.find(" READY") != std::string::npos)
         return "アプリの更新：" + line.substr(8);

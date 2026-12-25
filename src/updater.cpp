@@ -1537,6 +1537,12 @@ void UpdateManager::setStatus(UpdateState state, const std::string& message) {
     logUpdate(message);
 }
 
+bool updateNoticeVisible(UpdateState state) {
+    return state == UpdateState::UpdateAvailable ||
+           state == UpdateState::Downloading ||
+           state == UpdateState::ReadyToApply;
+}
+
 std::string UpdateManager::statusLine() const {
     UpdateStatus s = status();
     if (s.state == UpdateState::Downloading && s.totalBytes > 0) {

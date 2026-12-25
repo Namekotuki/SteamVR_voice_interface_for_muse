@@ -222,6 +222,13 @@ enum class UpdateState {
     Error
 };
 
+// Whether the settings footer shows the "update
+// available" notice for this state: a newer release is
+// known (found / downloading / staged). Checking, up to
+// date, disabled and error show nothing, so a failed
+// startup check never leaves a stale notice. Pure.
+bool updateNoticeVisible(UpdateState state);
+
 struct UpdateStatus {
     UpdateState state = UpdateState::Disabled;
     std::string currentVersion;

@@ -618,7 +618,10 @@ static void testDashboardPanel() {
               SettingsTab::Other}) {
             DashboardButton hit =
                 DashboardPanel::hitTest(c.first, c.second, t);
-            if (isTabButton)
+            bool isLanguageButton =
+                b == DashboardButton::LanguageEnglish ||
+                b == DashboardButton::LanguageJapanese;
+            if (isTabButton || isLanguageButton)
                 CHECK(hit == b);
             else if (t != DashboardPanel::tabFor(b))
                 CHECK(hit != b);
@@ -2703,8 +2706,8 @@ static void testI18n() {
           "レーザーポインターの角度変更");
     CHECK(std::string(ja.chatKeepExpandedOn).find("全文表示中") == 0);
     // a30: user-specified wording.
-    CHECK(std::string(ja.chatLogOn) == "ログ：オン");
-    CHECK(std::string(ja.chatLogOff) == "ログ：オフ");
+    CHECK(std::string(ja.chatLogOn) == "ログの表示：オン");
+    CHECK(std::string(ja.chatLogOff) == "ログの表示：オフ");
     CHECK(std::string(ja.embedded) == "内蔵ブラウザー");
     CHECK(std::string(ja.chatKeepExpandedOn) ==
           "全文表示中はログを消さない：ON");
@@ -5121,6 +5124,448 @@ static void testB5() {
 }
 
 
+// Settings-screen revision after b5 (preview round):
+// opposite-hand chat laser beam, hidden diagnostics/hint,
+// header language switch, controller-aware binding text,
+// binding button under the bindings, wording, and the
+// log-display-off collapse.
+static void testSettingsRevision() {
+    const UiStrings& ja = uiStrings(Language::Japanese);
+    const UiStrings& en = uiStrings(Language::English);
+    // Wording (user-specified).
+    CHECK(std::string(ja.sectionChatLog) ==
+          "チャットログの表示設定");
+    CHECK(std::string(ja.chatLogOn) == "ログの表示：オン");
+    CHECK(std::string(ja.chatLogOff) == "ログの表示：オフ");
+    CHECK(std::string(ja.chatAvatarOn) ==
+          "ログの左にアバターを表示：ON");
+    CHECK(std::string(ja.chatAvatarOff) ==
+          "ログの左にアバターを表示：OFF");
+    // Shorter than the Japanese heading's literal
+    // translation so the display-time heading fits on
+    // the same line without overlapping it.
+    CHECK(std::string(en.sectionChatLog) ==
+          "CHAT LOG SETTINGS");
+    CHECK(std::string(en.chatLogOn) == "SHOW LOG: ON");
+    CHECK(std::string(en.chatAvatarOn) ==
+          "LOG LEFT AVATAR: ON");
+
+    // Language switch: header (above the tab bar), hit
+    // from every tab.
+    {
+        Panel::Rect enR = DashboardPanel::rectFor(
+            DashboardButton::LanguageEnglish);
+        Panel::Rect jaR = DashboardPanel::rectFor(
+            DashboardButton::LanguageJapanese);
+        Panel::Rect tabR =
+            DashboardPanel::rectFor(DashboardButton::TabCall);
+        CHECK(enR.y + enR.h <= tabR.y);
+        CHECK(jaR.y + jaR.h <= tabR.y);
+        for (SettingsTab t :
+             {SettingsTab::Call, SettingsTab::DisplayInput,
+              SettingsTab::ChatLog, SettingsTab::Browser,
+              SettingsTab::Other}) {
+            CHECK(DashboardPanel::hitTest(
+                      enR.x + enR.w / 2, enR.y + enR.h / 2, t) ==
+                  DashboardButton::LanguageEnglish);
+            CHECK(DashboardPanel::hitTest(
+                      jaR.x + jaR.w / 2, jaR.y + jaR.h / 2, t) ==
+                  DashboardButton::LanguageJapanese);
+        }
+    }
+
+    // Binding-settings button under the bindings box
+    // (right column), below the reset/avatar rows.
+    {
+        Panel::Rect bind = DashboardPanel::rectFor(
+            DashboardButton::OpenBindingUi);
+        Panel::Rect reset = DashboardPanel::rectFor(
+            DashboardButton::ResetPlacement);
+        CHECK(bind.x >= 524);
+        CHECK(bind.y > reset.y + reset.h);
+        CHECK(DashboardPanel::hitTest(
+                  bind.x + bind.w / 2, bind.y + bind.h / 2,
+                  SettingsTab::DisplayInput) ==
+              DashboardButton::OpenBindingUi);
+    }
+
+    // Controller kind parsing / choice.
+    CHECK(parseControllerKind("frame_controller") ==
+          ControllerKind::SteamFrame);
+    CHECK(parseControllerKind("oculus_touch") ==
+          ControllerKind::OculusTouch);
+    CHECK(parseControllerKind("knuckles") ==
+          ControllerKind::Knuckles);
+    CHECK(parseControllerKind("vive_controller") ==
+          ControllerKind::Unknown);
+    CHECK(parseControllerKind("") == ControllerKind::Unknown);
+    CHECK(chooseControllerKind("oculus_touch",
+                               "frame_controller") ==
+          ControllerKind::OculusTouch);  // left wins
+    CHECK(chooseControllerKind("", "knuckles") ==
+          ControllerKind::Knuckles);
+    CHECK(chooseControllerKind("vive_controller", "") ==
+          ControllerKind::Unknown);
+
+    // Binding explanation follows the controller family.
+    {
+        auto frame = dashboardBindingLines(
+            ControllerKind::SteamFrame, Language::Japanese,
+            TalkMode::Hold, "MUSE");
+        CHECK(frame.size() == 6);
+        CHECK(frame[0].find("Steam Frame") !=
+              std::string::npos);
+        CHECK(frame[1].find("左バンパー") != std::string::npos);
+        auto oculus = dashboardBindingLines(
+            ControllerKind::OculusTouch, Language::Japanese,
+            TalkMode::Hold, "MUSE");
+        CHECK(oculus[0].find("Oculus Touch") !=
+              std::string::npos);
+        CHECK(oculus[1].find("左グリップ") != std::string::npos);
+        CHECK(oculus[2].find("左Y") != std::string::npos);
+        CHECK(oculus[3].find("右スティック押し込み") !=
+              std::string::npos);
+        auto index = dashboardBindingLines(
+            ControllerKind::Knuckles, Language::Japanese,
+            TalkMode::Toggle, "MUSE");
+        CHECK(index[0].find("Index") != std::string::npos);
+        CHECK(index[1].find("左グリップを押す") !=
+              std::string::npos);
+        CHECK(index[2].find("左B") != std::string::npos);
+        auto unknown = dashboardBindingLines(
+            ControllerKind::Unknown, Language::Japanese,
+            TalkMode::Hold, "MUSE");
+        CHECK(unknown[1].find("判定できません") !=
+              std::string::npos);
+        CHECK(unknown[2].find("SteamVRバインド設定") !=
+              std::string::npos);
+        // No other controller's buttons in the fallback.
+        for (const auto& l : unknown) {
+            CHECK(l.find("バンパー") == std::string::npos);
+            CHECK(l.find("グリップ") == std::string::npos);
+        }
+        auto oculusEn = dashboardBindingLines(
+            ControllerKind::OculusTouch, Language::English,
+            TalkMode::Hold, "MUSE");
+        CHECK(oculusEn[1].find("L GRIP") != std::string::npos);
+        CHECK(oculusEn[2].find("L Y") != std::string::npos);
+    }
+
+    // Log display off: only the toggle (plus tab bar and
+    // language) is hittable on the Chat Log tab.
+    {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::ChatLog;
+        ctx.chatSeparated = true;
+        ctx.chatLogEnabled = false;
+        Panel::Rect toggle = DashboardPanel::rectFor(
+            DashboardButton::ToggleChatLog);
+        CHECK(DashboardPanel::hitTest(
+                  toggle.x + toggle.w / 2,
+                  toggle.y + toggle.h / 2, ctx) ==
+              DashboardButton::ToggleChatLog);
+        for (DashboardButton b :
+             {DashboardButton::ChatLogSecondsDown,
+              DashboardButton::ChatLogSecondsUp,
+              DashboardButton::ToggleChatKeepExpanded,
+              DashboardButton::ChatFontSmall,
+              DashboardButton::ChatPopupLarge,
+              DashboardButton::ChatDocked,
+              DashboardButton::ChatSeparated,
+              DashboardButton::ChatFollowLeft,
+              DashboardButton::ToggleChatAvatar,
+              DashboardButton::ToggleChatLagFollow,
+              DashboardButton::ChatLagSpeedUp,
+              DashboardButton::ChatMaxVisible8,
+              DashboardButton::ChatOffsetXUp,
+              DashboardButton::ResetChatPlacement}) {
+            Panel::Rect r = DashboardPanel::rectFor(b);
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx) != b);
+        }
+        ctx.chatLogEnabled = true;
+        Panel::Rect max8 = DashboardPanel::rectFor(
+            DashboardButton::ChatMaxVisible8);
+        CHECK(DashboardPanel::hitTest(max8.x + max8.w / 2,
+                                      max8.y + max8.h / 2,
+                                      ctx) ==
+              DashboardButton::ChatMaxVisible8);
+    }
+
+    // Removed displays do not change pixels: chat
+    // diagnostics (Chat Log tab), input diagnostics
+    // (Display+Input), and the header version (footer
+    // version still differs). Hint removal is covered by
+    // the preview; here the Call tab must not react to
+    // diagnostics either.
+    {
+        auto pixelsEqual = [](DashboardView a, DashboardView b) {
+            DashboardPanel pa, pb;
+            pa.render(a);
+            pb.render(b);
+            return std::memcmp(pa.data(), pb.data(),
+                               (size_t)DashboardPanel::kWidth *
+                                   DashboardPanel::kHeight * 4) ==
+                   0;
+        };
+        DashboardView v;
+        v.language = Language::Japanese;
+        v.tab = SettingsTab::ChatLog;
+        v.chatLogEnabled = true;
+        DashboardView w = v;
+        w.chatDiag = "CHAT: 3 MSG (DOM)";
+        CHECK(pixelsEqual(v, w));
+        v.tab = SettingsTab::DisplayInput;
+        w = v;
+        w.input.talkActive = true;
+        w.input.talkPressed = true;
+        w.input.lastEvent = "PUSH_TO_TALK PRESSED";
+        w.input.lastEventAgeSec = 3;
+        CHECK(pixelsEqual(v, w));
+        // Controller kind does change the bindings box.
+        w = v;
+        w.controllerKind = ControllerKind::OculusTouch;
+        v.controllerKind = ControllerKind::SteamFrame;
+        CHECK(!pixelsEqual(v, w));
+        // Log off collapses settings + preview.
+        v.tab = SettingsTab::ChatLog;
+        v.chatLogEnabled = true;
+        w = v;
+        w.chatLogEnabled = false;
+        CHECK(!pixelsEqual(v, w));
+    }
+
+    // Chat laser selection: a hit is always "near" (beam
+    // shown), from either hand, whichever hand the log
+    // follows. Regression: the hit path used to skip the
+    // near check, so a left-hand log aimed at from the
+    // right hand showed no beam away from the panel.
+    {
+        auto aimAt = [](Transform hand, Vec3 target) {
+            Vec3 d = target - hand.position;
+            float yaw = std::atan2(-d.x, -d.z);
+            float pitch = std::atan2(
+                d.y, std::sqrt(d.x * d.x + d.z * d.z));
+            Quat qy{0, std::sin(yaw / 2), 0,
+                    std::cos(yaw / 2)};
+            Quat qx{std::sin(pitch / 2), 0, 0,
+                    std::cos(pitch / 2)};
+            hand.rotation = (qy * qx).normalized();
+            return hand;
+        };
+        // Left-hand log, right hand aiming (panel left).
+        Transform chatLeft;
+        chatLeft.position = {-0.35f, 1.2f, -0.45f};
+        Transform rightHand;
+        rightHand.position = {0.25f, 1.1f, -0.1f};
+        rightHand = aimAt(rightHand, chatLeft.position);
+        Transform leftHand;
+        leftHand.position = {-0.25f, 1.1f, -0.1f};
+        // Left hand points away (identity forward).
+        auto sel = selectChatLaser(
+            {{3, leftHand}, {4, rightHand}}, chatLeft, 0.24f,
+            0.18f, 0.0f, 0.0f);
+        CHECK(sel.aiming);
+        CHECK(sel.nearStrip);
+        CHECK(sel.device == 4);
+        // Right-hand log, left hand aiming (panel right).
+        Transform chatRight;
+        chatRight.position = {0.35f, 1.2f, -0.45f};
+        Transform leftAim;
+        leftAim.position = {-0.25f, 1.1f, -0.1f};
+        leftAim = aimAt(leftAim, chatRight.position);
+        Transform rightAway;
+        rightAway.position = {0.25f, 1.1f, -0.1f};
+        sel = selectChatLaser({{4, rightAway}, {3, leftAim}},
+                              chatRight, 0.24f, 0.18f, 0.0f,
+                              0.0f);
+        CHECK(sel.aiming && sel.nearStrip && sel.device == 3);
+        // Pointer hand absent: both hands still evaluated.
+        sel = selectChatLaser({{-1, Transform{}}, {4, rightHand}},
+                              chatLeft, 0.24f, 0.18f, 0.0f,
+                              0.0f);
+        CHECK(sel.aiming && sel.nearStrip && sel.device == 4);
+        // Nobody aiming: no beam device claim.
+        sel = selectChatLaser({{3, leftHand}, {4, rightAway}},
+                              chatLeft, 0.24f, 0.18f, 0.0f,
+                              0.0f);
+        CHECK(!sel.aiming);
+        // Near miss still shows the beam (near margin).
+        Transform nearHand;
+        nearHand.position = {0.25f, 1.1f, -0.1f};
+        Vec3 off = chatLeft.position;
+        off.x += 0.20f;  // just beside the strip
+        nearHand = aimAt(nearHand, off);
+        sel = selectChatLaser({{4, nearHand}}, chatLeft, 0.24f,
+                              0.18f, 0.0f, 0.0f);
+        CHECK(sel.nearStrip);
+        CHECK(!sel.aiming);
+    }
+
+    // Display time: a "ログの表示時間" heading above the
+    // seconds value (a label inside the value box alone
+    // was still unclear), the bare value under it, and
+    // -/+ hittable either side of the value box.
+    CHECK(std::string(ja.chatDisplayTime) ==
+          "ログの表示時間");
+    CHECK(std::string(en.chatDisplayTime) ==
+          "LOG DISPLAY TIME");
+    CHECK(chatLogSecondsValueLabel(Language::Japanese, 8) ==
+          "8秒");
+    CHECK(chatLogSecondsValueLabel(Language::Japanese, 60) ==
+          "60秒");
+    CHECK(chatLogSecondsValueLabel(Language::English, 8) ==
+          "8s");
+    CHECK(chatLogSecondsValueLabel(Language::English, 60) ==
+          "60s");
+    for (Language lang :
+         {Language::Japanese, Language::English}) {
+        Panel::Rect heading =
+            dashboardChatLogDisplayTimeHeadingRect(lang);
+        Panel::Rect down = DashboardPanel::rectFor(
+            DashboardButton::ChatLogSecondsDown);
+        Panel::Rect up = DashboardPanel::rectFor(
+            DashboardButton::ChatLogSecondsUp);
+        // On the section-label line, above the controls,
+        // within the control group's span, and clear of
+        // the section label on its left.
+        CHECK(heading.y == 164);
+        CHECK(heading.y + heading.h <= down.y);
+        CHECK(heading.x >= down.x);
+        CHECK(heading.x + heading.w <= up.x + up.w);
+        CHECK(heading.w > 0);
+    }
+    {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::ChatLog;
+        ctx.chatLogEnabled = true;
+        for (DashboardButton b :
+             {DashboardButton::ToggleChatLog,
+              DashboardButton::ChatLogSecondsDown,
+              DashboardButton::ChatLogSecondsUp}) {
+            Panel::Rect r = DashboardPanel::rectFor(b);
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx) == b);
+        }
+        Panel::Rect down = DashboardPanel::rectFor(
+            DashboardButton::ChatLogSecondsDown);
+        Panel::Rect up = DashboardPanel::rectFor(
+            DashboardButton::ChatLogSecondsUp);
+        // Value box room between the buttons.
+        CHECK(up.x - (down.x + down.w) >= 140);
+        // Log display off: the heading goes away with
+        // the rest of the settings below the toggle.
+        DashboardView v;
+        v.language = Language::Japanese;
+        v.tab = SettingsTab::ChatLog;
+        v.chatLogEnabled = true;
+        DashboardView w = v;
+        w.chatLogEnabled = false;
+        DashboardPanel pa, pb;
+        pa.render(v);
+        pb.render(w);
+        Panel::Rect heading =
+            dashboardChatLogDisplayTimeHeadingRect(
+                Language::Japanese);
+        bool headingDiffers = false;
+        for (int y = heading.y; y < heading.y + heading.h;
+             ++y)
+            for (int x = heading.x;
+                 x < heading.x + heading.w; ++x) {
+                size_t i = ((size_t)y *
+                                DashboardPanel::kWidth +
+                            x) *
+                           4;
+                if (std::memcmp(pa.data() + i, pb.data() + i,
+                                4) != 0)
+                    headingDiffers = true;
+            }
+        CHECK(headingDiffers);
+    }
+
+    // Footer update notice: label, position left of the
+    // version, shown only when a newer release is known.
+    CHECK(dashboardUpdateNoticeLabel(Language::Japanese, "b6") ==
+          "更新があります（b6）");
+    CHECK(dashboardUpdateNoticeLabel(Language::Japanese, "") ==
+          "更新があります");
+    CHECK(dashboardUpdateNoticeLabel(Language::English, "b6") ==
+          "UPDATE AVAILABLE (b6)");
+    CHECK(dashboardUpdateNoticeLabel(Language::English, "") ==
+          "UPDATE AVAILABLE");
+    CHECK(std::string(ja.updateAvailable) == "更新があります");
+    CHECK(localizeLine(Language::Japanese,
+                       "UPDATE: b6 AVAILABLE (NOW b5)") ==
+          "アプリの更新：b6があります（現在 b5）");
+    CHECK(std::string(en.updateAvailable) ==
+          "UPDATE AVAILABLE");
+    // Long tags are capped so the footer cannot overflow.
+    CHECK(dashboardUpdateNoticeLabel(
+              Language::English, "a-very-long-release-tag")
+              .size() <= std::string("UPDATE AVAILABLE ()").size() + 12);
+    for (Language lang : {Language::Japanese, Language::English}) {
+        Panel::Rect nr = dashboardFooterUpdateNoticeRect(
+            lang, "b5", "b6");
+        int vx = dashboardFooterVersionX(lang, "b5");
+        CHECK(nr.y == 852);
+        CHECK(nr.w > 0);
+        CHECK(nr.x + nr.w < vx);          // left of version
+        CHECK(vx - (nr.x + nr.w) == 24);  // small gap
+        CHECK(nr.x > 340);  // clear of the auto-save note
+        CHECK(vx < DashboardPanel::kWidth - 32);
+    }
+    // State -> notice: only a known newer release shows.
+    CHECK(updateNoticeVisible(UpdateState::UpdateAvailable));
+    CHECK(updateNoticeVisible(UpdateState::Downloading));
+    CHECK(updateNoticeVisible(UpdateState::ReadyToApply));
+    CHECK(!updateNoticeVisible(UpdateState::Disabled));
+    CHECK(!updateNoticeVisible(UpdateState::Idle));
+    CHECK(!updateNoticeVisible(UpdateState::Checking));
+    CHECK(!updateNoticeVisible(UpdateState::UpToDate));
+    CHECK(!updateNoticeVisible(UpdateState::Applying));
+    CHECK(!updateNoticeVisible(UpdateState::Error));
+    // Pixels: notice changes the footer on every tab;
+    // no notice = identical to before (latest version
+    // alone draws nothing).
+    {
+        auto pixelsEqual = [](DashboardView a, DashboardView b) {
+            DashboardPanel pa, pb;
+            pa.render(a);
+            pb.render(b);
+            return std::memcmp(pa.data(), pb.data(),
+                               (size_t)DashboardPanel::kWidth *
+                                   DashboardPanel::kHeight * 4) ==
+                   0;
+        };
+        for (SettingsTab t :
+             {SettingsTab::Call, SettingsTab::DisplayInput,
+              SettingsTab::ChatLog, SettingsTab::Browser,
+              SettingsTab::Other}) {
+            DashboardView v;
+            v.language = Language::Japanese;
+            v.tab = t;
+            v.version = "b5";
+            DashboardView w = v;
+            w.updateLatestVersion = "b6";  // no notice flag
+            CHECK(pixelsEqual(v, w));
+            w.updateNotice = true;
+            CHECK(!pixelsEqual(v, w));
+        }
+        // Display-time value changes pixels with the value.
+        DashboardView v;
+        v.language = Language::Japanese;
+        v.tab = SettingsTab::ChatLog;
+        v.chatLogEnabled = true;
+        v.chatLogSeconds = 8;
+        DashboardView w = v;
+        w.chatLogSeconds = 15;
+        CHECK(!pixelsEqual(v, w));
+    }
+}
+
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -5152,6 +5597,7 @@ int main() {
     testB3();
     testB4();
     testB5();
+    testSettingsRevision();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

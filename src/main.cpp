@@ -165,6 +165,13 @@ struct App {
     std::string museNameOverride;       // preview rendering only
     AvatarImagePtr avatarOverride;      // preview rendering only
     bool previewWindowsKinds = false;   // preview rendering only
+    // Connected controller family (binding explanation);
+    // refreshed with the device indices once a second.
+    ControllerKind controllerKind = ControllerKind::Unknown;
+    ControllerKind controllerKindOverride =
+        ControllerKind::Unknown;  // preview rendering only
+    bool controllerKindOverrideSet = false;
+    bool previewUpdateNotice = false;  // preview rendering only
     // a49: avatar saved from a previous successful fetch
     // (avatarCachePath under the per-user data folder),
     // shown from startup until a fresh fetch replaces it.
@@ -368,6 +375,9 @@ struct App {
         v.chatOffsetCustomized = chatPlacement.isCustomized();
         v.laserPitchDegrees = cfg.laserPitchDegrees;  // a41
         v.laserYawDegrees = cfg.laserYawDegrees;
+    v.controllerKind = controllerKindOverrideSet
+                           ? controllerKindOverride
+                           : controllerKind;
         if (adapter) v.chatDiag = adapter->chatDiag();
         v.museName = museNameDisplay();
         v.avatar = museAvatar();
@@ -418,9 +428,28 @@ struct App {
         if (v.updateStatus.empty())
             v.updateStatus = "UPDATE: OFF (SET update_repo)";
         v.updateButtonLabel = updater.buttonLabel();
-        UpdateState us = updater.status().state;
-        v.updateAttention = us == UpdateState::UpdateAvailable ||
-                            us == UpdateState::ReadyToApply;
+        UpdateStatus ust = updater.status();
+        v.updateAttention =
+            ust.state == UpdateState::UpdateAvailable ||
+            ust.state == UpdateState::ReadyToApply;
+        // Footer notice left of the version: the startup
+        // check (async, checkOnStart) feeds this, so a
+        // newer release is visible from every tab without
+        // opening the Other tab. No notice while checking,
+        // up to date, disabled, or after a failed check.
+        v.updateNotice = updateNoticeVisible(ust.state);
+        v.updateLatestVersion = ust.latestVersion;
+        if (previewUpdateNotice) {
+            // Preview only: simulate the startup check
+            // having found the next release.
+            v.updateNotice = true;
+            v.updateLatestVersion = "b6";
+            v.updateAttention = true;
+            v.updateStatus = "UPDATE: b6 AVAILABLE (NOW " +
+                             std::string(MUSE_VOICE_VERSION_LABEL) +
+                             ")";
+            v.updateButtonLabel = "DOWNLOAD";
+        }
         v.hover = dashHover.button();
         v.tab = settingsTab;  // a42
         v.browserSeparateWindow = browserSeparateWindow;
@@ -619,6 +648,7 @@ int runPreview(const std::string& path, const std::string& stateName,
     SettingsTab previewTab = SettingsTab::Call;
     bool previewBrowserKind = false;
     bool previewHmd = false;
+    bool previewChatLogOff = false;
     bool dashboardPreview = stateName == "dashboard" ||
                             stateName == "dashboard-thumb";
     if (stateName.rfind("dashboard-", 0) == 0 &&
@@ -626,13 +656,27 @@ int runPreview(const std::string& path, const std::string& stateName,
         std::string suffix = stateName.substr(10);
         dashboardPreview = true;
         if (suffix == "display-input" || suffix == "display" ||
-            suffix == "input")
+            suffix == "input") {
             previewTab = SettingsTab::DisplayInput;
-        else if (suffix == "display-input-hmd") {
+            app.controllerKindOverride = ControllerKind::SteamFrame;
+            app.controllerKindOverrideSet = true;
+        } else if (suffix == "display-input-oculus") {
+            previewTab = SettingsTab::DisplayInput;
+            app.controllerKindOverride = ControllerKind::OculusTouch;
+            app.controllerKindOverrideSet = true;
+        } else if (suffix == "display-input-index") {
+            previewTab = SettingsTab::DisplayInput;
+            app.controllerKindOverride = ControllerKind::Knuckles;
+            app.controllerKindOverrideSet = true;
+        } else if (suffix == "display-input-hmd") {
             previewTab = SettingsTab::DisplayInput;
             previewHmd = true;
         } else if (suffix == "chatlog")
             previewTab = SettingsTab::ChatLog;
+        else if (suffix == "chatlog-off") {
+            previewTab = SettingsTab::ChatLog;
+            previewChatLogOff = true;
+        }
         else if (suffix == "chatlog-separated") {
             previewTab = SettingsTab::ChatLog;
             app.cfg.chatLogDocked = false;
@@ -643,6 +687,10 @@ int runPreview(const std::string& path, const std::string& stateName,
         else if (suffix == "browser")
             previewTab = SettingsTab::Browser;
         else if (suffix == "other") previewTab = SettingsTab::Other;
+        else if (suffix == "update") {
+            previewTab = SettingsTab::Other;
+            app.previewUpdateNotice = true;
+        }
         else if (suffix == "call-browser") {
             previewTab = SettingsTab::Call;
             previewBrowserKind = true;
@@ -689,7 +737,7 @@ int runPreview(const std::string& path, const std::string& stateName,
             // Generic name in the preview image (a19).
             if (app.browserStatusOverride.empty())
                 app.browserStatusOverride = "CONNECTED - READY";
-            app.cfg.chatLogEnabled = true;
+            app.cfg.chatLogEnabled = !previewChatLogOff;
             app.cfg.chatLogSeconds = 8;
             app.settingsTab = previewTab;  // a42
             app.configPath =
@@ -2879,6 +2927,25 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     li == vr::k_unTrackedDeviceIndexInvalid ? -1 : (int)li;
                 app.diag.rightDevice =
                     ri == vr::k_unTrackedDeviceIndexInvalid ? -1 : (int)ri;
+                // Controller family for the binding
+                // explanation (Display+Input tab).
+                {
+                    auto typeOf = [](vr::TrackedDeviceIndex_t idx) {
+                        if (idx == vr::k_unTrackedDeviceIndexInvalid)
+                            return std::string();
+                        char buf[128] = {0};
+                        vr::ETrackedPropertyError err;
+                        uint32_t n =
+                            vr::VRSystem()->GetStringTrackedDeviceProperty(
+                                idx, vr::Prop_ControllerType_String,
+                                buf, sizeof(buf), &err);
+                        if (err != vr::TrackedProp_Success || n == 0)
+                            return std::string();
+                        return std::string(buf);
+                    };
+                    app.controllerKind =
+                        chooseControllerKind(typeOf(li), typeOf(ri));
+                }
                 app.diag.inputAvailable =
                     vr::VRSystem()->IsInputAvailable();
                 app.diag.scenePid =
@@ -3191,46 +3258,54 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         auto ri = vr::VRSystem()
                             ->GetTrackedDeviceIndexForControllerRole(
                                 vr::TrackedControllerRole_RightHand);
-                        vr::TrackedDeviceIndex_t other =
-                            pointerDevice == li ? ri : li;
-                        vr::TrackedDeviceIndex_t candidates[2] = {
-                            pointerDevice, other};
-                        bool nearChat = false;
+                        // Candidate order: the panel's
+                        // pointer hand first, then left,
+                        // then right (deduplicated). Both
+                        // hands are always evaluated, even
+                        // if the pointer hand is invalid or
+                        // role-less, so a left-hand log is
+                        // reachable from the right hand and
+                        // vice versa. selectChatLaser also
+                        // marks an actual hit as "near":
+                        // before, the hit path skipped the
+                        // near check, ownNearPanel stayed
+                        // false away from the panel, and no
+                        // beam/cursor was drawn on the
+                        // separated strip at all.
+                        std::vector<LaserCandidate> cands;
+                        auto addCand =
+                            [&](vr::TrackedDeviceIndex_t idx) {
+                                if (idx ==
+                                    vr::k_unTrackedDeviceIndexInvalid)
+                                    return;
+                                for (const auto& c : cands)
+                                    if (c.device == (int)idx)
+                                        return;
+                                Transform pose;
+                                if (!devicePose(idx, pose))
+                                    return;
+                                cands.push_back(
+                                    {(int)idx, pose});
+                            };
+                        addCand(pointerDevice);
+                        addCand(li);
+                        addCand(ri);
+                        ChatLaserSelection sel = selectChatLaser(
+                            cands, chatContentT, contentW,
+                            chatContentH,
+                            app.cfg.laserPitchDegrees,
+                            app.cfg.laserYawDegrees);
+                        bool nearChat = sel.nearStrip;
                         vr::TrackedDeviceIndex_t nearDevice =
-                            pointerDevice;
-                        for (int ci = 0; ci < 2; ++ci) {
-                            vr::TrackedDeviceIndex_t cand =
-                                candidates[ci];
-                            if (cand ==
-                                vr::k_unTrackedDeviceIndexInvalid)
-                                continue;
-                            Transform candPose;
-                            if (!devicePose(cand, candPose))
-                                continue;
-                            Transform candLaser =
-                                laserPointerPose(
-                                    candPose,
-                                    app.cfg.laserPitchDegrees,
-                                    app.cfg.laserYawDegrees);
-                            RayPanelHit hit;
-                            if (rayHitPanel(candLaser,
-                                            chatContentT, contentW,
-                                            chatContentH, 1.0f,
-                                            hit)) {
-                                ownAimingChat = true;
-                                ownChatHit = hit;
-                                chatLaserDevice = cand;
-                                laserDevice = cand;
-                                break;  // primary wins ties
-                            }
-                            if (!nearChat &&
-                                rayIntersectsPanel(
-                                    candLaser, chatContentT,
-                                    contentW, chatContentH,
-                                    2.1f)) {
-                                nearChat = true;
-                                nearDevice = cand;
-                            }
+                            sel.device >= 0
+                                ? (vr::TrackedDeviceIndex_t)
+                                      sel.device
+                                : pointerDevice;
+                        if (sel.aiming) {
+                            ownAimingChat = true;
+                            ownChatHit = sel.hit;
+                            chatLaserDevice = nearDevice;
+                            laserDevice = nearDevice;
                         }
                         if (ownAimingChat) {
                             chatHitX = leftPx +
@@ -3717,6 +3792,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 ctx.browserKindVisible =
                     app.cfg.adapter == "browser";
                 ctx.chatSeparated = !app.cfg.chatLogDocked;
+                ctx.chatLogEnabled = app.cfg.chatLogEnabled;
                 ctx.panelWristFollowing =
                     app.cfg.followTarget != "hmd";  // b4
                 if (devent.eventType == vr::VREvent_MouseMove) {
@@ -4240,8 +4316,10 @@ int main(int argc, char** argv) {
                 "chatlog-expanded|chatlog-separated|chatlog-live|"
                 "dashboard|dashboard-call|"
                 "dashboard-call-browser|dashboard-display-input|"
-                "dashboard-display-input-hmd|dashboard-chatlog|dashboard-chatlog-separated|"
-                "dashboard-browser|dashboard-other|"
+                "dashboard-display-input-hmd|dashboard-display-input-oculus|"
+                "dashboard-display-input-index|dashboard-chatlog|"
+                "dashboard-chatlog-separated|dashboard-chatlog-off|"
+                "dashboard-browser|dashboard-other|dashboard-update|"
                 "dashboard-thumb] [--lang en|ja] "
                 "[--talk-mode hold|toggle] "
                 "[--chat-font-size small|medium|large] "

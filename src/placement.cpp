@@ -169,6 +169,35 @@ bool rayIntersectsPanel(const Transform& pointer, const Transform& panel,
                        marginScale, hit);
 }
 
+ChatLaserSelection selectChatLaser(
+    const std::vector<LaserCandidate>& candidates,
+    const Transform& chat, float widthMeters,
+    float heightMeters, float pitchDegrees,
+    float yawDegrees) {
+    ChatLaserSelection out;
+    for (const LaserCandidate& cand : candidates) {
+        if (cand.device < 0) continue;
+        Transform laser = laserPointerPose(cand.pose, pitchDegrees,
+                                           yawDegrees);
+        RayPanelHit hit;
+        if (rayHitPanel(laser, chat, widthMeters, heightMeters,
+                        1.0f, hit)) {
+            out.aiming = true;
+            out.nearStrip = true;  // a hit always shows the beam
+            out.device = cand.device;
+            out.hit = hit;
+            return out;
+        }
+        if (!out.nearStrip &&
+            rayIntersectsPanel(laser, chat, widthMeters,
+                               heightMeters, 2.1f)) {
+            out.nearStrip = true;
+            out.device = cand.device;
+        }
+    }
+    return out;
+}
+
 
 int clampPanelLookSensitivity(int sensitivity) {
     return std::clamp(sensitivity, 0, 100);

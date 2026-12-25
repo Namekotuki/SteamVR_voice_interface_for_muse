@@ -17,6 +17,32 @@ namespace muse_voice {
 // surface switches both.
 enum class SettingsTab { Call, DisplayInput, ChatLog, Browser, Other };
 
+// Controller family for the default-binding explanation on
+// the Display+Input tab. The shipped default bindings cover
+// Steam Frame, Oculus Touch and Index (Knuckles); anything
+// else (Vive, unknown, not yet detected) is Unknown and the
+// UI shows a generic "check the binding settings" note
+// instead of another controller's buttons.
+enum class ControllerKind {
+    Unknown,
+    SteamFrame,
+    OculusTouch,
+    Knuckles,
+};
+// OpenVR Prop_ControllerType_String -> kind.
+ControllerKind parseControllerKind(const std::string& type);
+// Left hand wins when both are known (the talk/call
+// bindings are left-centric); a known right hand is used
+// when the left is unknown/absent.
+ControllerKind chooseControllerKind(const std::string& leftType,
+                                    const std::string& rightType);
+// Default-binding explanation lines for the Display+Input
+// tab: title first, then talk / start-end / full-text /
+// pointer / change-note lines for the controller family.
+std::vector<std::string> dashboardBindingLines(
+    ControllerKind kind, Language language, TalkMode talkMode,
+    const std::string& museName);
+
 // SteamVR dashboard settings panel (a3; tabbed since a42,
 // a47 tab set above, shared verbatim
 // with the desktop settings window, where the Browser tab
@@ -262,6 +288,12 @@ struct DashboardView {
     std::string updateStatus = "UPDATE: OFF (SET update_repo)";
     std::string updateButtonLabel = "UPDATE OFF";
     bool updateAttention = false;  // newer/ready: highlight the row
+    // Footer notice (all tabs): shown left of the
+    // bottom-right version when the startup/manual update
+    // check found a newer release. Empty latest version
+    // still shows the plain notice.
+    bool updateNotice = false;
+    std::string updateLatestVersion;
     bool offsetCustomized = false;
     InputDiagnostics input;
     DashboardButton hover = DashboardButton::None;
@@ -285,6 +317,10 @@ struct DashboardView {
     bool chatOffsetCustomized = false;
     float laserPitchDegrees = -40.0f;  // a41
     float laserYawDegrees = 0.0f;      // a41
+    // Detected controller family (binding explanation).
+    ControllerKind controllerKind = ControllerKind::Unknown;
+    // Chat acquisition diagnostics. Kept for the log; no
+    // longer drawn in the settings UI.
     std::string chatDiag;  // "CHAT: 3 MSG (DOM)" etc.
     // a42: tabbed settings UI.
     SettingsTab tab = SettingsTab::Call;
@@ -309,6 +345,35 @@ struct DashboardView {
 // Closing the dashboard therefore always returns the
 // log to normal. Pure for tests.
 bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible);
+
+// Chat Log tab display-time value, e.g. "8秒" / "8s".
+// The meaning is carried by the "ログの表示時間" /
+// "LOG DISPLAY TIME" heading above the value (a label
+// inside the value box alone was not clear enough).
+// Pure for tests.
+std::string chatLogSecondsValueLabel(Language language,
+                                     int seconds);
+// Rect of that heading: on the section-label line,
+// above the -/value/+ seconds controls. Rendering uses
+// this, so tests pin the real position.
+Panel::Rect dashboardChatLogDisplayTimeHeadingRect(
+    Language language);
+// Footer update notice label, e.g. "更新があります（b6）" /
+// "UPDATE AVAILABLE (b6)"; plain notice when the latest
+// version is empty. Long tags are truncated so the notice
+// always fits left of the footer version. Pure for tests.
+std::string dashboardUpdateNoticeLabel(
+    Language language, const std::string& latestVersion);
+// Footer geometry (scale-2 text at y=852): x of the
+// bottom-right version text, and the rect the update
+// notice occupies immediately left of it (zero width when
+// there is no notice label). Rendering uses these, so
+// tests pin the real position.
+int dashboardFooterVersionX(Language language,
+                            const std::string& version);
+Panel::Rect dashboardFooterUpdateNoticeRect(
+    Language language, const std::string& version,
+    const std::string& latestVersion);
 
 class DashboardPanel {
 public:
@@ -345,6 +410,10 @@ public:
         // b4: hide-when-not-looking rows exist only while
         // the panel follows a hand (not the HMD).
         bool panelWristFollowing = true;
+        // Log display off: every Chat Log row below the
+        // on/off toggle (and the preview) is hidden and
+        // unhittable; only the toggle itself remains.
+        bool chatLogEnabled = true;
 #ifdef _WIN32
         bool windowsBrowserKinds = true;
 #else

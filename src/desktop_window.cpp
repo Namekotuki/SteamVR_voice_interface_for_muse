@@ -38,6 +38,7 @@ struct DesktopSettingsWindow::Impl {
         ctx.browserKindVisible = v.adapter == "browser";
         ctx.windowsBrowserKinds = v.windowsBrowserKinds;
         ctx.chatSeparated = !v.chatLogDocked;  // a48
+        ctx.chatLogEnabled = v.chatLogEnabled;
         ctx.panelWristFollowing =
             v.followTarget != "hmd";  // b4
         return ctx;

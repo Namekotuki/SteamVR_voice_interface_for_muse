@@ -46,20 +46,26 @@ Rect followHmdRect() { return {344, 184, 148, 44}; }
 Rect sizeDownRect() { return {32, 288, 64, 44}; }
 Rect sizeUpRect() { return {428, 288, 64, 44}; }
 Rect wristRect() { return {32, 368, 460, 44}; }
-Rect languageEnRect() { return {32, 448, 224, 44}; }
-Rect languageJaRect() { return {268, 448, 224, 44}; }
-Rect laserPitchDownRect() { return {152, 528, 52, 40}; }
-Rect laserPitchUpRect() { return {352, 528, 52, 40}; }
-Rect laserYawDownRect() { return {152, 576, 52, 40}; }
-Rect laserYawUpRect() { return {352, 576, 52, 40}; }
-Rect laserAngleResetRect() { return {32, 624, 460, 40}; }
-Rect openBindingUiRect() { return {32, 680, 460, 48}; }
-// b4: hide-when-not-looking rows under the binding
-// button (hand following only; they replace the two
-// muted note lines there, which HMD following keeps).
-Rect panelHideNotLookingRect() { return {32, 736, 460, 40}; }
-Rect panelLookSensDownRect() { return {300, 784, 52, 40}; }
-Rect panelLookSensUpRect() { return {440, 784, 52, 40}; }
+// Language switch in the header, above the tab bar, so it
+// is visible and operable from every tab.
+Rect languageEnRect() { return {704, 58, 128, 34}; }
+Rect languageJaRect() { return {840, 58, 128, 34}; }
+// Laser angle rows moved up into the space the language
+// row used to occupy on Display+Input.
+Rect laserPitchDownRect() { return {152, 448, 52, 40}; }
+Rect laserPitchUpRect() { return {352, 448, 52, 40}; }
+Rect laserYawDownRect() { return {152, 496, 52, 40}; }
+Rect laserYawUpRect() { return {352, 496, 52, 40}; }
+Rect laserAngleResetRect() { return {32, 544, 460, 40}; }
+// "Open SteamVR binding settings" sits under the
+// default-binding explanation (right column).
+Rect openBindingUiRect() { return {524, 664, 468, 48}; }
+// b4: hide-when-not-looking rows (hand following only;
+// they replace the two muted note lines there, which
+// HMD following keeps).
+Rect panelHideNotLookingRect() { return {32, 600, 460, 40}; }
+Rect panelLookSensDownRect() { return {300, 652, 52, 40}; }
+Rect panelLookSensUpRect() { return {440, 652, 52, 40}; }
 // Display+Input tab, right column: panel position rows
 // (X/Y/Z/pitch/yaw/roll), reset under them.
 Rect offsetDownRect(int row) { return {642, 184 + row * 42, 44, 36}; }
@@ -70,9 +76,13 @@ Rect resetRect() { return {524, 438, 468, 38}; }
 Rect refetchAvatarRect() { return {524, 488, 468, 40}; }
 
 // Chat Log tab (a47), left column; preview on the right.
-Rect chatLogToggleRect() { return {32, 184, 224, 52}; }
-Rect chatLogDownRect() { return {264, 184, 56, 52}; }
-Rect chatLogUpRect() { return {436, 184, 56, 52}; }
+Rect chatLogToggleRect() { return {32, 184, 200, 52}; }
+Rect chatLogDownRect() { return {240, 184, 48, 52}; }
+Rect chatLogUpRect() { return {444, 184, 48, 52}; }
+// Display-time value box between the -/+ buttons. The
+// "ログの表示時間" heading sits above this row (see
+// dashboardChatLogDisplayTimeHeadingRect).
+Rect chatLogSecondsValueRect() { return {296, 184, 140, 52}; }
 Rect chatKeepExpandedRect() { return {32, 252, 460, 52}; }
 Rect chatFontSmallRect() { return {32, 344, 148, 44}; }
 Rect chatFontMediumRect() { return {188, 344, 148, 44}; }
@@ -86,7 +96,7 @@ Rect chatSeparatedRect() { return {268, 488, 224, 44}; }
 Rect chatFollowLeftRect() { return {32, 568, 148, 44}; }
 Rect chatFollowRightRect() { return {188, 568, 148, 44}; }
 Rect chatFollowHmdRect() { return {344, 568, 148, 44}; }
-Rect chatAvatarRect() { return {32, 628, 224, 44}; }
+Rect chatAvatarRect() { return {32, 628, 252, 44}; }
 // b3: max visible entries row at the column bottom.
 Rect chatMax3Rect() { return {32, 748, 148, 40}; }
 Rect chatMax5Rect() { return {188, 748, 148, 40}; }
@@ -94,7 +104,7 @@ Rect chatMax8Rect() { return {344, 748, 148, 40}; }
 // b5: delayed follow replaces the removed full-text
 // on/off toggle (separated only, beside the avatar
 // toggle), with its speed row under it.
-Rect chatLagFollowRect() { return {268, 628, 224, 44}; }
+Rect chatLagFollowRect() { return {292, 628, 200, 44}; }
 Rect chatLagSpeedDownRect() { return {300, 684, 52, 36}; }
 Rect chatLagSpeedUpRect() { return {440, 684, 52, 36}; }
 // a48: separated chat position rows, right column under
@@ -228,6 +238,156 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
 
 bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible) {
     return tab == SettingsTab::ChatLog && dashboardVisible;
+}
+
+std::string chatLogSecondsValueLabel(Language language,
+                                     int seconds) {
+    if (language == Language::Japanese)
+        return std::to_string(seconds) + "秒";
+    return std::to_string(seconds) + "s";
+}
+
+std::string dashboardUpdateNoticeLabel(
+    Language language, const std::string& latestVersion) {
+    const UiStrings& ui = uiStrings(language);
+    std::string label = ui.updateAvailable;
+    if (!latestVersion.empty()) {
+        // Cap the tag so the notice always fits in the
+        // footer left of the version text.
+        std::string tag = truncChars(latestVersion, 12);
+        label += language == Language::Japanese
+                     ? "（" + tag + "）"
+                     : " (" + tag + ")";
+    }
+    return label;
+}
+
+namespace {
+// Scale-2 text width, measured with the same
+// Canvas metrics the renderer uses (no pixels touched).
+int scale2TextWidth(Language language, const std::string& s) {
+    Canvas c{nullptr, 0, 0};
+    c.japaneseLatin = language == Language::Japanese;
+    return c.textWidth(s, 2);
+}
+}  // namespace
+
+Panel::Rect dashboardChatLogDisplayTimeHeadingRect(
+    Language language) {
+    // Same line as the section label (y=164), left-aligned
+    // over the seconds controls (which start at x=240),
+    // like the other headings sit above their rows. The
+    // small inset keeps a gap from the section label in
+    // English, whose section text is longer.
+    int w = scale2TextWidth(
+        language, uiStrings(language).chatDisplayTime);
+    return {248, 164, w, 14};
+}
+
+int dashboardFooterVersionX(Language language,
+                            const std::string& version) {
+    std::string ver =
+        std::string(uiStrings(language).version) + version;
+    return DashboardPanel::kWidth - 32 -
+           scale2TextWidth(language, ver);
+}
+
+Panel::Rect dashboardFooterUpdateNoticeRect(
+    Language language, const std::string& version,
+    const std::string& latestVersion) {
+    std::string label =
+        dashboardUpdateNoticeLabel(language, latestVersion);
+    int w = scale2TextWidth(language, label);
+    // Immediately left of the version, small gap between.
+    int x = dashboardFooterVersionX(language, version) - 24 - w;
+    return {x, 852, w, 14};
+}
+
+ControllerKind parseControllerKind(const std::string& type) {
+    if (type == "frame_controller") return ControllerKind::SteamFrame;
+    if (type == "oculus_touch") return ControllerKind::OculusTouch;
+    if (type == "knuckles") return ControllerKind::Knuckles;
+    return ControllerKind::Unknown;
+}
+
+ControllerKind chooseControllerKind(const std::string& leftType,
+                                    const std::string& rightType) {
+    ControllerKind left = parseControllerKind(leftType);
+    if (left != ControllerKind::Unknown) return left;
+    return parseControllerKind(rightType);
+}
+
+std::vector<std::string> dashboardBindingLines(
+    ControllerKind kind, Language language, TalkMode talkMode,
+    const std::string& museName) {
+    const UiStrings& ui = uiStrings(language);
+    const bool ja = language == Language::Japanese;
+    const bool toggle = talkMode == TalkMode::Toggle;
+    std::string name = museName.empty() ? "MUSE" : museName.substr(0, 12);
+    auto talk = [&](const std::string& hold,
+                    const std::string& tap) {
+        return (toggle ? tap : hold) + name;
+    };
+    switch (kind) {
+        case ControllerKind::SteamFrame:
+            return {
+                std::string(ui.infoBindings) +
+                    (ja ? "（Steam Frame）" : " (STEAM FRAME)"),
+                talk(ui.bindTalk, ui.bindTalkToggle),
+                ui.bindStartEnd,
+                ui.bindExpand,
+                ui.bindPointer,
+                ui.bindChange,
+            };
+        case ControllerKind::OculusTouch:
+            return {
+                std::string(ui.infoBindings) +
+                    (ja ? "（Oculus Touch）" : " (OCULUS TOUCH)"),
+                ja ? talk("左グリップ長押し　話しかける：",
+                          "左グリップを押す　話しかける：")
+                   : talk("L GRIP HOLD   TALK TO ",
+                          "L GRIP TAP    TALK TO "),
+                ja ? "左Yボタン　通話の開始／終了"
+                   : "L Y BUTTON    START / END CALL",
+                ja ? "右スティック押し込み　全文表示／折りたたみ"
+                   : "R STICK CLICK FULL TEXT / FOLD",
+                ui.bindPointer,
+                ui.bindChange,
+            };
+        case ControllerKind::Knuckles:
+            return {
+                std::string(ui.infoBindings) +
+                    (ja ? "（Index）" : " (INDEX)"),
+                ja ? talk("左グリップ長押し　話しかける：",
+                          "左グリップを押す　話しかける：")
+                   : talk("L GRIP HOLD   TALK TO ",
+                          "L GRIP TAP    TALK TO "),
+                ja ? "左Bボタン　通話の開始／終了"
+                   : "L B BUTTON    START / END CALL",
+                ja ? "右スティック押し込み　全文表示／折りたたみ"
+                   : "R STICK CLICK FULL TEXT / FOLD",
+                ui.bindPointer,
+                ui.bindChange,
+            };
+        case ControllerKind::Unknown:
+            break;
+    }
+    // No shipped defaults for this controller (or none
+    // detected yet): say so instead of showing another
+    // controller's buttons.
+    if (ja)
+        return {ui.infoBindings,
+                "コントローラー種別を判定できません",
+                "SteamVRバインド設定で割り当てを",
+                "確認してください",
+                "",
+                ui.bindChange};
+    return {ui.infoBindings,
+            "CONTROLLER TYPE: UNKNOWN",
+            "CHECK ASSIGNMENTS IN STEAMVR",
+            "BINDING SETTINGS",
+            "",
+            ui.bindChange};
 }
 
 float clampPanelWidth(float meters) {
@@ -599,7 +759,22 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
     for (DashboardButton b : all) {
         bool isTabButton = b >= DashboardButton::TabCall &&
                            b <= DashboardButton::TabOther;
-        if (!isTabButton && tabFor(b) != ctx.tab) continue;
+        // Language switch lives in the header: hit-testable
+        // from every tab, like the tab bar itself.
+        bool isLanguageButton =
+            b == DashboardButton::LanguageEnglish ||
+            b == DashboardButton::LanguageJapanese;
+        if (!isTabButton && !isLanguageButton &&
+            tabFor(b) != ctx.tab)
+            continue;
+        // Log display off: only the on/off toggle remains
+        // on the Chat Log tab; everything below it (and
+        // the preview) is hidden.
+        if (!ctx.chatLogEnabled &&
+            tabFor(b) == SettingsTab::ChatLog &&
+            b != DashboardButton::TabChatLog &&
+            b != DashboardButton::ToggleChatLog)
+            continue;
         // a47: browser-kind row exists only for the external
         // browser, and its second slot is platform-specific.
         if (b == DashboardButton::BrowserAuto ||
@@ -689,20 +864,20 @@ bool DashboardPanel::render(const DashboardView& v) {
     c.roundedRect(6, 6, kWidth - 12, kHeight - 12, 24, kBg);
 
     // Header: connected Muse's avatar or generic mark (a24),
-    // title, version, status pill.
+    // title, status pill, language switch. The version is
+    // only in the footer (bottom-right) and the Other tab.
     drawMuseIcon(c, 64, 56, 34, v.avatar);
-    c.text(116, 30, "STEAMVR VOICE INTERFACE", 4, kText);
+    c.text(116, 24, "STEAMVR VOICE INTERFACE", 4, kText);
     std::string sub = ja ? "Muse用" : "FOR MUSE";
     if (!v.museName.empty() && v.museName != "MUSE")
         sub += "  " + std::string(ui.connected) + v.museName;
-    sub += "  " + std::string(ui.version) + v.version;
-    c.text(118, 72, sub, 2, kMutedText);
+    c.text(118, 68, sub, 2, kMutedText);
     std::string st = statusText(v.language, v.status);
     int pillW = c.textWidth(st, 3) + 60;
     int pillX = kWidth - 32 - pillW;
-    c.roundedRect(pillX, 32, pillW, 44, 22, statusColor(v.status));
-    c.circle(pillX + 24, 54, 8, kBg);
-    c.text(pillX + 40, 43, st, 3, kBg);
+    c.roundedRect(pillX, 16, pillW, 38, 19, statusColor(v.status));
+    c.circle(pillX + 24, 35, 8, kBg);
+    c.text(pillX + 40, 24, st, 3, kBg);
 
     auto sectionLabel = [&](int x, int y, const std::string& s) {
         c.text(x, y, s, 2, kMutedText);
@@ -799,6 +974,18 @@ bool DashboardPanel::render(const DashboardView& v) {
                            r.y + r.h / 2 - (7 * scale) / 2, labels[i],
                            scale, selected ? kText : kMutedText);
         }
+    }
+
+    // Language switch: header, above the tab bar, visible
+    // and operable from every tab (dashboard + desktop).
+    {
+        std::string label = ui.languageLabel;
+        c.text(692 - c.textWidth(label, 2), 68, label, 2,
+               kMutedText);
+        button(DashboardButton::LanguageEnglish, "ENGLISH",
+               v.language == Language::English, kButton, 2);
+        button(DashboardButton::LanguageJapanese, "日本語",
+               v.language == Language::Japanese, kButton, 2);
     }
 
     if (v.tab == SettingsTab::Call) {
@@ -906,14 +1093,14 @@ bool DashboardPanel::render(const DashboardView& v) {
                             ? localizeLine(v.language, v.browserStatus)
                             : std::string(ui.starting)));
 
-        y = infoBox(524, 516, 468, 112, ui.hintTitle);
-        line(548, y, ui.hintLine1);
-        line(548, y + 28, ui.hintLine2);
     } else if (v.tab == SettingsTab::DisplayInput) {
         // a47: Display and Input merged. Left: follow
-        // target, panel size/visibility, language, laser
-        // pointer angle, SteamVR binding settings. Right:
-        // panel position adjustment, bindings, diagnostics.
+        // target, panel size/visibility, laser pointer
+        // angle, hide-when-not-looking. Right: panel
+        // position adjustment, default bindings for the
+        // connected controller, binding-settings button.
+        // (Language lives in the header; input diagnostics
+        // are log-only now.)
         sectionLabel(32, 164, ui.sectionFollow);
         button(DashboardButton::FollowLeft, ui.left,
                v.followTarget == "left", kButton, 2);
@@ -939,15 +1126,9 @@ bool DashboardPanel::render(const DashboardView& v) {
                v.wristPanelVisible ? ui.panelOn : ui.panelOff,
                v.wristPanelVisible, kButton, 2);
 
-        sectionLabel(32, 428, ui.languageLabel);
-        button(DashboardButton::LanguageEnglish, "ENGLISH",
-               v.language == Language::English, kButton, 2);
-        button(DashboardButton::LanguageJapanese, "日本語",
-               v.language == Language::Japanese, kButton, 2);
-
-        sectionLabel(32, 508, ui.sectionLaserAngle);
-        line(32, 538, ui.laserPitch, kMutedText);
-        line(32, 586, ui.laserYaw, kMutedText);
+        sectionLabel(32, 428, ui.sectionLaserAngle);
+        line(32, 458, ui.laserPitch, kMutedText);
+        line(32, 506, ui.laserYaw, kMutedText);
         button(DashboardButton::LaserPitchDown, "-", false);
         button(DashboardButton::LaserPitchUp, "+", false);
         button(DashboardButton::LaserYawDown, "-", false);
@@ -956,17 +1137,15 @@ bool DashboardPanel::render(const DashboardView& v) {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "%+.0f",
                           (double)v.laserPitchDegrees);
-            valueBox({212, 528, 132, 40}, buf);
+            valueBox({212, 448, 132, 40}, buf);
             std::snprintf(buf, sizeof(buf), "%+.0f",
                           (double)v.laserYawDegrees);
-            valueBox({212, 576, 132, 40}, buf);
+            valueBox({212, 496, 132, 40}, buf);
         }
         button(DashboardButton::LaserAngleReset, ui.laserAngleReset,
                v.laserPitchDegrees == kLaserPitchDefaultDegrees &&
                    v.laserYawDegrees == kLaserYawDefaultDegrees,
                kButton, 2);
-        button(DashboardButton::OpenBindingUi, ui.openBindingUi,
-               false, kButton, 2);
         if (v.followTarget != "hmd") {
             // b4: hand-following only.
             button(DashboardButton::TogglePanelHideNotLooking,
@@ -974,7 +1153,7 @@ bool DashboardPanel::render(const DashboardView& v) {
                        ? ui.panelHideNotLookingOn
                        : ui.panelHideNotLookingOff,
                    v.panelHideWhenNotLooking, kButton, 2);
-            line(32, 795, ui.panelLookSensitivity,
+            line(32, 663, ui.panelLookSensitivity,
                  v.panelHideWhenNotLooking ? kText
                                            : kMutedText);
             button(DashboardButton::PanelLookSensitivityDown,
@@ -985,13 +1164,13 @@ bool DashboardPanel::render(const DashboardView& v) {
             std::snprintf(buf, sizeof(buf), "%d%%",
                           clampPanelLookSensitivity(
                               v.panelLookSensitivity));
-            valueBox({360, 784, 72, 40}, buf);
+            valueBox({360, 652, 72, 40}, buf);
         } else {
-        line(32, 744,
+        line(32, 612,
              ja ? "独自レーザーポインターは常時オンです"
                 : "OWN LASER POINTER: ALWAYS ON",
              kMutedText);
-        line(32, 772,
+        line(32, 640,
              ja ? "グローバル入力はオフ固定です"
                 : "GLOBAL INPUT: FIXED OFF",
              kMutedText);
@@ -1045,85 +1224,36 @@ bool DashboardPanel::render(const DashboardView& v) {
                                   : ui.avatarRefetch,
                v.avatarRefetching, kButton, 2);
 
-        int y = infoBox(524, 536, 468, 120, ui.infoBindings);
-        auto bindLine = [&](int yy, const std::string& text) {
-            if (!ja) {
-                line(548, yy, truncChars(text, 35));
-                return;
-            }
-            const std::string sep = "　";
-            size_t pos = text.find(sep);
-            if (pos == std::string::npos) {
-                line(548, yy, text);
-                return;
-            }
-            line(548, yy, text.substr(0, pos));
-            line(724, yy, text.substr(pos + sep.size()));
-        };
-        bindLine(y,
-                 std::string(v.talkMode == TalkMode::Toggle
-                                 ? ui.bindTalkToggle
-                                 : ui.bindTalk) +
-                     (v.museName.empty() ? std::string("MUSE")
-                                         : v.museName.substr(0, 12)));
-        bindLine(y + 17, ui.bindStartEnd);
-        bindLine(y + 34, ui.bindExpand);
-        bindLine(y + 51, ui.bindPointer);
-        line(548, y + 68, truncChars(ui.bindChange, boxChars),
-             kMutedText);
-
-        y = infoBox(524, 664, 468, 172, ui.infoDiagnostics);
-        auto diagLine = [&](int yy, const char* name, bool active,
-                            bool pressed) {
-            c.circle(556, yy + 7, 6,
-                     pressed ? kTalkActive : active ? kAccent : kDanger);
-            line(572, yy, name);
-            line(ja ? 732 : 780, yy,
-                 std::string(active ? ui.active : ui.inactive) +
-                     (pressed ? std::string("  ") + ui.pressed : ""));
-        };
-        diagLine(y, ui.diagTalk, v.input.talkActive,
-                 v.input.talkPressed);
-        diagLine(y + 22, ui.diagStartEnd, v.input.toggleActive,
-                 v.input.togglePressed);
-        diagLine(y + 44, ui.diagExpand, v.input.expandActive,
-                 v.input.expandPressed);
-        line(548, y + 66,
-             truncChars((ja ? std::string(ui.lastPrefix) +
-                                  v.input.lastEvent.substr(0, 12)
-                            : std::string(ui.lastPrefix) +
-                                  v.input.lastEvent) +
-                            (v.input.lastEventAgeSec >= 0
-                                 ? (ja ? "（" +
-                                             std::to_string(
-                                                 v.input.lastEventAgeSec) +
-                                             "秒前）"
-                                       : " AGE " +
-                                             std::to_string(
-                                                 v.input.lastEventAgeSec) +
-                                             "S")
-                                 : ""),
-                        ja ? 32 : 35),
-             kMutedText);
-        line(548, y + 88,
-             truncChars(std::string(ui.laserPrefix) +
-                            (v.input.aimingAtPanel ? ui.laserAiming
-                                                   : ui.laserOffPanel) +
-                            "  " + ui.dashPrefix +
-                            (v.input.dashboardVisible ? ui.dashOpen
-                                                      : ui.dashClosed),
-                        ja ? 32 : 35));
-        line(548, y + 110,
-             truncChars(std::string(v.input.inputAvailable
-                                        ? ui.inputOk
-                                        : ui.inputBlocked) +
-                            "  DEV L" +
-                            std::to_string(v.input.leftDevice) + " R" +
-                            std::to_string(v.input.rightDevice) +
-                            " SCENE " +
-                            std::to_string(v.input.scenePid),
-                        ja ? 32 : 35),
-             v.input.inputAvailable ? kText : kDanger);
+        {
+            auto bindLines = dashboardBindingLines(
+                v.controllerKind, v.language, v.talkMode,
+                v.museName);
+            int y = infoBox(524, 536, 468, 120,
+                            bindLines.empty() ? ui.infoBindings
+                                              : bindLines[0]);
+            auto bindLine = [&](int yy, const std::string& text) {
+                if (!ja) {
+                    line(548, yy, truncChars(text, 35));
+                    return;
+                }
+                const std::string sep = "　";
+                size_t pos = text.find(sep);
+                if (pos == std::string::npos) {
+                    line(548, yy, text);
+                    return;
+                }
+                line(548, yy, text.substr(0, pos));
+                line(724, yy, text.substr(pos + sep.size()));
+            };
+            for (size_t i = 1; i < bindLines.size() && i <= 4; ++i)
+                bindLine(y + (int)(i - 1) * 17, bindLines[i]);
+            if (bindLines.size() > 5)
+                line(548, y + 68,
+                     truncChars(bindLines[5], boxChars),
+                     kMutedText);
+        }
+        button(DashboardButton::OpenBindingUi, ui.openBindingUi,
+               false, kButton, 2);
     } else if (v.tab == SettingsTab::ChatLog) {
         // a47: all chat-log settings in one tab, with the
         // live preview (test sentences) on the right.
@@ -1131,144 +1261,150 @@ bool DashboardPanel::render(const DashboardView& v) {
         button(DashboardButton::ToggleChatLog,
                v.chatLogEnabled ? ui.chatLogOn : ui.chatLogOff,
                v.chatLogEnabled, kButton, 2);
-        button(DashboardButton::ChatLogSecondsDown, "-", false);
-        button(DashboardButton::ChatLogSecondsUp, "+", false);
-        {
-            std::string secs = std::to_string(v.chatLogSeconds) +
-                               " " + ui.chatLogSeconds;
-            c.roundedRect(328, 184, 100, 52, 16,
-                          Color{23, 32, 48, 255});
-            c.textCentered(378, 200, secs, 2,
-                           v.chatLogEnabled ? kText : kMutedText);
-        }
-        button(DashboardButton::ToggleChatKeepExpanded,
-               v.chatLogKeepExpanded ? ui.chatKeepExpandedOn
-                                     : ui.chatKeepExpandedOff,
-               v.chatLogKeepExpanded, kButton, 2);
+        // Log display off: everything below the toggle
+        // (settings + preview) stays hidden; turning it
+        // on expands the rest of the tab.
+        if (v.chatLogEnabled) {
+            // Heading above the seconds value, on the
+            // section-label line: the value alone ("8秒")
+            // did not say what the number meant, and a
+            // label inside the value box was still unclear.
+            Rect heading =
+                dashboardChatLogDisplayTimeHeadingRect(
+                    v.language);
+            sectionLabel(heading.x, heading.y,
+                         ui.chatDisplayTime);
+            button(DashboardButton::ChatLogSecondsDown, "-", false);
+            button(DashboardButton::ChatLogSecondsUp, "+", false);
+            valueBox(chatLogSecondsValueRect(),
+                     chatLogSecondsValueLabel(v.language,
+                                              v.chatLogSeconds));
+            button(DashboardButton::ToggleChatKeepExpanded,
+                   v.chatLogKeepExpanded ? ui.chatKeepExpandedOn
+                                         : ui.chatKeepExpandedOff,
+                   v.chatLogKeepExpanded, kButton, 2);
 
-        sectionLabel(32, 324, ui.chatFontSize);
-        button(DashboardButton::ChatFontSmall, ui.chatFontSmall,
-               v.chatLogFontSize == ChatLogFontSize::Small, kButton,
-               2);
-        button(DashboardButton::ChatFontMedium, ui.chatFontMedium,
-               v.chatLogFontSize == ChatLogFontSize::Medium, kButton,
-               2);
-        button(DashboardButton::ChatFontLarge, ui.chatFontLarge,
-               v.chatLogFontSize == ChatLogFontSize::Large, kButton,
-               2);
+            sectionLabel(32, 324, ui.chatFontSize);
+            button(DashboardButton::ChatFontSmall, ui.chatFontSmall,
+                   v.chatLogFontSize == ChatLogFontSize::Small, kButton,
+                   2);
+            button(DashboardButton::ChatFontMedium, ui.chatFontMedium,
+                   v.chatLogFontSize == ChatLogFontSize::Medium, kButton,
+                   2);
+            button(DashboardButton::ChatFontLarge, ui.chatFontLarge,
+                   v.chatLogFontSize == ChatLogFontSize::Large, kButton,
+                   2);
 
-        sectionLabel(32, 404, ui.chatPopupSize);
-        button(DashboardButton::ChatPopupSmall, ui.chatFontSmall,
-               v.chatLogPopupSize == ChatLogPopupSize::Small,
-               kButton, 2);
-        button(DashboardButton::ChatPopupMedium, ui.chatFontMedium,
-               v.chatLogPopupSize == ChatLogPopupSize::Medium,
-               kButton, 2);
-        button(DashboardButton::ChatPopupLarge, ui.chatFontLarge,
-               v.chatLogPopupSize == ChatLogPopupSize::Large,
-               kButton, 2);
-
-        // a48: placement mode + separated-only rows.
-        sectionLabel(32, 468, ui.chatPlacement);
-        button(DashboardButton::ChatDocked, ui.chatDocked,
-               v.chatLogDocked, kButton, 2);
-        button(DashboardButton::ChatSeparated, ui.chatSeparated,
-               !v.chatLogDocked, kButton, 2);
-        if (!v.chatLogDocked) {
-            sectionLabel(32, 548, ui.chatFollow);
-            button(DashboardButton::ChatFollowLeft, ui.left,
-                   v.chatLogFollowTarget == "left", kButton, 2);
-            button(DashboardButton::ChatFollowRight, ui.right,
-                   v.chatLogFollowTarget == "right", kButton, 2);
-            button(DashboardButton::ChatFollowHmd, ui.hmd,
-                   v.chatLogFollowTarget == "hmd", kButton, 2);
-            button(DashboardButton::ToggleChatAvatar,
-                   v.chatLogShowAvatar ? ui.chatAvatarOn
-                                       : ui.chatAvatarOff,
-                   v.chatLogShowAvatar, kButton, 2);
-            // b5: delayed follow (separated only): the
-            // strip eases after the head/hand instead of
-            // being rigidly attached.
-            button(DashboardButton::ToggleChatLagFollow,
-                   v.chatLogLagFollow ? ui.chatLagOn
-                                      : ui.chatLagOff,
-                   v.chatLogLagFollow, kButton, 2);
-            line(32, 695, ui.chatLagSpeed,
-                 v.chatLogLagFollow ? kText : kMutedText);
-            button(DashboardButton::ChatLagSpeedDown, "-",
-                   false);
-            button(DashboardButton::ChatLagSpeedUp, "+",
-                   false);
-            {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%d%%",
-                              clampChatLagSpeed(
-                                  v.chatLogLagSpeed));
-                valueBox({360, 684, 72, 36}, buf);
-            }
-        }
-        // b3: max entries shown at once (3 / 5 / 8); the
-        // preview on the right shows that many test bubbles.
-        sectionLabel(32, 728, ui.chatMaxVisible);
-        button(DashboardButton::ChatMaxVisible3,
-               ja ? "3件" : "3", v.chatLogMaxVisible == 3,
-               kButton, 2);
-        button(DashboardButton::ChatMaxVisible5,
-               ja ? "5件" : "5", v.chatLogMaxVisible == 5,
-               kButton, 2);
-        button(DashboardButton::ChatMaxVisible8,
-               ja ? "8件" : "8", v.chatLogMaxVisible == 8,
-               kButton, 2);
-        if (!v.chatDiag.empty())
-            line(32, 800, truncChars(v.chatDiag, 29), kMutedText);
-
-        // b3: docked leaves the right column below empty,
-        // so the preview grows taller there (8 entries stay
-        // readable); separated keeps room for position rows.
-        int previewH = v.chatLogDocked ? 640 : 300;
-        int y = infoBox(524, 164, 468, previewH, ui.chatPreview);
-        drawChatLogPreview(c, v, 548, y, 420,
-                           164 + previewH - y - 16);
-        if (!v.chatLogDocked) {
-            sectionLabel(524, 484, ui.sectionChatPosition);
-            const char* labels[6] = {ui.offsetX, ui.offsetY,
-                                     ui.offsetZ, ui.offsetPitch,
-                                     ui.offsetYaw, ui.offsetRoll};
-            const DashboardButton downs[6] = {
-                DashboardButton::ChatOffsetXDown,
-                DashboardButton::ChatOffsetYDown,
-                DashboardButton::ChatOffsetZDown,
-                DashboardButton::ChatOffsetPitchDown,
-                DashboardButton::ChatOffsetYawDown,
-                DashboardButton::ChatOffsetRollDown};
-            const DashboardButton ups[6] = {
-                DashboardButton::ChatOffsetXUp,
-                DashboardButton::ChatOffsetYUp,
-                DashboardButton::ChatOffsetZUp,
-                DashboardButton::ChatOffsetPitchUp,
-                DashboardButton::ChatOffsetYawUp,
-                DashboardButton::ChatOffsetRollUp};
-            Vec3 euler =
-                panelOffsetEulerDegrees(v.chatOffset.rotation);
-            const float values[6] = {
-                v.chatOffset.position.x * 100.0f,
-                v.chatOffset.position.y * 100.0f,
-                v.chatOffset.position.z * 100.0f,
-                euler.x, euler.y, euler.z};
-            for (int i = 0; i < 6; ++i) {
-                int ry = 504 + i * 38;
-                line(524, ry + 10, labels[i], kMutedText);
-                button(downs[i], "-", false, kButton, 2);
-                button(ups[i], "+", false, kButton, 2);
-                char buf[32];
-                std::snprintf(buf, sizeof(buf),
-                              i < 3 ? "%+.0f cm" : "%+.0f",
-                              (double)values[i]);
-                valueBox({694, ry, 202, 34}, buf);
-            }
-            button(DashboardButton::ResetChatPlacement,
-                   ui.chatResetPos, v.chatOffsetCustomized,
+            sectionLabel(32, 404, ui.chatPopupSize);
+            button(DashboardButton::ChatPopupSmall, ui.chatFontSmall,
+                   v.chatLogPopupSize == ChatLogPopupSize::Small,
                    kButton, 2);
+            button(DashboardButton::ChatPopupMedium, ui.chatFontMedium,
+                   v.chatLogPopupSize == ChatLogPopupSize::Medium,
+                   kButton, 2);
+            button(DashboardButton::ChatPopupLarge, ui.chatFontLarge,
+                   v.chatLogPopupSize == ChatLogPopupSize::Large,
+                   kButton, 2);
+
+            // a48: placement mode + separated-only rows.
+            sectionLabel(32, 468, ui.chatPlacement);
+            button(DashboardButton::ChatDocked, ui.chatDocked,
+                   v.chatLogDocked, kButton, 2);
+            button(DashboardButton::ChatSeparated, ui.chatSeparated,
+                   !v.chatLogDocked, kButton, 2);
+            if (!v.chatLogDocked) {
+                sectionLabel(32, 548, ui.chatFollow);
+                button(DashboardButton::ChatFollowLeft, ui.left,
+                       v.chatLogFollowTarget == "left", kButton, 2);
+                button(DashboardButton::ChatFollowRight, ui.right,
+                       v.chatLogFollowTarget == "right", kButton, 2);
+                button(DashboardButton::ChatFollowHmd, ui.hmd,
+                       v.chatLogFollowTarget == "hmd", kButton, 2);
+                button(DashboardButton::ToggleChatAvatar,
+                       v.chatLogShowAvatar ? ui.chatAvatarOn
+                                           : ui.chatAvatarOff,
+                       v.chatLogShowAvatar, kButton, 2);
+                // b5: delayed follow (separated only): the
+                // strip eases after the head/hand instead of
+                // being rigidly attached.
+                button(DashboardButton::ToggleChatLagFollow,
+                       v.chatLogLagFollow ? ui.chatLagOn
+                                          : ui.chatLagOff,
+                       v.chatLogLagFollow, kButton, 2);
+                line(32, 695, ui.chatLagSpeed,
+                     v.chatLogLagFollow ? kText : kMutedText);
+                button(DashboardButton::ChatLagSpeedDown, "-",
+                       false);
+                button(DashboardButton::ChatLagSpeedUp, "+",
+                       false);
+                {
+                    char buf[32];
+                    std::snprintf(buf, sizeof(buf), "%d%%",
+                                  clampChatLagSpeed(
+                                      v.chatLogLagSpeed));
+                    valueBox({360, 684, 72, 36}, buf);
+                }
+            }
+            // b3: max entries shown at once (3 / 5 / 8); the
+            // preview on the right shows that many test bubbles.
+            sectionLabel(32, 728, ui.chatMaxVisible);
+            button(DashboardButton::ChatMaxVisible3,
+                   ja ? "3件" : "3", v.chatLogMaxVisible == 3,
+                   kButton, 2);
+            button(DashboardButton::ChatMaxVisible5,
+                   ja ? "5件" : "5", v.chatLogMaxVisible == 5,
+                   kButton, 2);
+            button(DashboardButton::ChatMaxVisible8,
+                   ja ? "8件" : "8", v.chatLogMaxVisible == 8,
+                   kButton, 2);
+            // b3: docked leaves the right column below empty,
+            // so the preview grows taller there (8 entries stay
+            // readable); separated keeps room for position rows.
+            int previewH = v.chatLogDocked ? 640 : 300;
+            int y = infoBox(524, 164, 468, previewH, ui.chatPreview);
+            drawChatLogPreview(c, v, 548, y, 420,
+                               164 + previewH - y - 16);
+            if (!v.chatLogDocked) {
+                sectionLabel(524, 484, ui.sectionChatPosition);
+                const char* labels[6] = {ui.offsetX, ui.offsetY,
+                                         ui.offsetZ, ui.offsetPitch,
+                                         ui.offsetYaw, ui.offsetRoll};
+                const DashboardButton downs[6] = {
+                    DashboardButton::ChatOffsetXDown,
+                    DashboardButton::ChatOffsetYDown,
+                    DashboardButton::ChatOffsetZDown,
+                    DashboardButton::ChatOffsetPitchDown,
+                    DashboardButton::ChatOffsetYawDown,
+                    DashboardButton::ChatOffsetRollDown};
+                const DashboardButton ups[6] = {
+                    DashboardButton::ChatOffsetXUp,
+                    DashboardButton::ChatOffsetYUp,
+                    DashboardButton::ChatOffsetZUp,
+                    DashboardButton::ChatOffsetPitchUp,
+                    DashboardButton::ChatOffsetYawUp,
+                    DashboardButton::ChatOffsetRollUp};
+                Vec3 euler =
+                    panelOffsetEulerDegrees(v.chatOffset.rotation);
+                const float values[6] = {
+                    v.chatOffset.position.x * 100.0f,
+                    v.chatOffset.position.y * 100.0f,
+                    v.chatOffset.position.z * 100.0f,
+                    euler.x, euler.y, euler.z};
+                for (int i = 0; i < 6; ++i) {
+                    int ry = 504 + i * 38;
+                    line(524, ry + 10, labels[i], kMutedText);
+                    button(downs[i], "-", false, kButton, 2);
+                    button(ups[i], "+", false, kButton, 2);
+                    char buf[32];
+                    std::snprintf(buf, sizeof(buf),
+                                  i < 3 ? "%+.0f cm" : "%+.0f",
+                                  (double)values[i]);
+                    valueBox({694, ry, 202, 34}, buf);
+                }
+                button(DashboardButton::ResetChatPlacement,
+                       ui.chatResetPos, v.chatOffsetCustomized,
+                       kButton, 2);
+            }
         }
     } else if (v.tab == SettingsTab::Browser) {
         bool webAdapter =
@@ -1385,10 +1521,22 @@ bool DashboardPanel::render(const DashboardView& v) {
         line(548, y + 56, ui.logGuide3);
     }
 
-    // Footer (all tabs): auto-save note + version.
+    // Footer (all tabs): auto-save note + version, with
+    // the update notice (when the startup/manual check
+    // found a newer release) immediately left of the
+    // version so it is visible from every tab.
     c.text(32, 852, ui.settingsSaved, 2, kMutedText);
     std::string ver = std::string(ui.version) + v.version;
-    c.text(kWidth - 32 - c.textWidth(ver, 2), 852, ver, 2, kMutedText);
+    c.text(dashboardFooterVersionX(v.language, v.version), 852,
+           ver, 2, kMutedText);
+    if (v.updateNotice) {
+        Panel::Rect nr = dashboardFooterUpdateNoticeRect(
+            v.language, v.version, v.updateLatestVersion);
+        c.text(nr.x, nr.y,
+               dashboardUpdateNoticeLabel(v.language,
+                                          v.updateLatestVersion),
+               2, kAccent);
+    }
 
     // Frame gate, same as Panel: identical pixels => no re-upload.
     if (hasFrame_ &&

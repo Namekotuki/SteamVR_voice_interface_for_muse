@@ -104,7 +104,7 @@ struct UiStrings {
     const char* sectionChatLog;
     const char* chatLogOn;
     const char* chatLogOff;
-    const char* chatLogSeconds;
+    const char* chatDisplayTime;  // heading above the seconds value
     const char* chatMuse;
     const char* chatUnknown;
     const char* chatExpand;
@@ -190,6 +190,7 @@ struct UiStrings {
     const char* avatarRefetch;      // b4 Display+Input
     const char* avatarRefetching;   // b4, while queued
     const char* chatLagSpeed;       // b5 Chat Log tab
+    const char* updateAvailable;    // footer notice, left of version
 };
 
 const UiStrings& uiStrings(Language lang);

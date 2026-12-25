@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 
 namespace muse_voice {
 
@@ -94,6 +95,31 @@ struct RayPanelHit {
 bool rayHitPanel(const Transform& pointer, const Transform& panel,
                  float widthMeters, float heightMeters,
                  float marginScale, RayPanelHit& hit);
+
+// Chat-strip laser selection across both hands. Candidates
+// are evaluated in order (the panel's pointer hand first,
+// then the other hand); the first actual hit wins. A hit
+// is also "near": the beam/cursor are gated on near, and
+// before this helper a hit on the separated strip did not
+// set near (the near check was skipped on the hit path),
+// so no beam was drawn even though the ray was on the
+// strip -- e.g. a left-hand log aimed at from the right
+// hand showed no laser at all.
+struct LaserCandidate {
+    int device = -1;  // tracked-device index, -1 = absent
+    Transform pose;
+};
+struct ChatLaserSelection {
+    bool aiming = false;  // ray hits the strip content
+    bool nearStrip = false;    // aiming, or within the near margin
+    int device = -1;      // hand to draw the beam from
+    RayPanelHit hit;
+};
+ChatLaserSelection selectChatLaser(
+    const std::vector<LaserCandidate>& candidates,
+    const Transform& chat, float widthMeters,
+    float heightMeters, float pitchDegrees,
+    float yawDegrees);
 
 // a40: click edge gate for the own laser. A press only counts when
 // it starts while aiming; if the trigger/grip was already held when
