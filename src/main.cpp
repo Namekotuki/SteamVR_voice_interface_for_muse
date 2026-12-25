@@ -47,6 +47,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #else
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -58,6 +60,18 @@
 #define MUSE_VOICE_HAVE_D3D11 1
 #include <d3d11.h>
 #include <dxgi.h>
+#endif
+#if !defined(_WIN32) && defined(MUSE_VOICE_HAVE_OPENVR)
+// Linux / SteamOS: persistent OpenGL textures via a surfaceless
+// EGL context (see GlPanelTexture below), the counterpart of the
+// Windows D3D11 path. libEGL/libGLESv2 are dlopen'ed at runtime,
+// so the binary gains no link-time dependency and simply falls
+// back to SetOverlayRaw where they are unavailable.
+#define MUSE_VOICE_HAVE_EGL_GL 1
+#include <dlfcn.h>
+#endif
+#if defined(MUSE_VOICE_HAVE_D3D11) || defined(MUSE_VOICE_HAVE_EGL_GL)
+#define MUSE_VOICE_HAVE_GPU_TEXTURE 1
 #endif
 
 namespace fs = std::filesystem;
@@ -1017,13 +1031,318 @@ struct D3DPanelTexture {
     }
     // Overwrite the texture contents in place (same allocation, so the
     // compositor never sees the texture go away).
-    void upload(const uint8_t* rgba, uint32_t width) {
+    bool upload(const uint8_t* rgba, uint32_t width) {
         context->UpdateSubresource(texture, 0, nullptr, rgba, width * 4,
                                    0);
         context->Flush();
+        return true;
+    }
+    vr::Texture_t vrTexture() const {
+        vr::Texture_t tex{};
+        tex.handle = sharedHandle;
+        tex.eType = vr::TextureType_DXGISharedHandle;
+        tex.eColorSpace = vr::ColorSpace_Auto;
+        return tex;
     }
 };
+using GpuPanelTexture = D3DPanelTexture;
 #endif  // MUSE_VOICE_HAVE_D3D11
+
+#ifdef MUSE_VOICE_HAVE_EGL_GL
+// Persistent OpenGL texture updated in place and handed to SteamVR
+// as TextureType_OpenGL: the Linux/SteamOS counterpart of
+// D3DPanelTexture above.
+//
+// Why this exists (b8 device report): the v0.2.2 in-place-texture
+// fix only ever landed on Windows. On the Steam Frame standalone
+// every surface fell back to SetOverlayRaw, which SteamVR treats
+// as a brand-new texture (allocate + upload) on every call, so
+// the dashboard settings screen blinked out for a frame every
+// time the laser touched a button and the hover highlight
+// changed the pixels -- the same blink the panel had in v0.2.1,
+// just on the platform that never got the GPU path.
+//
+// A surfaceless EGL context (Mesa EGL_PLATFORM_SURFACELESS_MESA,
+// with a 1x1 pbuffer fallback) owns one texture per surface;
+// uploads overwrite it in place via glTexSubImage2D and the same
+// texture name is re-submitted, so the compositor never sees the
+// texture go away. libEGL/libGLESv2 are dlopen'ed: no link-time
+// dependency, and any failure (library missing, no surfaceless
+// context, texture creation error) leaves the caller on the
+// SetOverlayRaw fallback, where hover highlights are suppressed
+// instead (see hoverHighlightEnabled in panel.hpp).
+struct GlContext {
+    using EglGetDisplayFn = void* (*)(void*);
+    using EglGetPlatformDisplayFn = void* (*)(unsigned int, void*,
+                                              const int32_t*);
+    using EglInitializeFn = unsigned int (*)(void*, int32_t*, int32_t*);
+    using EglBindApiFn = unsigned int (*)(unsigned int);
+    using EglChooseConfigFn = unsigned int (*)(void*, const int32_t*,
+                                               void**, int32_t, int32_t*);
+    using EglCreateContextFn = void* (*)(void*, void*, void*,
+                                         const int32_t*);
+    using EglCreatePbufferSurfaceFn = void* (*)(void*, void*,
+                                                const int32_t*);
+    using EglMakeCurrentFn = unsigned int (*)(void*, void*, void*, void*);
+    using EglGetErrorFn = int32_t (*)();
+    using EglGetProcAddressFn = void* (*)(const char*);
+    using GlGenTexturesFn = void (*)(int32_t, uint32_t*);
+    using GlDeleteTexturesFn = void (*)(int32_t, const uint32_t*);
+    using GlBindTextureFn = void (*)(unsigned int, uint32_t);
+    using GlTexParameteriFn = void (*)(unsigned int, unsigned int, int32_t);
+    using GlTexImage2DFn = void (*)(unsigned int, int32_t, int32_t, int32_t,
+                                    int32_t, int32_t, unsigned int,
+                                    unsigned int, const void*);
+    using GlTexSubImage2DFn = void (*)(unsigned int, int32_t, int32_t,
+                                       int32_t, int32_t, int32_t,
+                                       unsigned int, unsigned int,
+                                       const void*);
+    using GlFinishFn = void (*)();
+    using GlGetErrorFn = unsigned int (*)();
+    using GlGetStringFn = const unsigned char* (*)(unsigned int);
+
+    bool tried = false;
+    bool ok = false;
+    void* display = nullptr;
+    void* context = nullptr;
+    GlGenTexturesFn genTextures = nullptr;
+    GlDeleteTexturesFn deleteTextures = nullptr;
+    GlBindTextureFn bindTexture = nullptr;
+    GlTexParameteriFn texParameteri = nullptr;
+    GlTexImage2DFn texImage2D = nullptr;
+    GlTexSubImage2DFn texSubImage2D = nullptr;
+    GlFinishFn finish = nullptr;
+    GlGetErrorFn getError = nullptr;
+
+    static GlContext& instance() {
+        static GlContext ctx;  // leaked on purpose: process-lifetime
+        return ctx;
+    }
+    bool init() {
+        if (tried) return ok;
+        tried = true;
+        void* egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!egl) egl = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL);
+        if (!egl) {
+            logPrintf("[muse-voice] WARNING: libEGL not loadable (%s); "
+                      "falling back to SetOverlayRaw.\n",
+                      dlerror());
+            return false;
+        }
+        auto sym = [&](const char* name) {
+            return dlsym(egl, name);
+        };
+        auto getDisplay = (EglGetDisplayFn)sym("eglGetDisplay");
+        auto initialize = (EglInitializeFn)sym("eglInitialize");
+        auto bindApi = (EglBindApiFn)sym("eglBindAPI");
+        auto chooseConfig = (EglChooseConfigFn)sym("eglChooseConfig");
+        auto createContext = (EglCreateContextFn)sym("eglCreateContext");
+        auto createPbuffer =
+            (EglCreatePbufferSurfaceFn)sym("eglCreatePbufferSurface");
+        auto makeCurrent = (EglMakeCurrentFn)sym("eglMakeCurrent");
+        auto eglGetError = (EglGetErrorFn)sym("eglGetError");
+        auto getProc = (EglGetProcAddressFn)sym("eglGetProcAddress");
+        if (!getDisplay || !initialize || !bindApi || !chooseConfig ||
+            !createContext || !makeCurrent || !eglGetError) {
+            logPrintf("[muse-voice] WARNING: libEGL is missing entry "
+                      "points; falling back to SetOverlayRaw.\n");
+            return false;
+        }
+        // Surfaceless Mesa display first: the app has no window and
+        // may run without DISPLAY/WAYLAND_DISPLAY in the VR session.
+        constexpr unsigned int kPlatformSurfacelessMesa = 0x31DD;
+        auto getPlatformDisplay = (EglGetPlatformDisplayFn)sym(
+            "eglGetPlatformDisplay");
+        if (!getPlatformDisplay && getProc)
+            getPlatformDisplay = (EglGetPlatformDisplayFn)getProc(
+                "eglGetPlatformDisplayEXT");
+        if (getPlatformDisplay)
+            display = getPlatformDisplay(kPlatformSurfacelessMesa,
+                                         nullptr, nullptr);
+        if (!display) display = getDisplay(nullptr);
+        int32_t major = 0, minor = 0;
+        if (!display || !initialize(display, &major, &minor)) {
+            logPrintf("[muse-voice] WARNING: eglInitialize failed "
+                      "(0x%x); falling back to SetOverlayRaw.\n",
+                      (unsigned)eglGetError());
+            return false;
+        }
+        constexpr unsigned int kOpenGlEsApi = 0x30A0;
+        if (!bindApi(kOpenGlEsApi)) {
+            logPrintf("[muse-voice] WARNING: eglBindAPI(ES) failed "
+                      "(0x%x); falling back to SetOverlayRaw.\n",
+                      (unsigned)eglGetError());
+            return false;
+        }
+        // EGL_SURFACE_TYPE / EGL_RENDERABLE_TYPE / EGL_NONE.
+        const int32_t configAttribs[] = {0x3033, 0x0001 /*PBUFFER*/,
+                                         0x3040, 0x0004 /*ES2*/,
+                                         0x3038};
+        void* config = nullptr;
+        int32_t numConfigs = 0;
+        if (!chooseConfig(display, configAttribs, &config, 1,
+                          &numConfigs) ||
+            numConfigs < 1) {
+            const int32_t anyAttribs[] = {0x3040, 0x0004, 0x3038};
+            if (!chooseConfig(display, anyAttribs, &config, 1,
+                              &numConfigs) ||
+                numConfigs < 1) {
+                logPrintf("[muse-voice] WARNING: eglChooseConfig "
+                          "failed (0x%x); falling back to "
+                          "SetOverlayRaw.\n",
+                          (unsigned)eglGetError());
+                return false;
+            }
+        }
+        // EGL_CONTEXT_CLIENT_VERSION = 2, EGL_NONE.
+        const int32_t contextAttribs[] = {0x3098, 2, 0x3038};
+        context = createContext(display, config, nullptr,
+                                contextAttribs);
+        if (!context) {
+            logPrintf("[muse-voice] WARNING: eglCreateContext failed "
+                      "(0x%x); falling back to SetOverlayRaw.\n",
+                      (unsigned)eglGetError());
+            return false;
+        }
+        if (!makeCurrent(display, nullptr, nullptr, context)) {
+            // No EGL_KHR_surfaceless_context: use a 1x1 pbuffer.
+            void* surface = nullptr;
+            if (createPbuffer) {
+                // EGL_WIDTH / EGL_HEIGHT / EGL_NONE.
+                const int32_t pbufferAttribs[] = {0x3057, 1, 0x3056, 1,
+                                                  0x3038};
+                surface = createPbuffer(display, config,
+                                        pbufferAttribs);
+            }
+            if (!surface ||
+                !makeCurrent(display, surface, surface, context)) {
+                logPrintf("[muse-voice] WARNING: eglMakeCurrent "
+                          "failed (0x%x); falling back to "
+                          "SetOverlayRaw.\n",
+                          (unsigned)eglGetError());
+                return false;
+            }
+        }
+        void* gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
+        if (!gles) gles = dlopen("libGLESv2.so", RTLD_NOW | RTLD_LOCAL);
+        auto glSym = [&](const char* name) -> void* {
+            void* fn = gles ? dlsym(gles, name) : nullptr;
+            if (!fn && getProc) fn = getProc(name);
+            return fn;
+        };
+        genTextures = (GlGenTexturesFn)glSym("glGenTextures");
+        deleteTextures = (GlDeleteTexturesFn)glSym("glDeleteTextures");
+        bindTexture = (GlBindTextureFn)glSym("glBindTexture");
+        texParameteri = (GlTexParameteriFn)glSym("glTexParameteri");
+        texImage2D = (GlTexImage2DFn)glSym("glTexImage2D");
+        texSubImage2D = (GlTexSubImage2DFn)glSym("glTexSubImage2D");
+        finish = (GlFinishFn)glSym("glFinish");
+        getError = (GlGetErrorFn)glSym("glGetError");
+        if (!genTextures || !bindTexture || !texParameteri ||
+            !texImage2D || !texSubImage2D || !finish || !getError) {
+            logPrintf("[muse-voice] WARNING: GLES2 entry points "
+                      "missing; falling back to SetOverlayRaw.\n");
+            return false;
+        }
+        auto getString = (GlGetStringFn)glSym("glGetString");
+        const unsigned char* renderer =
+            getString ? getString(0x1F01 /*GL_RENDERER*/) : nullptr;
+        logPrintf("[muse-voice] EGL/GLES2 surfaceless context ready "
+                  "(EGL %d.%d, renderer: %s)\n",
+                  major, minor,
+                  renderer ? (const char*)renderer : "(unknown)");
+        ok = true;
+        return true;
+    }
+};
+
+struct GlPanelTexture {
+    uint32_t texture = 0;
+    uint32_t width = 0, height = 0;
+
+    ~GlPanelTexture() {
+        GlContext& gl = GlContext::instance();
+        if (texture && gl.ok && gl.deleteTextures)
+            gl.deleteTextures(1, &texture);
+    }
+    bool allocate(uint32_t w, uint32_t h) {
+        GlContext& gl = GlContext::instance();
+        constexpr unsigned int kTexture2D = 0x0DE1;
+        constexpr unsigned int kRgba = 0x1908;
+        constexpr unsigned int kUnsignedByte = 0x1401;
+        gl.bindTexture(kTexture2D, texture);
+        gl.texParameteri(kTexture2D, 0x2801 /*MIN_FILTER*/,
+                         0x2601 /*LINEAR*/);
+        gl.texParameteri(kTexture2D, 0x2800 /*MAG_FILTER*/,
+                         0x2601 /*LINEAR*/);
+        gl.texParameteri(kTexture2D, 0x2802 /*WRAP_S*/,
+                         0x812F /*CLAMP_TO_EDGE*/);
+        gl.texParameteri(kTexture2D, 0x2803 /*WRAP_T*/,
+                         0x812F /*CLAMP_TO_EDGE*/);
+        // Rows are uploaded top-first, exactly like SetOverlayRaw
+        // and the D3D11 path; overlay UV v=0 is the top edge, so
+        // no texture-bounds flip is applied.
+        gl.texImage2D(kTexture2D, 0, (int32_t)kRgba, (int32_t)w,
+                      (int32_t)h, 0, kRgba, kUnsignedByte, nullptr);
+        unsigned int err = gl.getError();
+        if (err != 0) {
+            logPrintf("[muse-voice] WARNING: glTexImage2D %ux%u "
+                      "failed (0x%x); falling back to "
+                      "SetOverlayRaw.\n",
+                      w, h, err);
+            return false;
+        }
+        width = w;
+        height = h;
+        return true;
+    }
+    bool init(uint32_t w, uint32_t h) {
+        GlContext& gl = GlContext::instance();
+        if (!gl.init()) return false;
+        gl.genTextures(1, &texture);
+        if (!texture) return false;
+        if (!allocate(w, h)) {
+            if (gl.deleteTextures) gl.deleteTextures(1, &texture);
+            texture = 0;
+            return false;
+        }
+        return true;
+    }
+    // Same texture name, new storage (chat-log popup size change;
+    // settings change only, never per frame -- mirrors the D3D11
+    // resize).
+    bool resize(uint32_t w, uint32_t h) {
+        if (!texture) return false;
+        if (w == width && h == height) return true;
+        return allocate(w, h);
+    }
+    // Overwrite the texture contents in place (same allocation, so
+    // the compositor never sees the texture go away). glFinish
+    // makes the upload visible before the name is re-submitted.
+    bool upload(const uint8_t* rgba, uint32_t w) {
+        GlContext& gl = GlContext::instance();
+        constexpr unsigned int kTexture2D = 0x0DE1;
+        constexpr unsigned int kRgba = 0x1908;
+        constexpr unsigned int kUnsignedByte = 0x1401;
+        gl.bindTexture(kTexture2D, texture);
+        gl.texSubImage2D(kTexture2D, 0, 0, 0, (int32_t)w,
+                         (int32_t)height, kRgba, kUnsignedByte, rgba);
+        gl.finish();
+        // A failed upload must not be submitted as if it were the
+        // new frame: the caller falls back to SetOverlayRaw for
+        // this frame instead of leaving a stale texture up.
+        return gl.getError() == 0;
+    }
+    vr::Texture_t vrTexture() const {
+        vr::Texture_t tex{};
+        tex.handle = (void*)(uintptr_t)texture;
+        tex.eType = vr::TextureType_OpenGL;
+        tex.eColorSpace = vr::ColorSpace_Auto;
+        return tex;
+    }
+};
+using GpuPanelTexture = GlPanelTexture;
+#endif  // MUSE_VOICE_HAVE_EGL_GL
 
 int runOverlay(const std::string& exeDir, const std::string& configPath,
                App& app) {
@@ -1455,70 +1774,114 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     vr::VROverlay()->SetOverlayInputMethod(
         overlay, vr::VROverlayInputMethod_None);
 
-    // Texture presentation (v0.2.2): persistent D3D11 textures updated
-    // in place on Windows; SetOverlayRaw only as a fallback (other
-    // platforms, or if D3D11/shared-handle setup fails). The fallback
-    // path blinks briefly on content change, which is exactly the bug
-    // this avoids, so log clearly which path is active. The wrist
-    // panel and the dashboard panel each get their own texture.
-#ifdef MUSE_VOICE_HAVE_D3D11
-    D3DPanelTexture gpuTexture;
+    // Texture presentation (v0.2.2): persistent GPU textures updated
+    // in place -- D3D11 shared handles on Windows, OpenGL textures
+    // via surfaceless EGL on Linux/SteamOS. SetOverlayRaw only as a
+    // fallback (GPU setup failed); it blinks briefly on content
+    // change, which is exactly the bug this avoids, so log clearly
+    // which path is active. The wrist panel and the dashboard panel
+    // each get their own texture. (Until this EGL path existed the
+    // standalone build always took the fallback, and the dashboard
+    // blinked on every laser hover -- b8 device report.)
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
+    GpuPanelTexture gpuTexture;
     bool useGpuTexture = gpuTexture.init(Panel::kWidth, Panel::kHeight);
-    D3DPanelTexture dashGpuTexture;
+    GpuPanelTexture dashGpuTexture;
     bool useDashGpuTexture =
         dashGpuTexture.init(DashboardPanel::kWidth, DashboardPanel::kHeight);
     if (!useGpuTexture || !useDashGpuTexture)
-        logPrintf("[muse-voice] WARNING: D3D11 texture unavailable; falling "
-                    "back to SetOverlayRaw (panel may blink on content "
-                    "change).\n");
+        logPrintf("[muse-voice] WARNING: GPU texture unavailable; falling "
+                    "back to SetOverlayRaw (hover highlights suppressed "
+                    "so the surface does not blink on laser touch).\n");
 #else
     bool useGpuTexture = false;
     bool useDashGpuTexture = false;
 #endif
-    auto present = [&](vr::VROverlayHandle_t handle,
+    // Returns whether SteamVR accepted the frame. Callers feed
+    // this into SurfacePresentGate: a rejected/dropped present
+    // must be retried, because render() has already made the new
+    // pixels the frame gate's baseline -- ignoring the result
+    // (the old behaviour) froze the surface on the previous
+    // texture while input kept working underneath (b8 report).
+    // Failures are logged on the first occurrence and then at
+    // most once per 100 consecutive failures, so a persistently
+    // failing compositor cannot flood the log at present rate.
+    int presentFailStreak = 0;
+    auto present = [&](const char* surface,
+                       vr::VROverlayHandle_t handle,
                        const uint8_t* data, int w, int h,
                        bool& useGpu
-#ifdef MUSE_VOICE_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
                        ,
-                       D3DPanelTexture& gpu
+                       GpuPanelTexture& gpu
 #endif
-                       ) {
-#ifdef MUSE_VOICE_HAVE_D3D11
+                       ) -> bool {
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
         if (useGpu) {
-            gpu.upload(data, (uint32_t)w);
-            vr::Texture_t tex{};
-            tex.handle = gpu.sharedHandle;
-            tex.eType = vr::TextureType_DXGISharedHandle;
-            tex.eColorSpace = vr::ColorSpace_Auto;
-            auto e = vr::VROverlay()->SetOverlayTexture(handle, &tex);
-            if (e == vr::VROverlayError_None) return;
-            logPrintf("[muse-voice] WARNING: SetOverlayTexture failed (%d); "
-                        "falling back to SetOverlayRaw.\n",
-                        (int)e);
+            if (gpu.upload(data, (uint32_t)w)) {
+                vr::Texture_t tex = gpu.vrTexture();
+                auto e =
+                    vr::VROverlay()->SetOverlayTexture(handle, &tex);
+                if (e == vr::VROverlayError_None) {
+                    presentFailStreak = 0;
+                    return true;
+                }
+                logPrintf("[muse-voice] WARNING: SetOverlayTexture "
+                            "(%s) failed (%d); falling back to "
+                            "SetOverlayRaw.\n",
+                            surface, (int)e);
+            } else {
+                logPrintf("[muse-voice] WARNING: GPU texture upload "
+                            "(%s) failed; falling back to "
+                            "SetOverlayRaw.\n",
+                            surface);
+            }
             useGpu = false;
         }
 #else
         (void)useGpu;
 #endif
-        vr::VROverlay()->SetOverlayRaw(handle, (void*)data, w, h, 4);
+        auto e = vr::VROverlay()->SetOverlayRaw(handle, (void*)data,
+                                                 w, h, 4);
+        if (e == vr::VROverlayError_None) {
+            presentFailStreak = 0;
+            return true;
+        }
+        if (presentFailStreak % 100 == 0)
+            logPrintf("[muse-voice] WARNING: SetOverlayRaw (%s) "
+                        "failed (%d); will retry the same frame.\n",
+                        surface, (int)e);
+        ++presentFailStreak;
+        return false;
     };
-    auto presentPanel = [&]() {
-        present(overlay, app.panel.data(), Panel::kWidth, Panel::kHeight,
-                useGpuTexture
-#ifdef MUSE_VOICE_HAVE_D3D11
-                ,
-                gpuTexture
+    SurfacePresentGate panelGate;
+    auto presentPanel = [&]() -> bool {
+        return present("panel", overlay, app.panel.data(),
+                       Panel::kWidth, Panel::kHeight, useGpuTexture
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
+                       ,
+                       gpuTexture
 #endif
         );
     };
     // Upload the first frame before showing, so the panel never
     // appears blank.
-    app.panel.render(app.view());
-    presentPanel();
-    app.dirty = false;
+    {
+        PanelView v = app.view();
+        if (!hoverHighlightEnabled(useGpuTexture))
+            v.hover = PanelButton::None;
+        app.panel.render(v);
+    }
+    panelGate.presented(presentPanel());
+    app.dirty = panelGate.forcePresent;
     logPrintf("[muse-voice] panel texture path: %s\n",
-                useGpuTexture ? "D3D11 shared handle (in-place updates)"
-                              : "SetOverlayRaw (fallback)");
+                useGpuTexture
+#ifdef MUSE_VOICE_HAVE_D3D11
+                    ? "D3D11 shared handle (in-place updates)"
+#else
+                    ? "OpenGL texture via EGL (in-place updates)"
+#endif
+                    : "SetOverlayRaw (fallback)");
     app.chatPopups.setEnabled(app.cfg.chatLogEnabled);
     app.chatPopups.setSeconds(app.cfg.chatLogSeconds);
     app.chatPopups.setKeepExpanded(app.cfg.chatLogKeepExpanded);
@@ -1579,8 +1942,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             vr::VROverlay()->HideOverlay(chatOverlay);
         }
     }
-#ifdef MUSE_VOICE_HAVE_D3D11
-    D3DPanelTexture chatGpuTexture;
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
+    GpuPanelTexture chatGpuTexture;
     bool useChatGpuTexture = chatGpuTexture.init(
         chatPopupTextureWidth(app.cfg.chatLogPopupSize),
         chatPopupTextureHeight(app.cfg.chatLogPopupSize,
@@ -1588,11 +1951,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #else
     bool useChatGpuTexture = false;
 #endif
-    auto presentChat = [&]() {
-        if (chatOverlay == vr::k_ulOverlayHandleInvalid) return;
+    auto presentChat = [&]() -> bool {
+        if (chatOverlay == vr::k_ulOverlayHandleInvalid) return true;
         int cw = app.chatPanel.width();
         int ch = app.chatPanel.height();
-#ifdef MUSE_VOICE_HAVE_D3D11
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
         // a45: popup-size change resized the texture; follow
         // it in the GPU texture and the mouse scale.
         if (useChatGpuTexture &&
@@ -1609,9 +1972,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                           app.cfg.chatLogPopupSize));
         }
 #endif
-        present(chatOverlay, app.chatPanel.data(), cw, ch,
-                useChatGpuTexture
-#ifdef MUSE_VOICE_HAVE_D3D11
+        return present("chatlog", chatOverlay, app.chatPanel.data(),
+                       cw, ch, useChatGpuTexture
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
                 ,
                 chatGpuTexture
 #endif
@@ -1743,11 +2106,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // wrist panel stays visible alongside it (toggleable in the UI).
     vr::VROverlayHandle_t dashOverlay = vr::k_ulOverlayHandleInvalid;
     vr::VROverlayHandle_t dashThumb = vr::k_ulOverlayHandleInvalid;
-    auto presentDashboard = [&]() {
-        if (dashOverlay == vr::k_ulOverlayHandleInvalid) return;
-        present(dashOverlay, app.dashboard.data(), DashboardPanel::kWidth,
-                DashboardPanel::kHeight, useDashGpuTexture
-#ifdef MUSE_VOICE_HAVE_D3D11
+    SurfacePresentGate dashGate;
+    auto presentDashboard = [&]() -> bool {
+        if (dashOverlay == vr::k_ulOverlayHandleInvalid) return true;
+        return present("dashboard", dashOverlay, app.dashboard.data(),
+                       DashboardPanel::kWidth, DashboardPanel::kHeight,
+                       useDashGpuTexture
+#ifdef MUSE_VOICE_HAVE_GPU_TEXTURE
                 ,
                 dashGpuTexture
 #endif
@@ -1781,9 +2146,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             vr::VROverlay()->SetOverlayRaw(
                 dashThumb, thumb.data(), DashboardPanel::kThumbSize,
                 DashboardPanel::kThumbSize, 4);
-            app.dashboard.render(app.dashboardView());
-            presentDashboard();
-            app.dashDirty = false;
+            {
+                DashboardView v = app.dashboardView();
+                if (!hoverHighlightEnabled(useDashGpuTexture))
+                    v.hover = DashboardButton::None;
+                app.dashboard.render(v);
+            }
+            dashGate.presented(presentDashboard());
+            app.dashDirty = dashGate.forcePresent;
             logPrintf("[muse-voice] dashboard overlay created: open the "
                         "SteamVR dashboard (system button) and pick "
                         "the Muse tab.\n");
@@ -1872,6 +2242,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // laser only), so the a6/a31 interactive latch is gone.
     bool aimingAtChat = false;  // for the 10 s diag dump
     bool chatForceRedraw = false;       // a26: arrow hover/toggle
+    bool chatPresentRetry = false;      // last chat present failed
     // a40 own-laser state, recomputed every frame in the loop.
     bool ownAimingPanel = false;  // ray hits the wrist panel
     bool ownAimingChat = false;   // ray hits a chat bubble
@@ -3330,8 +3701,15 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             bool shown = alpha > 0.001f;
             if (shown != app.panelOverlayShown) {
                 app.panelOverlayShown = shown;
-                if (shown)
+                if (shown) {
                     vr::VROverlay()->ShowOverlay(overlay);
+                    // Fresh copy for the compositor on show: an
+                    // upload made while hidden may have been
+                    // dropped, and the frame gate would call the
+                    // current pixels "unchanged" (SurfacePresentGate).
+                    panelGate.requestForce();
+                    app.dirty = true;
+                }
                 else
                     vr::VROverlay()->HideOverlay(overlay);
             }
@@ -3984,6 +4362,13 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             if (dashVisible != app.diag.dashboardVisible) {
                 app.diag.dashboardVisible = dashVisible;
                 app.dashDirty = true;
+                // On open, always re-present the current frame
+                // (see SurfacePresentGate): updates are no
+                // longer uploaded while the dashboard is closed,
+                // and an upload the compositor dropped while it
+                // was hidden must not leave a stale settings
+                // screen up while clicks change settings below it.
+                if (dashVisible) dashGate.requestForce();
                 logPrintf("[muse-voice] dashboard %s\n",
                             dashVisible ? "opened" : "closed");
             }
@@ -4003,6 +4388,17 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             vr::VREvent_t devent{};
             while (vr::VROverlay()->PollNextOverlayEvent(
                 dashOverlay, &devent, sizeof(devent))) {
+                if (devent.eventType == vr::VREvent_OverlayShown ||
+                    devent.eventType ==
+                        vr::VREvent_DashboardActivated) {
+                    // Our tab became visible: same fresh-copy
+                    // re-present as the dashboard-open edge above
+                    // (covers tab switches within an already-open
+                    // dashboard).
+                    dashGate.requestForce();
+                    app.dashDirty = true;
+                    continue;
+                }
                 if (devent.eventType == vr::VREvent_Quit) {
                     vr::VROverlay()->DestroyOverlay(dashOverlay);
                     vr::VROverlay()->DestroyOverlay(overlay);
@@ -4331,45 +4727,85 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
             if (chatShown &&
                 (chatChanged || chatForceRedraw ||
-                 app.chatPanel.animating() ||
+                 (app.chatPanel.animating() &&
+                  useChatGpuTexture) ||
                  now - lastChatUpload >=
                      std::chrono::milliseconds(100))) {
                 // 15 ms present gate: with the shortened loop
                 // sleep below this lands at ~60 fps, not the
                 // ~45 fps an 11 ms sleep + 16 ms gate gives.
+                // On the SetOverlayRaw fallback, animation-only
+                // frames (fade / remaining-time bar) are not
+                // presented at all: each would blink the strip.
+                // Content changes still present immediately, and
+                // the settled frame follows via the 100 ms path
+                // once animating() goes false.
                 if (chatChanged || chatForceRedraw ||
-                    now - lastChatUpload >=
-                        std::chrono::milliseconds(15)) {
+                    (now - lastChatUpload >=
+                         std::chrono::milliseconds(15) &&
+                     (useChatGpuTexture ||
+                      !app.chatPanel.animating()))) {
                     chatForceRedraw = false;
-                    if (app.chatPanel.render(
-                            app.chatView(nowSec))) {
-                        presentChat();
+                    ChatPopupView cv = app.chatView(nowSec);
+                    if (!hoverHighlightEnabled(useChatGpuTexture))
+                        cv.hoverEntry = -1;
+                    // chatPresentRetry: the previous present was
+                    // rejected/dropped after render() had already
+                    // baselined these pixels, so present the same
+                    // frame again even though render() now
+                    // reports "unchanged" (SurfacePresentGate
+                    // rationale, chat strip edition).
+                    if ((app.chatPanel.render(cv) ||
+                         chatPresentRetry) &&
+                        // A persistently failing present retries
+                        // at 10 Hz, not loop rate.
+                        !(chatPresentRetry && !chatChanged &&
+                          now - lastChatUpload <
+                              std::chrono::milliseconds(100))) {
+                        chatPresentRetry = !presentChat();
+                        if (chatPresentRetry)
+                            chatForceRedraw = true;
                         lastChatUpload = now;
                     }
                 }
             }
         }
 
-        if (app.dirty && now - lastUpload >= kMinUploadInterval) {
+        // SurfacePresentGate (panel.hpp): hidden surfaces do not
+        // render/present (dirty is kept for the show transition,
+        // which forces a fresh present), and a failed present is
+        // retried with the same pixels instead of freezing the
+        // surface on the previous texture.
+        if (panelGate.due(app.dirty, app.panelOverlayShown) &&
+            now - lastUpload >= kMinUploadInterval) {
             // render() reports whether the pixels actually changed;
-            // presenting an identical texture is skipped.
+            // presenting an identical texture is skipped unless a
+            // forced re-present is pending (show transition / retry).
             // (Re-uploading the same 640x400 texture every loop
             // iteration was the v0.2 laser-hover flicker; presenting
             // via SetOverlayRaw was the v0.2.1 blink-on-change.)
-            if (app.panel.render(app.view())) {
-                presentPanel();
+            PanelView v = app.view();
+            if (!hoverHighlightEnabled(useGpuTexture))
+                v.hover = PanelButton::None;
+            bool changed = app.panel.render(v);
+            if (changed || panelGate.forcePresent) {
+                panelGate.presented(presentPanel());
                 lastUpload = now;
             }
-            app.dirty = false;
+            app.dirty = panelGate.forcePresent;
         }
-        if (app.dashDirty &&
+        if (dashGate.due(app.dashDirty, app.diag.dashboardVisible) &&
             dashOverlay != vr::k_ulOverlayHandleInvalid &&
             now - lastDashUpload >= kMinUploadInterval) {
-            if (app.dashboard.render(app.dashboardView())) {
-                presentDashboard();
+            DashboardView v = app.dashboardView();
+            if (!hoverHighlightEnabled(useDashGpuTexture))
+                v.hover = DashboardButton::None;
+            bool changed = app.dashboard.render(v);
+            if (changed || dashGate.forcePresent) {
+                dashGate.presented(presentDashboard());
                 lastDashUpload = now;
             }
-            app.dashDirty = false;
+            app.dashDirty = dashGate.forcePresent;
         }
         // a46: while the chat strip is animating, sleep
         // shorter so the 15 ms present gate above can
@@ -4444,6 +4880,74 @@ std::wstring quoteArg(const std::string& arg) {
     return out;
 }
 #endif
+
+// Single-instance guard for the normal (VR) run.
+//
+// Nothing prevented a second copy from starting: auto-launch
+// plus a click in the SteamVR dashboard launch list (which only
+// started working in b8), or a double-click on the desktop
+// entry, ran two overlays with the same keys, two browser
+// adapters fighting over one Chromium profile/CDP port, and two
+// writers rotating/writing the same muse-voice.log -- extra
+// load on the standalone, and a settings screen whose visible
+// texture belongs to the other copy while clicks land in this
+// one. The second copy now exits instead.
+//
+// The lock is retried for a few seconds before giving up: the
+// updater relaunches the new version while the old process is
+// still exiting (--update-restart-wait already sleeps 2 s), and
+// that handoff must win the lock, not be refused by it. If the
+// lock cannot even be created (unwritable data folder), the app
+// runs unlocked rather than not at all; `note` says so for the
+// log. CLI modes (--demo/--preview/--browser-test/
+// --check-update) never take the lock.
+bool acquireSingleInstanceLock(std::string& note) {
+    constexpr int kAttempts = 20;  // 20 x 250 ms = 5 s handoff grace
+#ifdef _WIN32
+    static HANDLE mutex = nullptr;
+    for (int i = 0; i < kAttempts; ++i) {
+        mutex = CreateMutexW(
+            nullptr, FALSE,
+            L"Local\\SteamVRVoiceInterfaceForMuse.SingleInstance");
+        if (mutex && GetLastError() != ERROR_ALREADY_EXISTS)
+            return true;  // held for the process lifetime
+        if (mutex) {
+            CloseHandle(mutex);
+            mutex = nullptr;
+        }
+        if (i + 1 < kAttempts)
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(250));
+    }
+    return false;
+#else
+    static int lockFd = -1;
+    std::string base = appDataBaseDir();
+    if (base.empty()) {
+        note = "no per-user data folder";
+        return true;
+    }
+    std::error_code ec;
+    fs::create_directories(base, ec);
+    std::string path =
+        (fs::path(base) / (std::string(appBaseName()) + ".lock")).string();
+    lockFd = ::open(path.c_str(), O_CREAT | O_RDWR, 0644);
+    if (lockFd < 0) {
+        note = "could not open " + path;
+        return true;
+    }
+    for (int i = 0; i < kAttempts; ++i) {
+        if (::flock(lockFd, LOCK_EX | LOCK_NB) == 0)
+            return true;  // fd (and lock) held for the lifetime
+        if (i + 1 < kAttempts)
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(250));
+    }
+    ::close(lockFd);
+    lockFd = -1;
+    return false;
+#endif
+}
 
 }  // namespace
 
@@ -4562,6 +5066,18 @@ int main(int argc, char** argv) {
                           previewChatMaxVisible);
     if (demo) return runDemo();
 
+    // Single-instance guard (normal VR run only; see
+    // acquireSingleInstanceLock). Taken before the log file is
+    // rotated/opened and before any adapter/browser starts, so a
+    // duplicate launch touches nothing the running copy owns.
+    std::string instanceLockNote;
+    if (!browserTest && !checkUpdate &&
+        !acquireSingleInstanceLock(instanceLockNote)) {
+        std::fprintf(stderr,
+                     "[muse-voice] another copy is already "
+                     "running; exiting this one.\n");
+        return 0;
+    }
     App app;
     std::string error;
     std::string exePath = currentExePath(argv[0]);
@@ -4579,6 +5095,10 @@ int main(int argc, char** argv) {
     else
         logPrintf("[muse-voice] WARNING: could not open a log "
                   "file; logging disabled\n");
+    if (!instanceLockNote.empty())
+        logPrintf("[muse-voice] WARNING: single-instance lock "
+                  "unavailable (%s); running unlocked\n",
+                  instanceLockNote.c_str());
     // Default config (a35): the project-name file in the
     // per-user data folder (%LOCALAPPDATA%\
     // SteamVRVoiceInterfaceForMuse\ on Windows, next to the

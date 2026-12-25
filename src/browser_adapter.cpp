@@ -2936,8 +2936,7 @@ void BrowserAdapter::pollFeedback(std::vector<UiEvent>& out) {
 }
 
 BrowserStatus BrowserAdapter::status() const {
-    std::lock_guard<std::mutex> lock(
-        const_cast<std::mutex&>(mutex_));
+    std::lock_guard<std::mutex> lock(mutex_);
     return status_;
 }
 
@@ -2947,19 +2946,30 @@ void BrowserAdapter::setStatus(const BrowserStatus& s) {
 }
 
 std::string BrowserAdapter::statusLine() const {
-    return status().summary();
+    std::lock_guard<std::mutex> lock(mutex_);
+    return status_.summary();
 }
 
 std::string BrowserAdapter::subtitleOverride() const {
-    BrowserStatus s = status();
+    // Only the summary fields are needed; copying the whole
+    // status (chat transcript included) at main-loop rate was
+    // needless churn on the standalone.
+    bool loginLikely, connected;
+    std::string summary;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        loginLikely = status_.loginLikely;
+        connected = status_.connected;
+        summary = status_.summary();
+    }
     // a39: the wrist-panel centre line is state only
     // (待機中 / 思考中 / あなたが発言中 ...). It used to show
     // the live caption (longest aria-live text on the page),
     // which surfaced unrelated sentences. Captions still feed
     // the chat-log popup. Only connection problems override.
-    if (s.loginLikely) return "LOGIN WAIT: SIGN IN IN BROWSER";
-    if (!s.connected)
-        return "BROWSER: " + asciiUpperTruncate(s.summary(), 34);
+    if (loginLikely) return "LOGIN WAIT: SIGN IN IN BROWSER";
+    if (!connected)
+        return "BROWSER: " + asciiUpperTruncate(summary, 34);
     return "";
 }
 

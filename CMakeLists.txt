@@ -168,6 +168,12 @@ if(MUSE_VOICE_WITH_OPENVR)
   target_include_directories(steamvr-voice-interface-for-muse PRIVATE
     "${openvr_SOURCE_DIR}/headers")
   target_compile_definitions(steamvr-voice-interface-for-muse PRIVATE MUSE_VOICE_HAVE_OPENVR)
+  if(NOT WIN32)
+    # Linux/SteamOS GPU texture path dlopen's libEGL/libGLESv2
+    # at runtime (no link-time dependency on them).
+    target_link_libraries(steamvr-voice-interface-for-muse PRIVATE
+      ${CMAKE_DL_LIBS})
+  endif()
 
   if(WIN32)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)

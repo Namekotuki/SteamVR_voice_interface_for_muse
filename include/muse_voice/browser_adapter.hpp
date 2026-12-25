@@ -529,53 +529,63 @@ public:
     std::string subtitleOverride() const override;
     std::string statusLine() const override;
     std::string detailLine() const override {
-        return status().detail;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.detail;
     }
     bool relaunchBrowser() override;
     bool requestAvatarRefetch() override;
     std::string museName() const override {
-        return status().museName;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.museName;
     }
     AvatarImagePtr museAvatar() const override {
-        return status().avatar;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.avatar;
     }
     AvatarImagePtr liveAvatar() const override {
-        BrowserStatus s = status();
-        return s.inCall ? s.liveAvatar : nullptr;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.inCall ? status_.liveAvatar : nullptr;
     }
     void setCallVolume(int percent) override {
         volumePercent_ = percent < 0 ? 0
                          : percent > 100 ? 100 : percent;
     }
     bool museAvatarProvisional() const override {
-        return status().avatarProvisional;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.avatarProvisional;
     }
     bool museAvatarSuspectDefault() const override {
-        return status().avatarSuspectDefault;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.avatarSuspectDefault;
     }
     bool museThinking() const override {
-        return status().thinking;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.thinking;
     }
     std::string avatarDiag() const override {
-        return status().avatarDiag;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.avatarDiag;
     }
     std::vector<ChatMessage> chatMessages() const override {
-        return status().chatMessages;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.chatMessages;
     }
     std::string chatDiag() const override {
-        return status().chatDiag;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.chatDiag;
     }
     std::string captionText() const override {
-        BrowserStatus s = status();
-        return s.inCall ? s.caption : std::string();
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_.inCall ? status_.caption : std::string();
     }
     bool pageCallState(bool& inCall,
                        bool& transitionPending) const override {
-        BrowserStatus s = status();
-        if (!s.connected || !s.pageFound || s.loginLikely)
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!status_.connected || !status_.pageFound ||
+            status_.loginLikely)
             return false;
-        inCall = s.inCall;
-        transitionPending = s.callTransitionPending;
+        inCall = status_.inCall;
+        transitionPending = status_.callTransitionPending;
         return true;
     }
     BrowserStatus status() const;
@@ -589,7 +599,7 @@ private:
     std::atomic<bool> relaunchRequested_{false};
     std::atomic<bool> avatarRefetchRequested_{false};  // b4
     std::atomic<int> volumePercent_{100};  // b2, see cfg_
-    std::mutex mutex_;
+    mutable std::mutex mutex_;  // const getters lock it directly
     std::condition_variable cv_;
     std::queue<AdapterEvent> queue_;
     BrowserStatus status_;

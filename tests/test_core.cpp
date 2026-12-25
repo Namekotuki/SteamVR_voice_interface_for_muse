@@ -345,6 +345,12 @@ static void testPanelHitTestAndRender() {
 // the panel dirty and re-upload the overlay texture ~90x/s even
 // though the rendered image only depends on the hovered button.
 static void testHoverAndFrameGate() {
+    // b8: hover highlights only on the persistent-GPU-texture
+    // path. On the SetOverlayRaw fallback a hover change would
+    // re-upload the whole surface and blink it (the dashboard
+    // flicker on the standalone build, which had no GPU path).
+    CHECK(hoverHighlightEnabled(true));
+    CHECK(!hoverHighlightEnabled(false));
     auto center = [](Panel::Rect r) {
         return std::pair<int, int>{r.x + r.w / 2, r.y + r.h / 2};
     };
@@ -409,6 +415,64 @@ static void testHoverAndFrameGate() {
     CHECK(!p.render(v));
     v.version = "a5";
     CHECK(p.render(v));
+
+    // b8 dashboard flicker: with hover stripped (the Raw
+    // fallback), laser touches produce identical pixels, so the
+    // frame gate suppresses the re-upload that blinked the
+    // whole settings screen. Unstripped, hover is a real change.
+    DashboardPanel dash;
+    DashboardView dv;
+    CHECK(dash.render(dv));
+    CHECK(!dash.render(dv));
+    dv.hover = DashboardButton::TalkHold;
+    DashboardView stripped = dv;
+    if (!hoverHighlightEnabled(false))
+        stripped.hover = DashboardButton::None;
+    CHECK(!dash.render(stripped));  // hover-only: no upload
+    CHECK(dash.render(dv));         // highlight drawn on GPU path
+    CHECK(!dash.render(dv));
+
+    // Hover suppression must never swallow a genuine content
+    // change: with hover stripped (Raw fallback), a tab switch
+    // and a settings toggle still change the pixels and present.
+    DashboardPanel dash2;
+    DashboardView dv2;
+    dv2.hover = DashboardButton::TabBrowser;
+    DashboardView strip2 = dv2;
+    strip2.hover = DashboardButton::None;
+    CHECK(dash2.render(strip2));
+    strip2.tab = SettingsTab::Browser;
+    CHECK(dash2.render(strip2));  // tab switch presents
+    CHECK(!dash2.render(strip2));
+    strip2.chatLogEnabled = !strip2.chatLogEnabled;
+    // (chat toggle lives on the Chat Log tab; switch there too)
+    strip2.tab = SettingsTab::ChatLog;
+    CHECK(dash2.render(strip2));
+    strip2.chatLogEnabled = !strip2.chatLogEnabled;
+    CHECK(dash2.render(strip2));  // toggle presents
+    CHECK(!dash2.render(strip2));
+
+    // SurfacePresentGate: the frozen-dashboard guard. A failed
+    // present latches a forced retry of the same pixels (the
+    // frame gate alone would call them unchanged forever);
+    // hidden surfaces never present, dirty or not; the show
+    // transition forces a fresh copy even with no dirty flag.
+    SurfacePresentGate gate;
+    CHECK(!gate.due(false, true));
+    CHECK(gate.due(true, true));
+    CHECK(!gate.due(true, false));   // hidden: keep dirty, no work
+    CHECK(!gate.due(false, false));
+    gate.presented(false);           // SteamVR rejected the frame
+    CHECK(gate.forcePresent);
+    CHECK(gate.due(false, true));    // retry same pixels
+    CHECK(!gate.due(false, false));  // ...but not while hidden
+    gate.presented(true);
+    CHECK(!gate.forcePresent);
+    CHECK(!gate.due(false, true));
+    gate.requestForce();             // surface shown again
+    CHECK(gate.due(false, true));
+    gate.presented(true);
+    CHECK(!gate.due(false, true));
 }
 
 static void testAdapters() {

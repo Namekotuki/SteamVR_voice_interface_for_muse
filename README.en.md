@@ -1,4 +1,4 @@
-# SteamVR Voice Interface for Muse (beta b6)
+# SteamVR Voice Interface for Muse (beta b9)
 
 [日本語版 README](README.md) | English
 
@@ -22,79 +22,55 @@ https://github.com/Namekotuki/SteamVR_voice_interface_for_muse
 > arising from the use of this app. Please understand this before
 > using it.
 
-## Latest release b6 overview (beta)
+## Latest release b9 overview (beta)
 
-This release fixes the missing laser from the right hand to a chat log
-following the left hand, and tidies up the settings screen. Unneeded
-displays such as diagnostics and hints were removed, the language
-setting was moved to the very top, and the button-binding explanation
-now switches automatically to match the connected controller. When an
-update is available, "Update available" is shown to the left of the
-version display at the bottom right of the settings screen.
+This release fixes flickering of the panel, the dashboard settings
+screen, and the chat log, and a problem where the dashboard settings
+screen display stopped updating. It also publicly documents the
+standalone Steam Frame build (SteamOS / ARM64) and how to install it.
+
+> **The standalone Steam Frame build is at an early stage and its
+> operation is not yet stable.** Flickering, a frozen display, and
+> forced termination may occur. Try it at your own risk. See
+> "Standalone Steam Frame build (early stage, unstable)" below for
+> details.
 
 > **If you are updating from a49 or earlier, please download a b1 or
 > later zip once and replace the app manually.** Apps at a49 and
 > earlier cannot interpret b-numbered versions, so they cannot detect
-> the update in-app. From b1–b5 you can update to b6 with the in-app
-> updater. Your settings file and login (profile) are carried over
-> as they are.
+> the update in-app. From b1–b8 you can update to b9 with the in-app
+> updater (Windows build). The standalone Steam Frame build updates
+> by re-running the install command. Your settings file and login
+> (profile) are carried over as they are.
 
-- **Opposite-hand laser fix**:
-  Fixed the problem where no operation laser appeared from the right
-  hand toward a chat log following the left hand, so the grab bar was
-  shown but could not be operated. In both combinations — left-hand
-  panel + right-hand log, and right-hand panel + left-hand log — the
-  hand on the panel side should be able to operate the separated chat
-  log's grab bar and full-text arrow (not yet verified on real
-  hardware). Direct panel operation remaining disabled while following
-  the HMD is unchanged.
-- **Settings screen cleanup**:
-  Removed the "CHAT: ..." diagnostics display on the chat log tab,
-  the "Hint" on the call tab, the version display at the top of the
-  settings screen (only the bottom-right one remains), and the input
-  diagnostics display on the "Display & Input" tab. Diagnostic
-  information is still written to the log file.
-- **Automatic button-binding explanation switching**:
-  The explanation under "Button bindings (defaults)" on the
-  "Display & Input" tab now switches automatically to match the
-  connected controller type (Steam Frame / Oculus Touch / Index).
-  When the type cannot be determined, a generic message is shown
-  instead of wrong button names. The "Open SteamVR binding settings"
-  button was moved below the button-binding display.
-- **Language setting at the very top**:
-  The language setting was moved to the free space at the very top,
-  above the tabs, so it is visible and operable from every tab
-  (both the SteamVR dashboard and the desktop settings screen).
-- **Chat log settings wording and expansion**:
-  "Chat log popup" was renamed to "Chat log display settings", the
-  on/off toggle to "Show log", and "Show avatar on the left" to
-  "Show avatar to the left of the log". When "Show log" is off, the
-  settings and preview below it are hidden; they expand only when it
-  is on. The display-seconds setting now has a "Log display time"
-  heading (the value is shown like "8s").
-- **Update notice display**:
-  When the startup update check finds a new version, "Update
-  available (new version)" is shown to the left of the version
-  display at the bottom right of the settings screen (common to all
-  tabs). It is not shown while checking, when up to date, or when the
-  check fails. Downloading and applying still happen from the "Other"
-  tab, as before. The truncated Japanese text in the update status
-  line on the "Other" tab was also fixed.
+- **Flicker fix (standalone Steam Frame build)**:
+  Fixed the problem where the whole panel, dashboard settings screen,
+  or chat log disappeared for an instant and flickered every time the
+  laser pointer touched a button or other element. Textures are now
+  updated in place instead of being recreated on every screen change
+  (not yet verified on real hardware).
+- **Frozen dashboard settings display fix**:
+  Settings could be changed internally while the visible screen stayed
+  as it was. Presentation results are now checked and retried on
+  failure, and the display is forcibly refreshed when the dashboard
+  opens or tabs are switched (not yet verified on real hardware).
+- **Single-instance protection**:
+  Launching the app multiple times could make overlays and the browser
+  connection conflict and become unstable, so only one instance runs
+  at a time now.
+- **Standalone Steam Frame build now documented**:
+  The standalone build's description and install method, previously
+  unpublished, are now in the README. Please note that it is at an
+  early stage and its operation is not yet stable.
 
-Real-hardware check points: whether the laser appears from the right
-hand to a left-hand-following log and can operate the grab bar and
-full-text arrow (and the reverse combination), whether the
-diagnostics, hint, top version display, and input diagnostics are
-gone, whether the button-binding explanation matches the connected
-controller, whether "Open SteamVR binding settings" sits below the
-bindings, whether the language setting is visible at the top of every
-tab and operable, the three wording changes and the "Log display
-time" heading, whether turning "Show log" off hides the settings and
-preview below and turning it on expands them, whether the in-app
-updater detects b6 from b5 and "Update available" appears at the
-bottom right on startup, whether it starts with an old settings file,
-and regressions in starting/ending calls, hold/toggle talk, mute,
-laser, and audio.
+Real-hardware check points: whether touching buttons with the laser
+in the dashboard no longer blanks the screen and hover highlighting
+works, whether the panel and chat log no longer flicker, whether tab
+switches, toggles, sliders, and connection status on the settings
+screen update in place, whether there is any vertical flipping or
+color shift, regressions in starting/ending calls, hold/toggle talk,
+mute, laser, and audio, and whether forced termination recurs (if it
+does, please report it with `muse-voice.log` attached).
 
 This is the first prototype of a SteamVR overlay app for talking to
 your own Muse from inside VR while using a Steam Frame.
@@ -217,11 +193,15 @@ After the alpha stage (a1–a49), from b1 the version is written as
 each release. In version comparison, every beta is newer than every
 alpha, and numbers are compared numerically (b2 < b10).
 
-- Latest version: **b6**
-- Runnable zip: `steamvr-voice-interface-for-muse-win64-b6.zip`
-  (extracts to `steamvr-voice-interface-for-muse-b6\`. Multiple
+- Latest version: **b9**
+- Windows runnable zip: `steamvr-voice-interface-for-muse-win64-b9.zip`
+  (extracts to `steamvr-voice-interface-for-muse-b9\`. Multiple
   versions can sit side by side)
-- Source zip: `steamvr-voice-interface-for-muse-b6.zip`
+- Standalone Steam Frame build:
+  `steamvr-voice-interface-for-muse-linux-arm64-b9.tar.gz`
+  (early stage, unstable. Installing with the command in the
+  standalone section below is easiest)
+- Source zip: `steamvr-voice-interface-for-muse-b9.zip`
 - The exe name is fixed as `steamvr-voice-interface-for-muse.exe`.
   Releases from a20 onward attach only the project-name zip (the
   old-name zip ended. From a19 and earlier, replace manually once).
@@ -235,10 +215,10 @@ alpha, and numbers are compared numerically (b2 < b10).
   back into the README).
 - The source of truth for the version number is the `VERSION` file at
   the project root. For the next release, rewrite `VERSION` to the
-  next number (e.g. `b7`) and run `tools/package-release.sh`, and it
+  next number (e.g. `b10`) and run `tools/package-release.sh`, and it
   is reflected automatically in the startup log display and zip file
   names.
-- Zips at a19 and earlier contain the old name, so use the b6 file
+- Zips at a19 and earlier contain the old name, so use the b9 file
   above for the latest version. From a20–a49 the in-app updater works,
   but a49 and earlier cannot interpret b-numbered versions, so
   **replace the zip manually just once for a49 → b1**. From b1 onward,
@@ -247,9 +227,11 @@ alpha, and numbers are compared numerically (b2 < b10).
 
 ## Using the prebuilt binary (Windows x64)
 
-`steamvr-voice-interface-for-muse-win64-b6.zip` contains a prebuilt
+`steamvr-voice-interface-for-muse-win64-b9.zip` contains a prebuilt
 executable set. Extracting it creates a
-`steamvr-voice-interface-for-muse-b6\` folder. Visual Studio and CMake
+`steamvr-voice-interface-for-muse-b9\` folder.
+To use it standalone on a Steam Frame, see
+"Standalone Steam Frame build (early stage, unstable)" below. Visual Studio and CMake
 are not required.
 
 1. Extract the zip to any folder (it contains
@@ -513,75 +495,91 @@ cmake --build build
 ctest --test-dir build
 ```
 
-## Roadmap to standalone Steam Frame
+## Standalone Steam Frame build (early stage, unstable)
 
-This is the path toward eventually running standalone on a Steam Frame
-(SteamOS, ARM64). The core (state machine, rendering, connection,
-browser detection/launch) is separated platform-independently, and the
-only Windows-specific parts are the embedded browser (WebView2), the
-desktop settings window (assumed omitted in the standalone version),
-and D3D11 texture presentation. The standalone version's connection
-method assumes BROWSER (Chromium-driven).
+> **Warning: the standalone Steam Frame build is at an early stage
+> and its operation is not yet stable.** Screen flickering, a frozen
+> display, and forced termination of the app or the Steam Frame
+> itself may occur. Operation is not guaranteed; use it at your own
+> risk. If something goes wrong, attaching `muse-voice.log` from the
+> app folder to your report helps a lot.
 
-### Browser integration (Chromium, prepared in a10)
+This build runs directly on a Steam Frame (SteamOS / ARM64) without
+streaming from a PC. The same panel, dashboard settings UI, and chat
+log as the Windows build are available, but there is no embedded
+browser. Connection is via a Chromium-based browser only: the system
+Chromium (Flatpak `org.chromium.Chromium`) is launched with a
+dedicated profile to operate Muse Web.
 
-The method is the same standalone. Chromium on SteamOS is launched with
-a dedicated profile plus a loopback-only remote debugging port, and
-Muse Web is operated via CDP. As of a10, the following are in place.
+### Requirements
 
-- Browser detection on Linux follows the priority Chromium > Chrome >
-  Edge, searching PATH, `/usr/bin`, and so on. If not found, the actual
-  Chromium path can be specified with `browser_executable` (setting) or
-  `STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE` (environment variable).
-- The profile is
-  `~/.local/share/steamvr-voice-interface-for-muse/browser-profile-chromium`
-  (or under XDG_DATA_HOME if set. Profiles from a19 and earlier are not
-  migrated). The first time, login + microphone permission in the
-  Chromium window are required. The a9 measure of not interfering with
-  the page while waiting for login applies as-is.
-- Launch is fork+exec (detached with setsid), and the CDP connection is
-  loopback sockets only. On Linux x86_64, launch → connect →
-  start/talk/end real communication has been verified against a fake
-  Chromium (mock CDP).
+- Steam Frame (standalone SteamOS) and SteamVR
+- System Chromium (Flatpak `org.chromium.Chromium`, normally
+  included by default)
+- Internet connection for installation (downloads from GitHub)
 
-Constraints and unconfirmed items expected standalone:
+### Install
 
-- **How to obtain Chromium**: Whether Chromium is included in SteamOS by
-  default, or an additional install in desktop mode (flatpak, etc.) is
-  needed, requires real-hardware confirmation. The flatpak version's
-  executable is a wrapper, so it may take the form of specifying a
-  wrapper script in `browser_executable`.
-- **Window display**: How to show the login Chromium window in VR
-  (SteamVR desktop display, or a separate overlay) depends on the
-  standalone runtime. After login, CDP operation continues even if the
-  window is not visible (with background-throttling disable flags).
-- **Microphone permission**: Whether the first permission can be shown
-  in the in-VR browser. If difficult, an escape hatch of adding
-  media-permission flags to `browser_extra_args` is provided, but it is
-  not included by default because of the security trade-off.
-- **aarch64 build**: `tools/toolchain-linux-aarch64.cmake` is provided,
-  but this development environment has no aarch64-linux sysroot, so it
-  is **unverified**. Confirmation on real hardware / with the real SDK
-  is needed, including whether the OpenVR SDK has
-  `lib/linuxarm64/libopenvr_api.so`.
+Open Konsole in the Steam Frame's desktop mode and paste this
+command:
 
-### Overlay shell
+```bash
+curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/install-linux-arm64.sh | bash
+```
 
-1. **Confirm on real hardware whether OpenVR overlays can be used
-   standalone**
-   Check whether the standalone Steam Frame SteamVR runtime accepts
-   third-party overlays (`VRApplication_Overlay`) and SteamVR Input. If
-   it does, building this app for ARM64 and placing it from desktop
-   mode may be all that is needed (the dashboard settings UI is assumed
-   usable as-is. The desktop settings window is omitted).
-2. **Alternative shells if it cannot be used**
-   - A native app drawing the panel with an OpenXR composition layer
-     (`XR_KHR_composition_layer_quad`). However, whether "overlaying on
-     top of other VR apps" is allowed in the standalone environment
-     needs confirmation. Browser integration can be reused as-is.
-   - Implement as a WebXR page and open it in the Steam Frame's Chromium
-     (WebXR enabled in SteamOS 0.5). It cannot be shown at the same time
-     as a game, but it is self-contained standalone.
+It downloads the standalone tarball from the latest release
+(`steamvr-voice-interface-for-muse-linux-arm64-b9.tar.gz`), verifies
+its SHA-256, and installs into `~/steamvr-voice-interface-for-muse`.
+It also registers a desktop entry so the app appears in the desktop
+mode app launcher.
+
+**To update**, just run the same command again. Your settings file
+and login (browser profile) are kept.
+
+If you prefer manual installation, download the tarball from the
+release page, extract it, and put the contents in any folder.
+
+### Launch
+
+1. Start SteamVR
+2. Launch the app in one of these ways:
+   - Choose "SteamVR Voice Interface for Muse" from the SteamVR
+     dashboard's program launch list (it appears there once it has
+     been launched and registered)
+   - Launch it from the desktop mode app launcher
+   - Run
+     `~/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse`
+     in Konsole
+3. The first time, a Chromium window opens; log in to Muse there and
+   grant microphone permission (the app never sees your credentials.
+   From the second time on, the login remains in the dedicated
+   profile)
+4. Operate starting calls, push-to-talk, and ending calls from the
+   wrist panel / controller buttons in VR
+
+Settings can be changed from the dashboard settings UI (there is no
+desktop settings screen). The settings file is at
+`~/.local/share/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse.cfg`.
+Logs are written to `muse-voice.log` in the app folder.
+
+### Uninstall
+
+- Delete the app folder `~/steamvr-voice-interface-for-muse`
+- Delete the desktop entry
+  `~/.local/share/applications/steamvr-voice-interface-for-muse.desktop`
+- To also remove settings and login, delete
+  `~/.local/share/steamvr-voice-interface-for-muse/` as well
+
+### Known limitations (standalone build)
+
+- **Early stage; operation is not yet stable.** Flickering, a frozen
+  display, and forced termination may occur.
+- No embedded browser. Chromium-based browsers only (Firefox cannot
+  be used).
+- First login happens in the Chromium window. How it appears in VR
+  depends on the environment.
+- No desktop settings screen. Use the SteamVR dashboard settings UI.
+- No in-app updater. Update by re-running the install command.
 
 ## Known limitations (v0.2)
 

@@ -86,6 +86,58 @@ private:
     bool hasFrame_ = false;
 };
 
+// Whether hover highlights may be drawn for a surface presented
+// through the given texture path. A persistent GPU texture (D3D11
+// shared handle on Windows, OpenGL via EGL on Linux/SteamOS) is
+// updated in place, so a hover change is seamless. The
+// SetOverlayRaw fallback makes SteamVR allocate a brand-new
+// texture on every call, so the whole surface blinks out for a
+// frame whenever the pixels change -- on the Steam Frame
+// standalone (which had no GPU path until the EGL one landed)
+// the dashboard settings screen flickered every time the laser
+// touched a button (b8 device report). On the fallback the shell
+// therefore strips hover from the view before rendering: the
+// pixel-diff frame gate then sees no change for hover-only
+// updates and nothing is re-uploaded. Genuine content changes
+// still present (one blink, unavoidable on that path).
+inline bool hoverHighlightEnabled(bool persistentGpuTexture) {
+    return persistentGpuTexture;
+}
+
+// Present bookkeeping for one overlay surface (panel / dashboard).
+//
+// Two failure modes this guards against (b8 Steam Frame report:
+// the dashboard settings screen stayed frozen while clicks still
+// changed the settings underneath):
+//
+//  - A present that SteamVR rejects or drops must be retried.
+//    render() has already swapped the new pixels in as the frame
+//    gate's baseline by then, so without a retry every later
+//    render of the same view reports "unchanged" and the stale
+//    texture stays on screen forever. presented(false) therefore
+//    latches a forced re-present of the current pixels.
+//  - A hidden surface must not render/present at all. The
+//    dashboard used to re-rasterise its 1024x884 canvas and
+//    re-upload it (a fresh SetOverlayRaw allocation on the
+//    fallback path) for every status/countdown/diag change even
+//    while the dashboard was closed -- pure load on the
+//    standalone, and uploads into a hidden dashboard overlay are
+//    exactly the kind a compositor may drop. Dirty state is kept
+//    while hidden and presented when the surface shows again;
+//    requestForce() covers the show transition itself, where the
+//    pixels may be unchanged since the last (possibly dropped)
+//    upload but the compositor still needs a fresh copy.
+struct SurfacePresentGate {
+    bool forcePresent = false;
+    bool due(bool dirty, bool visible) const {
+        return visible && (dirty || forcePresent);
+    }
+    void requestForce() { forcePresent = true; }
+    // Record the outcome of a present attempt: success clears the
+    // forced retry, failure keeps it latched for the next attempt.
+    void presented(bool success) { forcePresent = !success; }
+};
+
 // Tracks which panel button the laser pointer is over, from raw
 // mouse-move coordinates. update()/clear() return true only when
 // the hovered button actually changes, so the caller can skip
