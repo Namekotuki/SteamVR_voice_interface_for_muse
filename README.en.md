@@ -255,7 +255,7 @@ are not required.
 1. Extract the zip to any folder (it contains
    `steamvr-voice-interface-for-muse.exe`, `openvr_api.dll`, `assets\`,
    and `steamvr-voice-interface-for-muse.cfg.example`)
-2. Start SteamVR and connect the Steam Frame to the PC (streaming)
+2. Connect your VR headset and start SteamVR
 3. Double-click `steamvr-voice-interface-for-muse.exe` to run it
 4. The panel should appear near the left controller. Opening the
    SteamVR dashboard with the system button shows this app's icon in
@@ -367,7 +367,7 @@ cmake --build build --config Release
 
 Run steps:
 
-1. Start SteamVR and connect the Steam Frame to the PC (streaming)
+1. Connect your VR headset and start SteamVR
 2. Run `steamvr-voice-interface-for-muse.exe`
 3. The panel should appear near the left controller
 4. To quit, use "Quit app" on the "Other" tab of the settings screen,

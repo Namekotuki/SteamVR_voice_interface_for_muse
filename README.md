@@ -250,7 +250,7 @@ Visual StudioやCMakeは不要です。
 
 1. zipを好きなフォルダに展開する（`steamvr-voice-interface-for-muse.exe`、`openvr_api.dll`、
    `assets\`、`steamvr-voice-interface-for-muse.cfg.example` が入っています）
-2. SteamVRを起動し、Steam FrameをPCに接続（ストリーミング）する
+2. VRHMDを接続し、SteamVRを起動する
 3. `steamvr-voice-interface-for-muse.exe` をダブルクリックで実行する
 4. 左コントローラーの近くにパネルが出るはずです。
    システムボタンでSteamVRダッシュボードを開くと、下部のタブ列に
@@ -354,7 +354,7 @@ cmake --build build --config Release
 
 実行手順：
 
-1. SteamVRを起動し、Steam FrameをPCに接続（ストリーミング）する
+1. VRHMDを接続し、SteamVRを起動する
 2. `steamvr-voice-interface-for-muse.exe` を実行する
 3. 左コントローラーの近くにパネルが出るはずです
 4. 終了は設定画面「その他」タブの「アプリを終了する」、
