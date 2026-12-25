@@ -13,7 +13,8 @@ namespace muse_voice {
 // Trust model: the release repository is PUBLIC, so the app needs
 // no credentials at all -- it reads
 //   GET https://api.github.com/repos/{owner}/{repo}/releases/latest
-// anonymously and downloads the zip asset over HTTPS. The user's
+// anonymously and downloads this platform's package asset
+// over HTTPS (Windows zip / Steam Frame standalone tar.gz). The user's
 // GitHub account link is only needed on the publishing side (the
 // assistant creating the repo / pushing code / publishing
 // releases), never on the app user's side. A private repository
@@ -23,14 +24,16 @@ namespace muse_voice {
 // Safety: since a16 the official public repo is the default;
 // update_repo = off in the config file disables it completely.
 // Downloading and applying are separate explicit button presses
-// (auto-download is opt-in). The zip is verified against the
-// SHA-256 published with the release (GitHub asset digest, a
-// .sha256 asset, or a hash in the release notes) when one is
+// (auto-download is opt-in). The package is verified against
+// the SHA-256 published with the release (GitHub asset digest,
+// a .sha256 asset, or a hash in the release notes) when one is
 // available, extracted with path-traversal checks into
 // <install>/updates/<tag>/, and only applied (with .update-old
-// backups of replaced binaries) when the user presses
-// APPLY + RESTART. The config file is
-// never overwritten.
+// backups of every replaced file, kept until the new version
+// starts) when the user presses APPLY + RESTART. The config
+// file is never overwritten, and neither is anything outside
+// the install directory (the per-user config / browser
+// profile live there and are untouched).
 
 struct UpdateConfig {
     // "owner/repo" of the PUBLIC GitHub repository publishing
@@ -46,9 +49,13 @@ struct UpdateConfig {
     // Download + verify + stage automatically when a newer release
     // is found. Applying still needs the APPLY + RESTART button.
     bool autoDownload = false;
-    // Asset name pattern ("*" wildcard) picking the Windows zip
-    // from the release assets. a20 releases ship only the
-    // project-name zip (see docs/github-update.md).
+    // Asset name pattern ("*" wildcard) picking this
+    // platform's package from the release assets: the
+    // Windows zip or the standalone linux-arm64 tar.gz
+    // (see docs/github-update.md). Either known default
+    // pattern in a config file means "this platform's
+    // package", so a config copied from the other
+    // platform's example cannot pick the wrong package.
     std::string assetPattern = defaultAssetPattern();
 };
 
@@ -97,10 +104,10 @@ struct ReleaseInfo {
     std::string htmlUrl;      // release page
     bool draft = false;
     bool prerelease = false;
-    std::string assetName;    // chosen zip asset
+    std::string assetName;    // chosen package asset
     std::string assetUrl;     // browser_download_url (HTTPS)
     uint64_t assetSize = 0;
-    // Expected SHA-256 of the zip, lowercase hex, when the release
+    // Expected SHA-256 of the package, lowercase hex, when the release
     // provides one (asset digest / notes). Empty = not published.
     std::string sha256;
     // Optional "<asset>.sha256" style checksum asset to fetch when
@@ -157,10 +164,19 @@ std::string extractSha256FromText(const std::string& text,
 std::string sha256Hex(const uint8_t* data, size_t size);
 bool sha256FileHex(const std::string& path, std::string& hexOut);
 
-// ---- zip staging / applying -----------------------------------------
-// A zip entry is safe when it is relative, has no ".." component,
-// no drive/absolute prefix and no backslash trickery.
+// ---- package staging / applying ------------------------------------
+// An archive entry is safe when it is relative, has no ".."
+// component, no drive/absolute prefix and no backslash
+// trickery. (isSafeZipEntryPath is the original name, kept.)
+bool isSafeArchiveEntryPath(const std::string& path);
 bool isSafeZipEntryPath(const std::string& path);
+
+// Version label embedded in a downloaded package name, e.g.
+// "...-win64-b9.zip" / "...-linux-arm64-b9.tar.gz" -> "b9".
+// "" when the name carries no trailing "-a<n>"/"-b<n>" label
+// before a known package suffix. Pure; used by the leftover
+// cleanup and exposed for tests.
+std::string versionFromUpdateAssetName(const std::string& name);
 
 // Extracts a zip (stored + deflate entries, CRC-32 verified) into
 // destDir with traversal and size limits. When the zip contains a
@@ -170,14 +186,36 @@ bool extractZipToStaging(const std::string& zipPath,
                          const std::string& destDir, std::string& rootDir,
                          std::string& error);
 
+// Extracts a .tar.gz (the Steam Frame standalone package)
+// into destDir, in-process: gzip via the same inflate the
+// zip path uses, then ustar/GNU-longname/pax-path tar
+// entries. Only regular files and directories are accepted
+// (symlinks, hardlinks and device entries are rejected),
+// with the same traversal and size limits as the zip path,
+// plus gzip CRC-32/ISIZE verification. Executable bits are
+// preserved (setuid/setgid/sticky are stripped). rootDir
+// follows the same single-top-folder rule as the zip path.
+bool extractTarGzToStaging(const std::string& tarGzPath,
+                           const std::string& destDir,
+                           std::string& rootDir, std::string& error);
+
+// Dispatches on the package name: .tar.gz/.tgz to the tar
+// extractor, anything else to the zip extractor.
+bool extractPackageToStaging(const std::string& packagePath,
+                             const std::string& destDir,
+                             std::string& rootDir, std::string& error);
+
 // Copies a staged release tree over the install directory.
-// The config file (steamvr-voice-interface-for-muse.cfg) and
-// the updates/ staging area are never touched.
-// Files that cannot be overwritten in place (the running exe and
-// loaded DLLs on Windows) are renamed to "<name>.update-old" first
-// (a49: cleaned up when the new version starts, see
-// cleanupUpdateArtifacts). On failure, already
-// replaced files are restored from their backups when possible.
+// The config file (steamvr-voice-interface-for-muse.cfg, at
+// any depth) and the updates/ staging area are never touched.
+// Every replaced file is first renamed to
+// "<name>.update-old" and the new file renamed in from a
+// ".update-new" temp, so the running binary is never
+// truncated in place (Linux) or overwritten while mapped
+// (Windows), a backup of the previous version survives
+// until the new one starts (a49: cleaned up then, see
+// cleanupUpdateArtifacts), and on failure already replaced
+// files are restored from their backups.
 bool applyStagedUpdate(const std::string& installDir,
                        const std::string& stagedRoot, std::string& error);
 
@@ -194,7 +232,7 @@ bool relaunchExecutable(const std::string& exePath, std::string& error);
 //   - "<anything>.update-old" / ".update-old2"..".update-old9"
 //     and "<anything>.update-new" regular files anywhere
 //     under installDir (except inside updates/ itself);
-//   - under updates/: downloaded zips and staged trees
+//   - under updates/: downloaded packages and staged trees
 //     whose version is <= currentVersion (already applied
 //     or superseded), and the updates/ folder itself when
 //     it ends up empty.

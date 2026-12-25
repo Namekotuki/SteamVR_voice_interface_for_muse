@@ -29,9 +29,22 @@ inline const char* configFileName() {
     return "steamvr-voice-interface-for-muse.cfg";
 }
 
-// Updater asset pattern (see updater.cpp for the matching rules).
-inline const char* defaultAssetPattern() {
+// Updater asset patterns (see updater.cpp for the matching
+// rules). Each platform downloads its own package from the
+// same GitHub release: the Windows zip, or the Steam Frame
+// standalone (Linux ARM64) tar.gz.
+inline const char* windowsAssetPattern() {
     return "steamvr-voice-interface-for-muse-win64-*.zip";
+}
+inline const char* standaloneAssetPattern() {
+    return "steamvr-voice-interface-for-muse-linux-arm64-*.tar.gz";
+}
+inline const char* defaultAssetPattern() {
+#ifdef _WIN32
+    return windowsAssetPattern();
+#else
+    return standaloneAssetPattern();
+#endif
 }
 
 // SteamVR identity. a20 changed this from the historical

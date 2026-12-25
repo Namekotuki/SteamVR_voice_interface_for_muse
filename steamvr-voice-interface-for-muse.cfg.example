@@ -329,7 +329,12 @@ desktop_settings_window = true
 update_repo = Namekotuki/SteamVR_voice_interface_for_muse
 update_check_on_start = true
 update_auto_download = false
-update_asset_pattern = steamvr-voice-interface-for-muse-win64-*.zip
+# The default asset pattern depends on the platform
+# (Windows: ...-win64-*.zip, standalone Steam Frame:
+# ...-linux-arm64-*.tar.gz). A known default for the
+# other platform written here is normalized to this
+# platform's default at startup. Uncomment to override:
+#update_asset_pattern = steamvr-voice-interface-for-muse-win64-*.zip
 
 # Controller button input is SteamVR Input actions only since
 # a47 (the legacy raw-button mode was removed). The own laser

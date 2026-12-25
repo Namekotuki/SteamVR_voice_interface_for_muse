@@ -2627,8 +2627,19 @@ static void testNaming() {
     CHECK(std::string(exeFileName()).find(appBaseName()) == 0);
     CHECK(std::string(configFileName()) ==
           "steamvr-voice-interface-for-muse.cfg");
-    CHECK(std::string(defaultAssetPattern()) ==
+    // Each platform downloads its own package: Windows zip,
+    // standalone linux-arm64 tar.gz.
+    CHECK(std::string(windowsAssetPattern()) ==
           "steamvr-voice-interface-for-muse-win64-*.zip");
+    CHECK(std::string(standaloneAssetPattern()) ==
+          "steamvr-voice-interface-for-muse-linux-arm64-*.tar.gz");
+#ifdef _WIN32
+    CHECK(std::string(defaultAssetPattern()) ==
+          windowsAssetPattern());
+#else
+    CHECK(std::string(defaultAssetPattern()) ==
+          standaloneAssetPattern());
+#endif
     CHECK(std::string(steamVrAppKey()) ==
           "com.namekotuki.steamvr-voice-interface-for-muse");
     // a47: one action manifest only (legacy removed).
@@ -2761,37 +2772,411 @@ static void testNaming() {
     CHECK(cfg.update.assetPattern == "my-*-win64.zip");
     std::remove(path);
 
-    // Release parsing: only the project-name zip ships (a20+).
-    // The canonical pattern, an empty pattern and a broad
-    // wildcard all pick it and its own .sha256 asset, even when
-    // another zip is listed first.
+    // Release parsing: one project-name package per platform
+    // ships (a20+; standalone tar.gz alongside the Windows
+    // zip). The canonical pattern, an empty pattern and a
+    // broad wildcard all pick this platform's package and
+    // its own .sha256 asset, even when another package is
+    // listed first.
     auto assetJson = [](const std::string& name) {
         return std::string("{\"name\":\"") + name +
                "\",\"size\":10,\"browser_download_url\":" 
                "\"https://github.com/o/r/releases/download/a20/" +
                name + "\"}";
     };
+    // This platform's package name / a same-shaped other
+    // package, so the test means the same on both.
+#ifdef _WIN32
+    const std::string pkgName =
+        "steamvr-voice-interface-for-muse-win64-a20.zip";
+    const std::string otherName = "other-win64-a20.zip";
+    const char* broadPattern = "*-win64-*.zip";
+#else
+    const std::string pkgName =
+        "steamvr-voice-interface-for-muse-linux-arm64-a20.tar.gz";
+    const std::string otherName = "other-linux-arm64-a20.tar.gz";
+    const char* broadPattern = "*-linux-arm64-*.tar.gz";
+#endif
     std::string dual =
         "{\"tag_name\":\"a20\",\"draft\":false,\"prerelease\":false,"
         "\"body\":\"notes\",\"assets\":[" +
-        assetJson("other-win64-a20.zip") + "," +
-        assetJson("steamvr-voice-interface-for-muse-win64-a20.zip") +
-        "," +
-        assetJson(
-            "steamvr-voice-interface-for-muse-win64-a20.zip.sha256") +
-        "]}";
+        assetJson(otherName) + "," + assetJson(pkgName) + "," +
+        assetJson(pkgName + ".sha256") + "]}";
     ReleaseInfo info;
     for (const char* pattern :
-         {defaultAssetPattern(), "", "*-win64-*.zip"}) {
+         {defaultAssetPattern(), "", broadPattern}) {
         CHECK(parseGitHubReleaseJson(dual, pattern, info, err));
-        CHECK(info.assetName ==
-              "steamvr-voice-interface-for-muse-win64-a20.zip");
-        CHECK(info.checksumAssetName ==
-              "steamvr-voice-interface-for-muse-win64-a20.zip.sha256");
+        CHECK(info.assetName == pkgName);
+        CHECK(info.checksumAssetName == pkgName + ".sha256");
     }
-    // A custom pattern naming only the other zip is honoured.
-    CHECK(parseGitHubReleaseJson(dual, "other-*.zip", info, err));
-    CHECK(info.assetName == "other-win64-a20.zip");
+    // A custom pattern naming only the other package is
+    // honoured (and never picks the .sha256 companion).
+    CHECK(parseGitHubReleaseJson(dual, "other-*", info, err));
+    CHECK(info.assetName == otherName);
+}
+
+// Steam Frame standalone (Linux ARM64) in-app update: the
+// tar.gz package from the same GitHub release, extracted
+// in-process and applied with the same staging/backup rules
+// as the Windows zip.
+static void testStandaloneUpdate() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::string err;
+
+    // Version labels embedded in package names, both
+    // platforms, with and without the checksum suffix.
+    CHECK(versionFromUpdateAssetName(
+              "steamvr-voice-interface-for-muse-win64-b9.zip") ==
+          "b9");
+    CHECK(versionFromUpdateAssetName(
+              "steamvr-voice-interface-for-muse-linux-arm64-b9"
+              ".tar.gz") == "b9");
+    CHECK(versionFromUpdateAssetName(
+              "steamvr-voice-interface-for-muse-linux-arm64-b10"
+              ".tar.gz.sha256") == "b10");
+    CHECK(versionFromUpdateAssetName(
+              "steamvr-voice-interface-for-muse-linux-arm64-a49"
+              ".tgz") == "a49");
+    CHECK(versionFromUpdateAssetName("random.tar.gz").empty());
+    CHECK(versionFromUpdateAssetName(
+              "steamvr-voice-interface-for-muse-linux-arm64-b9"
+              ".zip.sha256") == "b9");
+    CHECK(versionFromUpdateAssetName("notes.txt").empty());
+    CHECK(versionFromUpdateAssetName("").empty());
+
+    // Release parsing with both platforms' packages (and
+    // both checksums) in one release: each pattern picks
+    // its own package and its own .sha256 companion.
+    auto assetJson = [](const std::string& name, int size) {
+        return std::string("{\"name\":\"") + name +
+               "\",\"size\":" + std::to_string(size) +
+               ",\"browser_download_url\":"
+               "\"https://github.com/o/r/releases/download/b10/" +
+               name + "\"}";
+    };
+    const std::string winPkg =
+        "steamvr-voice-interface-for-muse-win64-b10.zip";
+    const std::string linPkg =
+        "steamvr-voice-interface-for-muse-linux-arm64-b10.tar.gz";
+    std::string both =
+        "{\"tag_name\":\"b10\",\"draft\":false,"
+        "\"prerelease\":false,\"body\":\"notes\",\"assets\":[" +
+        assetJson(winPkg, 100) + "," +
+        assetJson(winPkg + ".sha256", 90) + "," +
+        assetJson(linPkg, 200) + "," +
+        assetJson(linPkg + ".sha256", 110) + "]}";
+    ReleaseInfo info;
+    CHECK(parseGitHubReleaseJson(both, standaloneAssetPattern(),
+                                 info, err));
+    CHECK(info.assetName == linPkg);
+    CHECK(info.assetSize == 200);
+    CHECK(info.checksumAssetName == linPkg + ".sha256");
+    CHECK(parseGitHubReleaseJson(both, windowsAssetPattern(),
+                                 info, err));
+    CHECK(info.assetName == winPkg);
+    CHECK(info.checksumAssetName == winPkg + ".sha256");
+    CHECK(parseGitHubReleaseJson(both, defaultAssetPattern(),
+                                 info, err));
+#ifdef _WIN32
+    CHECK(info.assetName == winPkg);
+#else
+    CHECK(info.assetName == linPkg);
+#endif
+    // A release without the standalone package is a clean
+    // "no asset" error on the standalone pattern, not a
+    // wrong-platform download.
+    std::string winOnly =
+        "{\"tag_name\":\"b10\",\"draft\":false,"
+        "\"prerelease\":false,\"body\":\"notes\",\"assets\":[" +
+        assetJson(winPkg, 100) + "]}";
+    CHECK(!parseGitHubReleaseJson(winOnly,
+                                  standaloneAssetPattern(), info,
+                                  err));
+
+    // ---- tar.gz fixture builders (stored-deflate gzip) ----
+    auto crc32 = [](const uint8_t* d, size_t n) {
+        uint32_t crc = 0xFFFFFFFFu;
+        for (size_t i = 0; i < n; ++i) {
+            crc ^= d[i];
+            for (int k = 0; k < 8; ++k)
+                crc = (crc & 1) ? (0xEDB88320u ^ (crc >> 1))
+                                : (crc >> 1);
+        }
+        return crc ^ 0xFFFFFFFFu;
+    };
+    struct TarEntry {
+        std::string name;
+        char type = '0';
+        int mode = 0644;
+        std::string body;
+        std::string linkName;
+    };
+    auto buildTar = [](const std::vector<TarEntry>& entries) {
+        std::vector<uint8_t> tar;
+        auto putStr = [&](size_t off, size_t len,
+                          const std::string& v) {
+            size_t at = tar.size() - 512 + off;
+            for (size_t i = 0; i < len && i < v.size(); ++i)
+                tar[at + i] = (uint8_t)v[i];
+        };
+        auto putOct = [&](size_t off, size_t len, uint64_t v) {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%0*llo",
+                          (int)len - 1, (unsigned long long)v);
+            putStr(off, len - 1, buf);
+        };
+        for (const TarEntry& e : entries) {
+            tar.insert(tar.end(), 512, 0);
+            putStr(0, 100, e.name);
+            putOct(100, 8, (uint64_t)e.mode);
+            putOct(108, 8, 0);
+            putOct(116, 8, 0);
+            putOct(124, 12, e.body.size());
+            putOct(136, 12, 0);
+            for (int i = 148; i < 156; ++i)
+                tar[tar.size() - 512 + i] = ' ';
+            tar[tar.size() - 512 + 156] = (uint8_t)e.type;
+            putStr(157, 100, e.linkName);
+            putStr(257, 6, "ustar");
+            tar[tar.size() - 512 + 263] = '0';
+            tar[tar.size() - 512 + 264] = '0';
+            uint64_t sum = 0;
+            for (size_t i = tar.size() - 512; i < tar.size(); ++i)
+                sum += tar[i];
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "%06llo",
+                          (unsigned long long)sum);
+            putStr(148, 6, buf);
+            tar[tar.size() - 512 + 154] = 0;
+            tar[tar.size() - 512 + 155] = ' ';
+            tar.insert(tar.end(), e.body.begin(), e.body.end());
+            size_t pad = (512 - (e.body.size() % 512)) % 512;
+            tar.insert(tar.end(), pad, 0);
+        }
+        tar.insert(tar.end(), 1024, 0);  // end-of-archive
+        return tar;
+    };
+    auto buildGzip = [&](const std::vector<uint8_t>& raw) {
+        std::vector<uint8_t> gz = {0x1f, 0x8b, 8, 0, 0,
+                                   0,    0,    0, 0, 3};
+        size_t pos = 0;
+        do {
+            size_t chunk =
+                std::min<size_t>(raw.size() - pos, 65535);
+            bool last = pos + chunk == raw.size();
+            gz.push_back(last ? 1 : 0);  // stored, final?
+            gz.push_back((uint8_t)(chunk & 255));
+            gz.push_back((uint8_t)(chunk >> 8));
+            uint16_t nlen = (uint16_t)~(uint16_t)chunk;
+            gz.push_back((uint8_t)(nlen & 255));
+            gz.push_back((uint8_t)(nlen >> 8));
+            gz.insert(gz.end(), raw.begin() + pos,
+                      raw.begin() + pos + chunk);
+            pos += chunk;
+        } while (pos < raw.size());
+        uint32_t crc = crc32(raw.data(), raw.size());
+        uint32_t isize = (uint32_t)raw.size();
+        for (int i = 0; i < 4; ++i)
+            gz.push_back((uint8_t)(crc >> (8 * i)));
+        for (int i = 0; i < 4; ++i)
+            gz.push_back((uint8_t)(isize >> (8 * i)));
+        return gz;
+    };
+    auto writeBytes = [](const std::string& path,
+                         const std::vector<uint8_t>& bytes) {
+        fs::create_directories(fs::path(path).parent_path());
+        std::ofstream out(path, std::ios::binary);
+        out.write((const char*)bytes.data(),
+                  (std::streamsize)bytes.size());
+    };
+    auto readText = [](const std::string& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    };
+
+    const std::string base = "muse_voice_test_standalone";
+    fs::remove_all(base, ec);
+    const std::string top = "steamvr-voice-interface-for-muse-b10/";
+    std::vector<TarEntry> good = {
+        {top, '5', 0755, "", ""},
+        {top + "steamvr-voice-interface-for-muse", '0', 0755,
+         "fake standalone b10", ""},
+        {top + "libopenvr_api.so", '0', 0755, "fake lib", ""},
+        {top + "assets/input/actions.json", '0', 0644, "{}", ""},
+        {top + std::string(configFileName()), '0', 0644,
+         "adapter = logging\n", ""},
+    };
+    writeBytes(base + "/pkg.tar.gz", buildGzip(buildTar(good)));
+    std::string root;
+    CHECK(extractTarGzToStaging(base + "/pkg.tar.gz",
+                                base + "/stage", root, err));
+    CHECK(root == base + "/stage/" +
+                      "steamvr-voice-interface-for-muse-b10");
+    CHECK(readText(root + "/steamvr-voice-interface-for-muse") ==
+          "fake standalone b10");
+    CHECK(readText(root + "/assets/input/actions.json") == "{}");
+#ifndef _WIN32
+    // The executable bit survives extraction.
+    CHECK((fs::status(root + "/steamvr-voice-interface-for-muse",
+                      ec)
+               .permissions() &
+           fs::perms::owner_exec) != fs::perms::none);
+#endif
+    // Dispatch by package name.
+    std::string root2;
+    CHECK(extractPackageToStaging(base + "/pkg.tar.gz",
+                                  base + "/stage2", root2, err));
+    CHECK(readText(root2 + "/libopenvr_api.so") == "fake lib");
+
+    // GNU longname and pax path entries name the next file.
+    std::string longPath = top + std::string(120, 'd') + "/deep.txt";
+    std::vector<TarEntry> longEntries = {
+        {"./@LongLink", 'L', 0644, longPath + '\0', ""},
+        {top + "truncated", '0', 0644, "deep", ""},
+    };
+    writeBytes(base + "/long.tar.gz",
+               buildGzip(buildTar(longEntries)));
+    CHECK(extractTarGzToStaging(base + "/long.tar.gz",
+                                base + "/long-stage", root, err));
+    CHECK(readText(base + "/long-stage/" + longPath) == "deep");
+    std::string paxBody = "30 path=" + top + "pax.txt\n";
+    // Fix the record length prefix to the real length.
+    paxBody = std::to_string(paxBody.size()) + paxBody.substr(2);
+    std::vector<TarEntry> paxEntries = {
+        {"pax-header", 'x', 0644, paxBody, ""},
+        {top + "placeholder", '0', 0644, "pax", ""},
+    };
+    writeBytes(base + "/pax.tar.gz",
+               buildGzip(buildTar(paxEntries)));
+    CHECK(extractTarGzToStaging(base + "/pax.tar.gz",
+                                base + "/pax-stage", root, err));
+    CHECK(readText(base + "/pax-stage/" + top + "pax.txt") ==
+          "pax");
+
+    // Hostile archives are rejected before anything escapes
+    // the staging folder.
+    auto expectReject = [&](const std::string& name,
+                            const std::vector<TarEntry>& entries) {
+        writeBytes(base + "/" + name + ".tar.gz",
+                   buildGzip(buildTar(entries)));
+        std::string r;
+        CHECK(!extractTarGzToStaging(base + "/" + name + ".tar.gz",
+                                     base + "/" + name + "-stage",
+                                     r, err));
+    };
+    expectReject("evil-dotdot", {{"../evil.txt", '0', 0644, "x", ""}});
+    expectReject("evil-abs", {{"/abs/evil.txt", '0', 0644, "x", ""}});
+    expectReject("evil-nested",
+                 {{top + "a/../../evil.txt", '0', 0644, "x", ""}});
+    expectReject("evil-symlink",
+                 {{top + "link", '2', 0777, "", "/etc/passwd"}});
+    expectReject("evil-hardlink",
+                 {{top + "link", '1', 0644, "", "/etc/passwd"}});
+    expectReject("evil-device",
+                 {{top + "dev", '3', 0644, "", ""}});
+    CHECK(!fs::exists(base + "/evil.txt"));
+    CHECK(!fs::exists("evil.txt"));
+
+    // Corrupt gzip (trailer CRC flipped, truncated, not
+    // gzip at all) is rejected.
+    {
+        std::vector<uint8_t> gz = buildGzip(buildTar(good));
+        gz[gz.size() - 8] ^= 0xff;
+        writeBytes(base + "/badcrc.tar.gz", gz);
+        CHECK(!extractTarGzToStaging(base + "/badcrc.tar.gz",
+                                     base + "/badcrc-stage", root,
+                                     err));
+        gz = buildGzip(buildTar(good));
+        gz.resize(gz.size() / 2);
+        writeBytes(base + "/trunc.tar.gz", gz);
+        CHECK(!extractTarGzToStaging(base + "/trunc.tar.gz",
+                                     base + "/trunc-stage", root,
+                                     err));
+        writeBytes(base + "/notgz.tar.gz",
+                   {'n', 'o', 't', ' ', 'g', 'z', 'i', 'p'});
+        CHECK(!extractTarGzToStaging(base + "/notgz.tar.gz",
+                                     base + "/notgz-stage", root,
+                                     err));
+    }
+
+    // Apply over a running standalone install: new program
+    // and library land, the config survives, and the old
+    // files remain as .update-old backups until cleanup.
+    {
+        std::string install = base + "/install";
+        fs::create_directories(install + "/assets/input");
+        std::ofstream(install +
+                      "/steamvr-voice-interface-for-muse")
+            << "fake standalone b9";
+        std::ofstream(install + "/libopenvr_api.so") << "old lib";
+        std::ofstream(install + "/" + configFileName())
+            << "adapter = browser\n";
+        std::string stagedRoot;
+        CHECK(extractTarGzToStaging(base + "/pkg.tar.gz",
+                                    base + "/apply-stage",
+                                    stagedRoot, err));
+        CHECK(applyStagedUpdate(install, stagedRoot, err));
+        CHECK(readText(install +
+                       "/steamvr-voice-interface-for-muse") ==
+              "fake standalone b10");
+        CHECK(readText(install + "/libopenvr_api.so") ==
+              "fake lib");
+        CHECK(readText(install + "/" + configFileName()) ==
+              "adapter = browser\n");
+        CHECK(readText(install +
+                       "/steamvr-voice-interface-for-muse"
+                       ".update-old") == "fake standalone b9");
+        CHECK(readText(install + "/libopenvr_api.so.update-old") ==
+              "old lib");
+#ifndef _WIN32
+        CHECK((fs::status(install +
+                              "/steamvr-voice-interface-for-muse",
+                          ec)
+                   .permissions() &
+               fs::perms::owner_exec) != fs::perms::none);
+#endif
+        // New version started: backups and the downloaded
+        // b10 package/staging are leftovers; a pending b11
+        // package is kept.
+        fs::create_directories(install + "/updates");
+        std::ofstream(install + "/updates/" + linPkg) << "x";
+        std::ofstream(install + "/updates/" + linPkg + ".sha256")
+            << "x";
+        std::ofstream(install +
+                      "/updates/steamvr-voice-interface-for-muse-"
+                      "linux-arm64-b11.tar.gz")
+            << "x";
+        int removed = cleanupUpdateArtifacts(install, "b10");
+        CHECK(removed >= 4);
+        CHECK(!fs::exists(install +
+                          "/steamvr-voice-interface-for-muse"
+                          ".update-old"));
+        CHECK(!fs::exists(install + "/updates/" + linPkg));
+        CHECK(fs::exists(
+            install + "/updates/steamvr-voice-interface-for-"
+                      "muse-linux-arm64-b11.tar.gz"));
+    }
+
+    // Apply failure rolls the previous tree back: a staged
+    // file under a path that is a regular file in the
+    // install cannot be copied, and the already-replaced
+    // file returns to its old contents.
+    {
+        std::string install = base + "/install2";
+        fs::create_directories(install);
+        std::ofstream(install + "/aaa.txt") << "old aaa";
+        std::ofstream(install + "/blocker") << "a file";
+        std::string staged = base + "/staged2";
+        fs::create_directories(staged + "/blocker");
+        std::ofstream(staged + "/aaa.txt") << "new aaa";
+        std::ofstream(staged + "/blocker/inner.txt") << "inner";
+        CHECK(!applyStagedUpdate(install, staged, err));
+        CHECK(readText(install + "/aaa.txt") == "old aaa");
+        CHECK(readText(install + "/blocker") == "a file");
+    }
+    fs::remove_all(base, ec);
 }
 
 static void testBranding() {
@@ -5997,6 +6382,7 @@ int main() {
     testEmbeddedAdapter();
     testUpdater();
     testNaming();
+    testStandaloneUpdate();
     testBranding();
     testI18n();
     testAvatar();

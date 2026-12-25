@@ -1259,6 +1259,8 @@ struct GlContext {
 struct GlPanelTexture {
     uint32_t texture = 0;
     uint32_t width = 0, height = 0;
+    // Row-flipped copy of the frame being uploaded (see upload()).
+    std::vector<uint8_t> flipScratch;
 
     ~GlPanelTexture() {
         GlContext& gl = GlContext::instance();
@@ -1279,9 +1281,9 @@ struct GlPanelTexture {
                          0x812F /*CLAMP_TO_EDGE*/);
         gl.texParameteri(kTexture2D, 0x2803 /*WRAP_T*/,
                          0x812F /*CLAMP_TO_EDGE*/);
-        // Rows are uploaded top-first, exactly like SetOverlayRaw
-        // and the D3D11 path; overlay UV v=0 is the top edge, so
-        // no texture-bounds flip is applied.
+        // Storage only; upload() flips the rows (see there for
+        // why TextureType_OpenGL differs from SetOverlayRaw and
+        // the D3D11 path here).
         gl.texImage2D(kTexture2D, 0, (int32_t)kRgba, (int32_t)w,
                       (int32_t)h, 0, kRgba, kUnsignedByte, nullptr);
         unsigned int err = gl.getError();
@@ -1319,14 +1321,63 @@ struct GlPanelTexture {
     // Overwrite the texture contents in place (same allocation, so
     // the compositor never sees the texture go away). glFinish
     // makes the upload visible before the name is re-submitted.
+    //
+    // Rows are flipped on the way in (b9 device report: panel,
+    // dashboard and chat log all upside down on the standalone
+    // build). The renderers pack rows top-first, which is what
+    // SetOverlayRaw and the D3D11 shared-handle path expect, but
+    // SteamVR samples a TextureType_OpenGL texture with the
+    // OpenGL convention -- v=0 at the bottom, first row in memory
+    // is the bottom row -- so a top-first upload displays
+    // vertically flipped. Flipping here, rather than via
+    // SetOverlayTextureBounds (vMin=1, vMax=0), keeps overlay
+    // bounds at their defaults: input is untouched (the own
+    // laser raycast is geometric, dashboard mouse events are
+    // already y-flipped at the handler), and the SetOverlayRaw
+    // fallback needs no bounds reset when the GL path fails
+    // mid-run. The copy goes through a reused scratch buffer;
+    // presents already copy the whole frame.
+    //
+    // The same pass swaps R and B (b9 device report: colors wrong
+    // on the standalone GL path, correct via SetOverlayRaw). The
+    // framebuffer is RGBA byte order (canvas.hpp Color{r,g,b,a}),
+    // matching SetOverlayRaw and the D3D11 R8G8B8A8 texture, and
+    // this upload declares GL_RGBA -- yet on SteamOS the result
+    // displays with red/blue exchanged, i.e. SteamVR's Linux GL
+    // texture import treats the texture memory as BGRA (the
+    // Vulkan compositor's native overlay format) without
+    // swizzling. Pre-swapping here makes the displayed colors
+    // match the Raw/D3D11 appearance. GL_TEXTURE_SWIZZLE would
+    // do this in hardware but needs GLES3; this context is ES2,
+    // and GL_BGRA (EXT_texture_format_BGRA8888) availability
+    // varies, so the CPU pass -- already needed for the flip --
+    // is the portable option. ColorSpace stays Auto (gamma for
+    // 8-bit), same as the D3D11 path.
     bool upload(const uint8_t* rgba, uint32_t w) {
         GlContext& gl = GlContext::instance();
         constexpr unsigned int kTexture2D = 0x0DE1;
         constexpr unsigned int kRgba = 0x1908;
         constexpr unsigned int kUnsignedByte = 0x1401;
+        const size_t rowBytes = (size_t)w * 4;
+        flipScratch.resize(rowBytes * height);
+        for (uint32_t row = 0; row < height; ++row) {
+            const uint8_t* src = rgba + (size_t)row * rowBytes;
+            uint8_t* dst = flipScratch.data() +
+                           (size_t)(height - 1 - row) * rowBytes;
+            for (uint32_t x = 0; x < w; ++x) {
+                uint32_t px;
+                std::memcpy(&px, src + (size_t)x * 4, 4);
+                // RGBA bytes -> BGRA bytes (little-endian word:
+                // keep A and G, exchange the R and B bytes).
+                px = (px & 0xFF00FF00u) | ((px >> 16) & 0xFFu) |
+                     ((px & 0xFFu) << 16);
+                std::memcpy(dst + (size_t)x * 4, &px, 4);
+            }
+        }
         gl.bindTexture(kTexture2D, texture);
         gl.texSubImage2D(kTexture2D, 0, 0, 0, (int32_t)w,
-                         (int32_t)height, kRgba, kUnsignedByte, rgba);
+                         (int32_t)height, kRgba, kUnsignedByte,
+                         flipScratch.data());
         gl.finish();
         // A failed upload must not be submitted as if it were the
         // new frame: the caller falls back to SetOverlayRaw for

@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #else
+#include <cerrno>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -475,14 +476,21 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
         error = "release has no assets";
         return false;
     }
-    std::string pattern =
-        assetPattern.empty() ? std::string("*.zip") : assetPattern;
-    // a20: releases ship only the project-name zip. The
-    // canonical pattern (or an empty one) also accepts that
-    // name directly; a custom pattern is honoured as-is. When
-    // several assets match, the canonical name wins.
+    // Releases ship one package per platform (Windows zip,
+    // standalone linux-arm64 tar.gz). The canonical pattern
+    // for THIS platform (or an empty one) picks it directly;
+    // a custom pattern is honoured as-is. (UpdateManager
+    // normalizes a config pattern naming either known
+    // default to this platform's, so a config copied from
+    // the other platform's example cannot download the
+    // wrong package.) When several assets match, the
+    // canonical name wins.
     const bool canonicalPattern =
-        pattern == defaultAssetPattern() || assetPattern.empty();
+        assetPattern.empty() ||
+        assetPattern == defaultAssetPattern();
+    std::string pattern = canonicalPattern
+                              ? std::string(defaultAssetPattern())
+                              : assetPattern;
     int bestRank = 100;
     std::vector<std::pair<std::string, std::string>> checksumAssets;
     for (size_t i = 0; i < assets.array.size(); ++i) {
@@ -491,8 +499,13 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
         std::string url = a["browser_download_url"].asString();
         if (name.empty() || url.empty()) continue;
         if (!startsWith(url, "https://")) continue;  // HTTPS only
-        const bool matchesConfigured = wildcardMatch(pattern, name);
-        const bool matchesNew = wildcardMatch(defaultAssetPattern(), name);
+        const bool isChecksum =
+            endsWith(lowerStr(name), ".sha256");
+        const bool matchesConfigured =
+            !isChecksum && wildcardMatch(pattern, name);
+        const bool matchesNew =
+            !isChecksum &&
+            wildcardMatch(defaultAssetPattern(), name);
         const bool candidate =
             matchesConfigured || (canonicalPattern && matchesNew);
         if (candidate) {
@@ -509,12 +522,12 @@ bool parseReleaseObject(const Json& root, const std::string& assetPattern,
                                  ? lowerStr(trimStr(digest.substr(7)))
                                  : "";
             }
-        } else if (endsWith(lowerStr(name), ".sha256") ||
+        } else if (isChecksum ||
                    lowerStr(name).find("sha256") != std::string::npos) {
             checksumAssets.emplace_back(name, url);
         }
     }
-    // Take the .sha256 asset belonging to the chosen zip, not
+    // Take the .sha256 asset belonging to the chosen package, not
     // just the first listed.
     for (const auto& [name, url] : checksumAssets) {
         if (lowerStr(name) == lowerStr(out.assetName) + ".sha256") {
@@ -725,10 +738,16 @@ bool inflateBlock(BitReader& br, const Huffman& lit, const Huffman& dist,
     }
 }
 
+// Inflates one raw deflate stream, producing at most maxOut
+// bytes. When expectedSize is non-zero the output must match
+// it exactly (zip entries); zero means "unknown, up to
+// maxOut" (gzip, where the size lives in the trailer).
 bool inflateData(const uint8_t* data, size_t size, size_t expectedSize,
-                 std::vector<uint8_t>& out) {
+                 std::vector<uint8_t>& out, size_t maxOut = 0) {
+    if (maxOut == 0) maxOut = expectedSize;
     out.clear();
-    out.reserve(expectedSize);
+    out.reserve(std::min(expectedSize ? expectedSize : maxOut,
+                         (size_t)64 * 1024 * 1024));
     BitReader br{data, size};
     while (true) {
         int finalBlock = br.bits(1);
@@ -745,7 +764,7 @@ bool inflateData(const uint8_t* data, size_t size, size_t expectedSize,
                 return false;
             out.insert(out.end(), data + br.pos, data + br.pos + len);
             br.pos += (size_t)len;
-            if (out.size() > expectedSize) return false;
+            if (out.size() > maxOut) return false;
         } else if (type == 1 || type == 2) {
             uint8_t litLen[288], distLen[32];
             if (type == 1) {  // fixed Huffman
@@ -802,14 +821,14 @@ bool inflateData(const uint8_t* data, size_t size, size_t expectedSize,
             Huffman lit, dist;
             if (!lit.build(litLen, 288) || !dist.build(distLen, 32))
                 return false;
-            if (!inflateBlock(br, lit, dist, out, expectedSize))
+            if (!inflateBlock(br, lit, dist, out, maxOut))
                 return false;
         } else {
             return false;
         }
         if (finalBlock) break;
     }
-    return out.size() == expectedSize;
+    return expectedSize == 0 || out.size() == expectedSize;
 }
 
 uint16_t readU16(const uint8_t* p) {
@@ -822,7 +841,7 @@ uint32_t readU32(const uint8_t* p) {
 
 }  // namespace
 
-bool isSafeZipEntryPath(const std::string& path) {
+bool isSafeArchiveEntryPath(const std::string& path) {
     if (path.empty()) return false;
     if (path[0] == '/' || path[0] == '\\') return false;
     // Drive letter ("C:...") or any backslash separator trickery.
@@ -839,6 +858,10 @@ bool isSafeZipEntryPath(const std::string& path) {
         pos = slash + 1;
     }
     return true;
+}
+
+bool isSafeZipEntryPath(const std::string& path) {
+    return isSafeArchiveEntryPath(path);
 }
 
 bool extractZipToStaging(const std::string& zipPath,
@@ -1003,6 +1026,364 @@ bool extractZipToStaging(const std::string& zipPath,
     return true;
 }
 
+namespace {
+
+// Reads a whole package file with the same size cap the zip
+// path uses.
+bool readPackageFile(const std::string& path,
+                     std::vector<uint8_t>& data, std::string& error) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) {
+        error = "cannot open package: " + path;
+        return false;
+    }
+    std::streamsize fileSize = in.tellg();
+    if (fileSize < 0 ||
+        fileSize > (std::streamsize)512 * 1024 * 1024) {
+        error = "package size out of range";
+        return false;
+    }
+    data.resize((size_t)fileSize);
+    in.seekg(0);
+    if (fileSize > 0 &&
+        !in.read((char*)data.data(), fileSize)) {
+        error = "cannot read package";
+        return false;
+    }
+    return true;
+}
+
+// Gunzips a single-member gzip stream (what tar -czf
+// produces) with the in-process inflate. The trailer
+// CRC-32 and ISIZE are verified, and the output is capped
+// like the zip path (1 GiB) so a hostile archive cannot
+// expand without bound.
+bool gunzipData(const std::vector<uint8_t>& data,
+                std::vector<uint8_t>& out, std::string& error) {
+    if (data.size() < 18 || data[0] != 0x1f || data[1] != 0x8b ||
+        data[2] != 8) {
+        error = "not a gzip file";
+        return false;
+    }
+    const uint8_t flags = data[3];
+    if (flags & 0xe0) {
+        error = "unsupported gzip flags";
+        return false;
+    }
+    size_t pos = 10;  // magic, method, flags, mtime, xfl, os
+    if (flags & 0x04) {  // FEXTRA
+        if (pos + 2 > data.size()) {
+            error = "truncated gzip header";
+            return false;
+        }
+        pos += 2 + (size_t)(data[pos] | (data[pos + 1] << 8));
+    }
+    auto skipZ = [&](uint8_t flag) {
+        if (!(flags & flag)) return true;
+        while (pos < data.size() && data[pos] != 0) ++pos;
+        if (pos >= data.size()) return false;
+        ++pos;  // the NUL
+        return true;
+    };
+    if (!skipZ(0x08) || !skipZ(0x10)) {  // FNAME, FCOMMENT
+        error = "truncated gzip header";
+        return false;
+    }
+    if (flags & 0x02) pos += 2;  // FHCRC
+    if (pos + 8 > data.size()) {
+        error = "truncated gzip file";
+        return false;
+    }
+    const size_t trailer = data.size() - 8;
+    const uint32_t wantCrc = readU32(&data[trailer]);
+    const uint32_t wantSize = readU32(&data[trailer + 4]);
+    if (!inflateData(&data[pos], trailer - pos, 0, out,
+                     (size_t)1024 * 1024 * 1024)) {
+        error = "gzip inflate failed (or expands beyond 1 GiB)";
+        return false;
+    }
+    if ((uint32_t)(out.size() & 0xffffffffu) != wantSize ||
+        crc32Of(out.data(), out.size()) != wantCrc) {
+        error = "gzip CRC/size mismatch";
+        return false;
+    }
+    return true;
+}
+
+// Tar numeric field: octal ASCII (space/NUL padded), or GNU
+// base-256 when the high bit of the first byte is set.
+bool tarNumber(const uint8_t* field, size_t len, uint64_t& value) {
+    value = 0;
+    if (len == 0) return false;
+    if (field[0] & 0x80) {
+        // Base-256: big-endian, first byte's high bit is the
+        // marker. Reject values that do not fit / go negative.
+        if (field[0] & 0x40) return false;
+        value = field[0] & 0x3f;
+        for (size_t i = 1; i < len; ++i) {
+            if (value > (UINT64_MAX >> 8)) return false;
+            value = (value << 8) | field[i];
+        }
+        return true;
+    }
+    size_t i = 0;
+    while (i < len && (field[i] == ' ' || field[i] == 0)) ++i;
+    bool any = false;
+    for (; i < len; ++i) {
+        if (field[i] == ' ' || field[i] == 0) break;
+        if (field[i] < '0' || field[i] > '7') return false;
+        value = value * 8 + (uint64_t)(field[i] - '0');
+        any = true;
+    }
+    (void)any;  // an all-blank field reads as 0
+    return true;
+}
+
+std::string tarString(const uint8_t* field, size_t len) {
+    size_t n = 0;
+    while (n < len && field[n] != 0) ++n;
+    return std::string((const char*)field, n);
+}
+
+// "a/./b" and "./a" spellings some tar writers produce,
+// reduced to the plain relative path. "" for "." itself.
+std::string normalizeEntryPath(std::string path) {
+    std::string out;
+    size_t pos = 0;
+    while (pos < path.size()) {
+        size_t slash = path.find('/', pos);
+        std::string part = path.substr(
+            pos, slash == std::string::npos ? std::string::npos
+                                            : slash - pos);
+        if (!part.empty() && part != ".") {
+            if (!out.empty()) out += "/";
+            out += part;
+        }
+        if (slash == std::string::npos) break;
+        pos = slash + 1;
+    }
+    if (endsWith(path, "/") && !out.empty()) out += "/";
+    return out;
+}
+
+}  // namespace
+
+bool extractTarGzToStaging(const std::string& tarGzPath,
+                           const std::string& destDir,
+                           std::string& rootDir, std::string& error) {
+    std::vector<uint8_t> packed;
+    if (!readPackageFile(tarGzPath, packed, error)) return false;
+    std::vector<uint8_t> tar;
+    if (!gunzipData(packed, tar, error)) return false;
+    packed.clear();
+    packed.shrink_to_fit();
+
+    struct Entry {
+        std::string name;  // normalized relative path
+        bool isDir = false;
+        uint64_t mode = 0;
+        size_t dataPos = 0;
+        uint64_t size = 0;
+    };
+    std::vector<Entry> list;
+    std::string longName;   // GNU 'L' entry for the next file
+    std::string paxPath;    // pax 'x' path= for the next file
+    uint64_t totalRaw = 0;
+    size_t pos = 0;
+    bool sawEnd = false;
+    while (pos + 512 <= tar.size()) {
+        const uint8_t* h = &tar[pos];
+        bool zeroBlock = true;
+        for (int i = 0; i < 512; ++i)
+            if (h[i] != 0) {
+                zeroBlock = false;
+                break;
+            }
+        if (zeroBlock) {
+            sawEnd = true;
+            break;
+        }
+        // Header checksum: sum of all bytes with the checksum
+        // field itself counted as spaces.
+        uint64_t storedSum = 0;
+        if (!tarNumber(h + 148, 8, storedSum)) {
+            error = "corrupt tar header checksum field";
+            return false;
+        }
+        uint64_t sum = 0;
+        for (int i = 0; i < 512; ++i)
+            sum += (i >= 148 && i < 156) ? (uint8_t)' ' : h[i];
+        if (sum != storedSum) {
+            error = "tar header checksum mismatch";
+            return false;
+        }
+        uint64_t size = 0, mode = 0;
+        if (!tarNumber(h + 124, 12, size) ||
+            !tarNumber(h + 100, 8, mode)) {
+            error = "corrupt tar header numbers";
+            return false;
+        }
+        const char type = (char)h[156];
+        const size_t dataPos = pos + 512;
+        const uint64_t padded = (size + 511) / 512 * 512;
+        if (dataPos + padded > tar.size()) {
+            error = "tar entry out of range";
+            return false;
+        }
+        std::string name = tarString(h, 100);
+        // ustar prefix (bytes 345..500) joins with a slash.
+        if (std::memcmp(h + 257, "ustar", 5) == 0) {
+            std::string prefix = tarString(h + 345, 155);
+            if (!prefix.empty()) name = prefix + "/" + name;
+        }
+        if (type == 'L' || type == 'x') {
+            // Metadata for the next entry; never written out.
+            std::string body((const char*)&tar[dataPos],
+                             (size_t)size);
+            if (type == 'L') {
+                longName = body.c_str();  // NUL-terminated
+            } else {
+                // pax records: "<len> key=value\n" repeated.
+                size_t at = 0;
+                while (at < body.size()) {
+                    size_t sp = body.find(' ', at);
+                    if (sp == std::string::npos) break;
+                    int recLen = std::atoi(
+                        body.substr(at, sp - at).c_str());
+                    if (recLen <= 0 ||
+                        at + (size_t)recLen > body.size())
+                        break;
+                    std::string rec =
+                        body.substr(sp + 1, recLen - (sp - at) - 1);
+                    if (startsWith(rec, "path=")) {
+                        paxPath = rec.substr(5);
+                        if (!paxPath.empty() &&
+                            paxPath.back() == '\n')
+                            paxPath.pop_back();
+                    }
+                    at += (size_t)recLen;
+                }
+            }
+            pos = dataPos + (size_t)padded;
+            continue;
+        }
+        if (!longName.empty()) name = longName;
+        if (!paxPath.empty()) name = paxPath;
+        longName.clear();
+        paxPath.clear();
+        if (type != '0' && type != '\0' && type != '5') {
+            // Symlinks ('2'), hardlinks ('1'), devices, fifos
+            // and anything else: a release package has no
+            // business carrying them, and following one is
+            // how extraction escapes the staging folder.
+            error = std::string("unsupported tar entry type '") +
+                    (type ? std::string(1, type) : std::string("?")) +
+                    "': " + name;
+            return false;
+        }
+        if (!isSafeArchiveEntryPath(name)) {
+            error = "unsafe path in tar: " + name;
+            return false;
+        }
+        Entry e;
+        e.name = normalizeEntryPath(name);
+        e.isDir = type == '5' || endsWith(name, "/");
+        e.mode = mode;
+        e.dataPos = dataPos;
+        e.size = e.isDir ? 0 : size;
+        if (!e.name.empty()) {
+            totalRaw += e.size;
+            if (totalRaw > (uint64_t)1024 * 1024 * 1024 ||
+                list.size() > 10000) {
+                error = "tar expands beyond limits";
+                return false;
+            }
+            list.push_back(e);
+        }
+        pos = dataPos + (size_t)padded;
+    }
+    if (!sawEnd && pos != tar.size()) {
+        error = "truncated tar file";
+        return false;
+    }
+    if (list.empty()) {
+        error = "tar contains no entries";
+        return false;
+    }
+
+    std::error_code ec;
+    fs::create_directories(destDir, ec);
+    std::set<std::string> topLevels;
+    for (const Entry& e : list) {
+        size_t slash = e.name.find('/');
+        topLevels.insert(slash == std::string::npos
+                             ? e.name
+                             : e.name.substr(0, slash));
+        fs::path dest = fs::path(destDir) / e.name;
+        // A pre-existing symlink anywhere on the way down
+        // would redirect the write outside destDir. The
+        // staging folder is normally fresh, but never trust
+        // it: refuse instead of following.
+        {
+            fs::path walk = destDir;
+            bool bad = fs::is_symlink(walk, ec);
+            for (const fs::path& part :
+                 fs::path(e.name).parent_path()) {
+                walk /= part;
+                if (fs::is_symlink(walk, ec)) bad = true;
+            }
+            if (bad || fs::is_symlink(dest, ec)) {
+                error = "symlink in staging path: " + e.name;
+                return false;
+            }
+        }
+        if (e.isDir) {
+            fs::create_directories(dest, ec);
+            continue;
+        }
+        fs::create_directories(dest.parent_path(), ec);
+        std::ofstream out(dest, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "cannot write: " + dest.string();
+            return false;
+        }
+        out.write((const char*)&tar[e.dataPos],
+                  (std::streamsize)e.size);
+        if (!out.good()) {
+            error = "write failed: " + dest.string();
+            return false;
+        }
+        out.close();
+        // Preserve the permission bits that matter (the
+        // executable bit above all), stripped of
+        // setuid/setgid/sticky, and always owner-writable so
+        // cleanup and the next update can replace the file.
+        uint64_t mode = e.mode & 0777;
+        if (mode == 0) mode = 0644;
+        fs::permissions(
+            dest,
+            static_cast<fs::perms>(mode) |
+                fs::perms::owner_read | fs::perms::owner_write,
+            fs::perm_options::replace, ec);
+    }
+    rootDir = destDir;
+    if (topLevels.size() == 1) {
+        fs::path only = fs::path(destDir) / *topLevels.begin();
+        if (fs::is_directory(only, ec)) rootDir = only.string();
+    }
+    return true;
+}
+
+bool extractPackageToStaging(const std::string& packagePath,
+                             const std::string& destDir,
+                             std::string& rootDir, std::string& error) {
+    std::string low = lowerStr(packagePath);
+    if (endsWith(low, ".tar.gz") || endsWith(low, ".tgz"))
+        return extractTarGzToStaging(packagePath, destDir, rootDir,
+                                     error);
+    return extractZipToStaging(packagePath, destDir, rootDir, error);
+}
+
 bool applyStagedUpdate(const std::string& installDir,
                        const std::string& stagedRoot, std::string& error) {
     std::error_code ec;
@@ -1026,11 +1407,15 @@ bool applyStagedUpdate(const std::string& installDir,
     for (auto it = fs::recursive_directory_iterator(stagedRoot, ec);
          it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (ec) break;
-        if (!it->is_regular_file(ec)) continue;
+        if (!it->is_regular_file(ec) || it->is_symlink(ec))
+            continue;
         fs::path rel = fs::relative(it->path(), stagedRoot, ec);
         std::string relStr = rel.generic_string();
-        // Never overwrite the user's config or the staging area.
-        if (relStr == configFileName() ||
+        // Never overwrite the user's config (at any depth) or
+        // the staging area. The real config and the browser
+        // profile live in the per-user data folder, outside
+        // the install dir, and are never touched at all.
+        if (rel.filename().string() == configFileName() ||
             startsWith(relStr, "updates/"))
             continue;
         fs::path dest = fs::path(installDir) / rel;
@@ -1046,36 +1431,45 @@ bool applyStagedUpdate(const std::string& installDir,
         fs::permissions(tmp, fs::status(it->path(), ec).permissions(),
                         fs::perm_options::replace, ec);
         Done record{dest, {}};
-        fs::rename(tmp, dest, ec);
-        if (ec) {
-            // Running exe / loaded DLL: rename the old file aside
-            // (allowed on Windows even while in use), then move the
-            // new one in. The .update-old file is the rollback.
+        // Always move the old file aside first, then rename
+        // the new one in. The running binary is therefore
+        // never truncated in place (Linux: the old inode
+        // keeps running from the backup name; Windows:
+        // renaming a mapped exe/DLL is allowed where
+        // overwriting is not), every replaced file keeps a
+        // .update-old backup until the new version starts
+        // and cleans up, and a failure part-way can restore
+        // the previous tree exactly.
+        std::error_code bec;
+        if (fs::exists(fs::symlink_status(dest, bec))) {
             fs::path backup = dest;
             backup += ".update-old";
-            for (int n = 2; fs::exists(backup, ec) && n < 10; ++n) {
+            for (int n = 2;
+                 fs::exists(fs::symlink_status(backup, bec)) &&
+                     n < 10;
+                 ++n) {
                 backup = dest;
                 backup += ".update-old" + std::to_string(n);
             }
-            std::error_code bec;
             fs::remove(backup, bec);
             fs::rename(dest, backup, bec);
             if (bec) {
-                error = "cannot replace in-use file: " + relStr;
+                error = "cannot move aside old file: " + relStr;
                 fs::remove(tmp, ec);
                 rollback();
                 return false;
             }
             record.backup = backup;
-            fs::rename(tmp, dest, ec);
-            if (ec) {
-                error = "cannot install new file: " + relStr;
-                std::error_code rec;
-                fs::rename(backup, dest, rec);
-                fs::remove(tmp, rec);
-                rollback();
-                return false;
-            }
+        }
+        fs::rename(tmp, dest, ec);
+        if (ec) {
+            error = "cannot install new file: " + relStr;
+            std::error_code rec;
+            if (!record.backup.empty())
+                fs::rename(record.backup, dest, rec);
+            fs::remove(tmp, rec);
+            rollback();
+            return false;
         }
         done.push_back(record);
     }
@@ -1103,14 +1497,27 @@ bool isUpdateTempName(const std::string& name) {
            (tail.size() == 1 && tail[0] >= '2' && tail[0] <= '9');
 }
 
-// Version embedded in a downloaded asset name, e.g.
+}  // namespace
+
+// Version embedded in a downloaded package name, e.g.
 // "steamvr-voice-interface-for-muse-win64-a48.zip" -> "a48",
-// "...-win64-b1.zip" -> "b1" (beta since b1). "" when the
-// name carries no trailing "-a<number>.zip" / "-b<number>.zip".
-std::string versionFromAssetName(const std::string& name) {
+// "...-win64-b1.zip" -> "b1" (beta since b1),
+// "...-linux-arm64-b9.tar.gz" -> "b9" (standalone). A
+// trailing ".sha256" is ignored. "" when the name carries
+// no trailing "-a<number>" / "-b<number>" label before a
+// known package suffix.
+std::string versionFromUpdateAssetName(const std::string& name) {
     std::string low = lowerStr(name);
-    if (!endsWith(low, ".zip")) return "";
-    std::string stem = low.substr(0, low.size() - 4);
+    if (endsWith(low, ".sha256"))
+        low = low.substr(0, low.size() - 7);
+    std::string stem;
+    for (const char* suffix : {".tar.gz", ".tgz", ".zip"}) {
+        if (endsWith(low, suffix)) {
+            stem = low.substr(0, low.size() - std::strlen(suffix));
+            break;
+        }
+    }
+    if (stem.empty()) return "";
     size_t pos = std::string::npos;
     char stage = 0;
     for (char c : {'a', 'b'}) {
@@ -1130,8 +1537,6 @@ std::string versionFromAssetName(const std::string& name) {
         return "";
     return std::string(1, stage) + num;
 }
-
-}  // namespace
 
 int cleanupUpdateArtifacts(const std::string& installDir,
                            const std::string& currentVersion,
@@ -1167,7 +1572,7 @@ int cleanupUpdateArtifacts(const std::string& installDir,
             isUpdateTempName(it->path().filename().string()))
             targets.push_back(it->path());
     }
-    // 2) updates/: downloaded zips and staged trees at or
+    // 2) updates/: downloaded packages and staged trees at or
     //    below the running version. Newer = pending apply,
     //    kept. Unrecognised names kept.
     fs::path updatesDir = root / "updates";
@@ -1184,7 +1589,7 @@ int cleanupUpdateArtifacts(const std::string& installDir,
             std::string name = it->path().filename().string();
             std::string version;
             if (it->is_regular_file(sec))
-                version = versionFromAssetName(name);
+                version = versionFromUpdateAssetName(name);
             else if (it->is_directory(sec)) {
                 std::vector<int> parts;
                 if (parseVersionLabel(name, parts))
@@ -1231,8 +1636,8 @@ int cleanupUpdateArtifacts(const std::string& installDir,
 // ---- HTTPS fetch ----------------------------------------------------------
 // Windows: WinHTTP (system TLS, follows the github.com ->
 // objects.githubusercontent.com redirect). Linux/SteamOS: the
-// system curl, with the URL strictly validated before it reaches
-// a shell. Only https:// URLs are ever fetched.
+// system curl via fork/exec argv (no shell), with the URL
+// strictly validated first. Only https:// URLs are fetched.
 
 namespace {
 
@@ -1368,33 +1773,79 @@ bool fetchHttpsWinHttp(const std::string& url, bool githubApi,
 bool fetchHttpsCurl(const std::string& url, bool githubApi,
                     const std::string& outPath, std::string& bodyOut,
                     const ProgressFn& progress, std::string& error) {
-    // url passed validHttpsUrl(): no quotes/shell metacharacters.
-    std::string cmd = "curl -fsSL --max-time 120 -A SteamVRVoiceInterfaceForMuse-updater ";
-    if (githubApi)
-        cmd += "-H 'Accept: application/vnd.github+json' "
-               "-H 'X-GitHub-Api-Version: 2022-11-28' ";
-    if (!outPath.empty()) cmd += "-o '" + outPath + "' ";
-    cmd += "'" + url + "' 2>/dev/null";
-    FILE* pipe = popen(cmd.c_str(), "r");
-    if (!pipe) {
+    // fork/exec with an argv array, never a shell: the URL
+    // already passed validHttpsUrl(), and the output path
+    // (under the install dir, which may contain spaces or
+    // quotes) cannot be reinterpreted either way.
+    int pipeFds[2];
+    if (pipe(pipeFds) != 0) {
         error = "cannot run curl";
         return false;
     }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pipeFds[0]);
+        close(pipeFds[1]);
+        error = "cannot run curl";
+        return false;
+    }
+    if (pid == 0) {
+        // Child: stdout to the pipe (API bodies), stderr to
+        // /dev/null like the old shell redirect. When curl
+        // writes the download itself (-o), stdout stays
+        // empty and the parent just drains it.
+        dup2(pipeFds[1], STDOUT_FILENO);
+        close(pipeFds[0]);
+        close(pipeFds[1]);
+        std::FILE* devnull = std::fopen("/dev/null", "w");
+        if (devnull) dup2(fileno(devnull), STDERR_FILENO);
+        std::vector<const char*> argv;
+        argv.push_back("curl");
+        argv.push_back("-fsSL");
+        argv.push_back("--max-time");
+        argv.push_back("120");
+        argv.push_back("-A");
+        argv.push_back("SteamVRVoiceInterfaceForMuse-updater");
+        if (githubApi) {
+            argv.push_back("-H");
+            argv.push_back("Accept: application/vnd.github+json");
+            argv.push_back("-H");
+            argv.push_back("X-GitHub-Api-Version: 2022-11-28");
+        }
+        if (!outPath.empty()) {
+            argv.push_back("-o");
+            argv.push_back(outPath.c_str());
+        }
+        argv.push_back("--");
+        argv.push_back(url.c_str());
+        argv.push_back(nullptr);
+        execvp("curl", const_cast<char* const*>(argv.data()));
+        _exit(127);  // curl missing / not executable
+    }
+    close(pipeFds[1]);
     std::array<char, 65536> buf;
-    size_t n;
     bool tooBig = false;
-    while ((n = std::fread(buf.data(), 1, buf.size(), pipe)) > 0) {
+    while (true) {
+        ssize_t n = read(pipeFds[0], buf.data(), buf.size());
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
         if (outPath.empty()) {
-            bodyOut.append(buf.data(), n);
+            bodyOut.append(buf.data(), (size_t)n);
             if (bodyOut.size() > 16 * 1024 * 1024) tooBig = true;
         }
     }
-    int rc = pclose(pipe);
+    close(pipeFds[0]);
+    int rc = 0;
+    while (waitpid(pid, &rc, 0) < 0 && errno == EINTR) {
+    }
     if (tooBig) {
         error = "response too large";
         return false;
     }
-    if (rc != 0 || !WIFEXITED(rc) || WEXITSTATUS(rc) != 0) {
+    if (!WIFEXITED(rc) || WEXITSTATUS(rc) != 0) {
         error = "curl failed for " + url +
                 " (network? HTTP error? curl missing?)";
         if (!outPath.empty()) {
@@ -1500,6 +1951,14 @@ void UpdateManager::init(const UpdateConfig& cfg,
                          const std::string& installDir) {
     joinWorker();
     cfg_ = cfg;
+    // A config naming either platform's known default
+    // package means "this platform's package": the example
+    // config historically showed the win64 zip, and copying
+    // it to the standalone must not download the Windows
+    // build. Truly custom patterns are left alone.
+    if (cfg_.assetPattern == windowsAssetPattern() ||
+        cfg_.assetPattern == standaloneAssetPattern())
+        cfg_.assetPattern = defaultAssetPattern();
     currentVersion_ = currentVersion;
     installDir_ = installDir;
     enabled_ = validRepoSlug(cfg_.repo);
@@ -1686,17 +2145,30 @@ void UpdateManager::workerDownload() {
         status_.totalBytes = info.assetSize;
         status_.shaVerified = false;
     }
+    // The asset name becomes a local file name; it must be a
+    // plain file name, never a path (a hostile or custom
+    // repo could otherwise write outside updates/).
+    if (info.assetName.empty() ||
+        info.assetName.find('/') != std::string::npos ||
+        info.assetName.find('\\') != std::string::npos ||
+        info.assetName == "." || info.assetName == "..") {
+        setStatus(UpdateState::Error, "UPDATE: BAD ASSET NAME");
+        logUpdate("refusing unsafe asset name '" + info.assetName +
+                  "'");
+        return;
+    }
     std::error_code ec;
     fs::path updatesDir = fs::path(installDir_) / "updates";
     fs::create_directories(updatesDir, ec);
-    fs::path zipPath = updatesDir / info.assetName;
+    fs::path packagePath = updatesDir / info.assetName;
     std::string body, error;
     auto progress = [this](uint64_t got, uint64_t total) {
         std::lock_guard<std::mutex> lock(mutex_);
         status_.downloadedBytes = got;
         if (total > 0) status_.totalBytes = total;
     };
-    if (!fetchHttps(info.assetUrl, false, zipPath.string(), body, progress,
+    if (!fetchHttps(info.assetUrl, false, packagePath.string(), body,
+                    progress,
                     error)) {
         setStatus(UpdateState::Error, "UPDATE: DOWNLOAD FAILED");
         logUpdate("download failed: " + error);
@@ -1716,13 +2188,13 @@ void UpdateManager::workerDownload() {
     bool verified = false;
     if (!expected.empty()) {
         std::string actual;
-        if (!sha256FileHex(zipPath.string(), actual) ||
+        if (!sha256FileHex(packagePath.string(), actual) ||
             lowerStr(actual) != lowerStr(expected)) {
-            fs::remove(zipPath, ec);
+            fs::remove(packagePath, ec);
             setStatus(UpdateState::Error, "UPDATE: SHA256 MISMATCH");
             logUpdate("SHA-256 mismatch for " + info.assetName +
                       " (expected " + expected + ", got " + actual +
-                      "); zip deleted, nothing applied");
+                      "); package deleted, nothing applied");
             return;
         }
         verified = true;
@@ -1735,19 +2207,26 @@ void UpdateManager::workerDownload() {
     fs::path stageDir = updatesDir / sanitizeTagForPath(info.tag);
     fs::remove_all(stageDir, ec);
     std::string rootDir;
-    if (!extractZipToStaging(zipPath.string(), stageDir.string(), rootDir,
-                             error)) {
+    if (!extractPackageToStaging(packagePath.string(),
+                                 stageDir.string(), rootDir, error)) {
         setStatus(UpdateState::Error, "UPDATE: EXTRACT FAILED");
         logUpdate("extract failed: " + error);
         return;
     }
     bool hasExe = fs::exists(fs::path(rootDir) / exeFileName(), ec);
     if (!hasExe) {
-        setStatus(UpdateState::Error, "UPDATE: NO EXE IN ZIP");
-        logUpdate(std::string("staged zip has no ") + exeFileName() +
-                  " executable under " + rootDir);
+        setStatus(UpdateState::Error, "UPDATE: NO PROGRAM IN PACKAGE");
+        logUpdate(std::string("staged package has no ") +
+                  exeFileName() + " executable under " + rootDir);
         return;
     }
+    // The staged program must be executable after applying
+    // (tar preserves the bit, zip extraction restores it;
+    // belt and braces for either).
+    fs::permissions(fs::path(rootDir) / exeFileName(),
+                    fs::perms::owner_exec | fs::perms::group_exec |
+                        fs::perms::others_exec,
+                    fs::perm_options::add, ec);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         status_.stagedRoot = rootDir;
