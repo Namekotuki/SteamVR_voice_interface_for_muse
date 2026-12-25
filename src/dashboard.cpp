@@ -31,19 +31,11 @@ Rect adapterBrowserRect(bool embeddedAvailable) {
 }
 Rect adapterEmbeddedRect() { return {268, 360, 224, 52}; }
 // Windows kinds are Auto/Chrome/Edge in three wide slots.
-// b12: off Windows there is no kind row at all.
-Rect browserAutoRect(bool windows) {
-    return windows ? Rect{32, 448, 148, 44}
-                   : Rect{32, 448, 108, 44};
-}
-Rect browserChromeRect(bool windows) {
-    return windows ? Rect{188, 448, 148, 44}
-                   : Rect{268, 448, 108, 44};
-}
-Rect browserEdgeRect(bool windows) {
-    return windows ? Rect{344, 448, 148, 44}
-                   : Rect{384, 448, 108, 44};
-}
+// b12: off Windows there is no kind row at all, so these
+// rects only ever describe the Windows layout.
+Rect browserAutoRect() { return {32, 448, 148, 44}; }
+Rect browserChromeRect() { return {188, 448, 148, 44}; }
+Rect browserEdgeRect() { return {344, 448, 148, 44}; }
 Rect openBrowserTabRect() { return {548, 272, 420, 44}; }
 // b2: call volume row under the connection rows.
 Rect volumeDownRect() { return {32, 560, 64, 52}; }
@@ -85,7 +77,7 @@ Rect offsetDownRect(int row) { return {642, 184 + row * 42, 44, 36}; }
 Rect offsetUpRect(int row) { return {904, 184 + row * 42, 44, 36}; }
 Rect resetRect() { return {524, 438, 468, 38}; }
 // b4: avatar re-fetch under the position reset (right
-// column); bindings/diagnostics boxes shrink to fit.
+// column); the bindings box shrinks to fit.
 Rect refetchAvatarRect() { return {524, 488, 468, 40}; }
 
 // Chat Log tab (a47), left column; preview on the right.
@@ -155,7 +147,7 @@ std::string truncChars(const std::string& s, size_t n) {
     return s;
 }
 
-// a43: chat-log preview for the Display tab. Renders sample
+// a43: chat-log preview for the Chat Log tab. Renders sample
 // bubbles with the real ChatPopupPanel (same layout, wrap
 // and font metrics as the wrist popup) and blits the bubble
 // bounding box into the preview area, preserving aspect, so
@@ -564,11 +556,11 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b,
             // and Firefox are not Windows choices either.
             if (!ctx.windowsBrowserKinds) return {0, 0, 0, 0};
             if (b == DashboardButton::BrowserAuto)
-                return browserAutoRect(true);
+                return browserAutoRect();
             if (b == DashboardButton::BrowserChrome)
-                return browserChromeRect(true);
+                return browserChromeRect();
             if (b == DashboardButton::BrowserEdge)
-                return browserEdgeRect(true);
+                return browserEdgeRect();
             return {0, 0, 0, 0};
         case DashboardButton::TalkHold: return talkHoldRect();
         case DashboardButton::TalkToggle: return talkToggleRect();

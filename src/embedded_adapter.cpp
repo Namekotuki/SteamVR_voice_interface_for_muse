@@ -4,7 +4,6 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
-#include <cstring>
 #include "muse_voice/json.hpp"
 
 namespace muse_voice {
@@ -230,14 +229,6 @@ bool embeddedAutoReloadAllowed(int attemptsAlready, bool inCall,
            attemptsAlready < embeddedAutoReloadMaxAttempts();
 }
 
-std::string embeddedWebView2TargetVersion() {
-#ifdef MUSE_VOICE_WEBVIEW2_TARGET_VERSION
-    return MUSE_VOICE_WEBVIEW2_TARGET_VERSION;
-#else
-    return "89.0.765";
-#endif
-}
-
 bool embeddedWebView2VersionValid(const std::string& v) {
     if (v.empty()) return false;
     bool digit = false;
@@ -254,12 +245,16 @@ bool embeddedWebView2VersionValid(const std::string& v) {
     return digit;
 }
 
-bool embeddedBrowserSupported() {
-#if defined(_WIN32) && defined(MUSE_VOICE_HAVE_WEBVIEW2)
-    return true;
-#else
-    return false;
+std::string embeddedWebView2TargetVersion() {
+#ifdef MUSE_VOICE_WEBVIEW2_TARGET_VERSION
+    // The loader rejects an unparseable version with
+    // E_INVALIDARG (blank embedded window, a33), so a bad
+    // SDK-header extraction must fall back, not ship.
+    if (embeddedWebView2VersionValid(
+            MUSE_VOICE_WEBVIEW2_TARGET_VERSION))
+        return MUSE_VOICE_WEBVIEW2_TARGET_VERSION;
 #endif
+    return "89.0.765";
 }
 
 // ------------------------------------------------------------------

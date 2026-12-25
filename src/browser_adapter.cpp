@@ -175,7 +175,7 @@ function loginState(detail){
     museName:'',museNameSource:'',
     avatarUrl:'',avatarSource:'',avatarDiag:'login-wait',
     chat:[],chatSource:'',chatRoleDiag:'',audioDiag:'',outputMutedKnown:false,
-    outputMuted:false,outputMuteLabel:''});
+    outputMuted:false});
 }
 var _buttons=null;
 function buttons(){
@@ -416,7 +416,7 @@ function outputMuteButton(){
   if(l.indexOf('解除')>=0||l.indexOf('unmute')>=0) muted=true;
   var pr=pressed(best);
   if(pr!==null) muted=pr;
-  return {el:best,muted:muted,label:l};
+  return {el:best,muted:muted};
 }
 function find(kind){
   if(SEL[kind]){
@@ -1395,7 +1395,6 @@ function state(detail){
     chat:ch[0],chatSource:ch[1],chatRoleDiag:ch[2]||'',
     audioDiag:audioDiag(inCall),
     outputMutedKnown:!!om,outputMuted:om?om.muted:false,
-    outputMuteLabel:om?om.label.slice(0,60):'',
     thinking:th[0],thinkingDiag:th[1],
     pageError:pageError(start,end,mute,unmute)});
 }
@@ -1448,8 +1447,7 @@ return new Promise(function(resolve){
         unmuteLabel:'',endLabel:'',buttons:'',museName:'',
         museNameSource:'',avatarUrl:'',avatarSource:'',
         avatarDiag:'',chat:[],chatSource:'',chatRoleDiag:'',audioDiag:'',
-        outputMutedKnown:false,outputMuted:false,
-        outputMuteLabel:''}));
+        outputMutedKnown:false,outputMuted:false}));
     }
   },ACTION==='start'?900:400);
 });
@@ -1495,7 +1493,6 @@ bool parseBrowserPageState(const std::string& json,
     out.audioDiag = root["audioDiag"].asString();
     out.outputMutedKnown = root["outputMutedKnown"].asBool(false);
     out.outputMuted = root["outputMuted"].asBool(false);
-    out.outputMuteLabel = root["outputMuteLabel"].asString();
     out.pageError = root["pageError"].asString();
     out.thinking = root["thinking"].asBool(false);
     out.thinkingDiag = root["thinkingDiag"].asString();
@@ -2976,12 +2973,14 @@ std::string BrowserAdapter::subtitleOverride() const {
 void BrowserAdapter::workerMain() {
     CdpClient cdp;
     BrowserStatus st;
+    // Countdown to the next connect try, for the log line
+    // and the between-attempts status republish cadence.
+    int nextRetrySeconds = 0;
     // a10: resolve the Chromium-family browser once (kind, profile,
     // per-kind CDP port). Switching kind in the settings UI
     // recreates this adapter, so resolution never goes stale.
     ResolvedBrowser browser = resolveBrowser(cfg_);
     st.browserName = browser.label();
-    st.debugPort = browser.debugPort;
     if (!browser.found())
         st.error = browser.label() + " NOT FOUND";
     logPrintf("[muse-voice][adapter:browser] kind=%s resolved=%s "
@@ -3053,10 +3052,8 @@ void BrowserAdapter::workerMain() {
     // CallGate), same policy as the embedded adapter.
     CallGate callGate;
     bool callGaveUpLogged = false;
-    // a44: publish desired/pending call state for UI sync.
+    // a44: publish call-transition-pending for UI sync.
     auto syncCallStatus = [&]() {
-        st.desiredInCallKnown = callGate.desiredKnown;
-        st.desiredInCall = callGate.desiredInCall;
         st.callTransitionPending =
             callGate.transitionPending(st.inCall);
     };
@@ -3127,8 +3124,6 @@ void BrowserAdapter::workerMain() {
         st.outputMutedKnown = page.outputMutedKnown;
         st.outputMuted = page.outputMuted;
         st.caption = page.caption;
-        st.pageTitle = page.title;
-        st.buttonsDiag = page.buttons;
         // a25: chat transcript for the popup. Text itself is
         // never logged; only count/source diagnostics.
         st.chatMessages = page.chatMessages;
@@ -3216,8 +3211,6 @@ void BrowserAdapter::workerMain() {
         if (!page.museName.empty()) {
             st.museName = page.museName;
             st.thinking = page.thinking;
-            st.thinkingDiag = page.thinkingDiag;
-            st.museNameSource = page.museNameSource;
         }
         // a24: avatar candidate from the probe. A changed URL
         // (different Muse, new avatar) re-arms the fetch; the
@@ -3262,7 +3255,6 @@ void BrowserAdapter::workerMain() {
             }
         }
         if (page.detail.rfind("clicked:", 0) == 0) {
-            st.lastClicked = page.detail.substr(8);
             logPrintf("[muse-voice][adapter:browser] %s "
                         "(inCall=%d)\n",
                         page.detail.c_str(),
@@ -3330,15 +3322,11 @@ void BrowserAdapter::workerMain() {
                             ? "(none)"
                             : page.buttons.c_str()),
                 std::fflush(stdout);
-        st.desiredMutedKnown = gate.desiredKnown;
-        st.desiredMuted = gate.desiredMuted;
         st.error.clear();
         st.detail = usingRecoveryProfile
                         ? "RECOVERY PROFILE: SIGN IN AGAIN"
                         : "";
-        st.reconnectAttempt = 0;
-        st.launchAttempts = 0;
-        st.nextRetrySeconds = 0;
+        nextRetrySeconds = 0;
         if (!detail.empty())
             logPrintf("[muse-voice][adapter:browser] %s (inCall=%d "
                         "muted=%d login=%d)\n",
@@ -3446,7 +3434,6 @@ void BrowserAdapter::workerMain() {
                     : hinted ? "default-hint"
                              : generic ? "flat-generic"
                                        : "same-as-early";
-            st.avatarSource = avatarWantedSource;
             st.avatarDiag =
                 st.avatarSuspectDefault
                     ? "AVATAR: SUSPECT-DEFAULT (" +
@@ -3511,13 +3498,14 @@ void BrowserAdapter::workerMain() {
         if (parseAvatarFetchResult(value, img, &why)) {
             st.liveAvatar = std::make_shared<const AvatarImage>(
                 std::move(img));
-            st.liveAvatarSource = avatarFetchSource(value);
+            std::string liveAvatarSource =
+                avatarFetchSource(value);
             if (!liveAvatarOk)
                 logPrintf("[muse-voice][adapter:browser] live "
                           "avatar capturing (%dx%d) via %s\n",
                           st.liveAvatar->width,
                           st.liveAvatar->height,
-                          st.liveAvatarSource.c_str());
+                          liveAvatarSource.c_str());
             liveAvatarOk = true;
         } else {
             if (liveAvatarOk)
@@ -3578,8 +3566,6 @@ void BrowserAdapter::workerMain() {
              ev == AdapterEvent::ConversationStopped)) {
             gate.onEvent(ev, cfg_.pttMode == "mute",
                          cfg_.startMuted);
-            st.desiredMutedKnown = gate.desiredKnown;
-            st.desiredMuted = gate.desiredMuted;
             callGate.want(
                 ev == AdapterEvent::ConversationStarted);
             callGaveUpLogged = false;
@@ -3735,7 +3721,6 @@ void BrowserAdapter::workerMain() {
                 launchAttempts = 0;
                 st.connected = true;
                 st.error.clear();
-                st.debugPort = connectedPort;
                 st.detail =
                     usingRecoveryProfile
                         ? "RECOVERY PROFILE: SIGN IN AGAIN"
@@ -3743,9 +3728,7 @@ void BrowserAdapter::workerMain() {
                                ? "EXISTING BROWSER, PORT " +
                                      std::to_string(connectedPort)
                                : "");
-                st.reconnectAttempt = 0;
-                st.launchAttempts = 0;
-                st.nextRetrySeconds = 0;
+                nextRetrySeconds = 0;
                 setStatus(st);
                 logPrintf("[muse-voice][adapter:browser] connected "
                             "to %s on port %d\n",
@@ -3824,9 +3807,7 @@ void BrowserAdapter::workerMain() {
                 st.inCall = false;
                 st.loginLikely = false;
                 st.error = error;
-                st.reconnectAttempt = connectFailures;
-                st.launchAttempts = launchAttempts;
-                st.nextRetrySeconds = delay;
+                nextRetrySeconds = delay;
                 if (mayRelaunch) {
                     ResolvedBrowser launchTarget = browser;
                     if (usingRecoveryProfile) {
@@ -3841,7 +3822,6 @@ void BrowserAdapter::workerMain() {
                         ++launchAttempts;
                         lastLaunch = now;
                         st.browserLaunched = true;
-                        st.launchAttempts = launchAttempts;
                         st.error = "BROWSER STARTING";
                         st.detail =
                             (usingRecoveryProfile
@@ -3860,7 +3840,7 @@ void BrowserAdapter::workerMain() {
                         // Poll the port sooner while it starts.
                         nextConnectTry =
                             now + std::chrono::seconds(2);
-                        st.nextRetrySeconds = 2;
+                        nextRetrySeconds = 2;
                     } else {
                         st.error = launchError;
                         st.detail =
@@ -3906,7 +3886,7 @@ void BrowserAdapter::workerMain() {
                     "[muse-voice][adapter:browser] connect failed: "
                     "%s (try %d, launches %d, next in %ds) %s\n",
                     error.c_str(), connectFailures, launchAttempts,
-                    st.nextRetrySeconds, st.detail.c_str());
+                    nextRetrySeconds, st.detail.c_str());
                 std::fflush(stdout);
                 setStatus(st);
             }
@@ -3914,8 +3894,8 @@ void BrowserAdapter::workerMain() {
             // Keep the countdown honest between attempts.
             int remain = (int)std::chrono::duration_cast<
                 std::chrono::seconds>(nextConnectTry - now).count();
-            if (remain != st.nextRetrySeconds && remain >= 0) {
-                st.nextRetrySeconds = remain;
+            if (remain != nextRetrySeconds && remain >= 0) {
+                nextRetrySeconds = remain;
                 setStatus(st);
             }
         }
@@ -3941,8 +3921,6 @@ void BrowserAdapter::workerMain() {
             if (gate.desiredKnown != wasDesiredKnown ||
                 gate.desiredMuted != wasDesiredMuted)
                 muteAttempts = 0;
-            st.desiredMutedKnown = gate.desiredKnown;
-            st.desiredMuted = gate.desiredMuted;
             logPrintf("[muse-voice][adapter:browser] event %s "
                         "(inCall=%d muted=%d known=%d "
                         "desiredMuted=%s)\n",
@@ -4136,8 +4114,6 @@ void BrowserAdapter::workerMain() {
                 st.detail != micDetail &&
                 !usingRecoveryProfile) {
                 st.detail = micDetail;
-                st.desiredMutedKnown = gate.desiredKnown;
-                st.desiredMuted = gate.desiredMuted;
                 setStatus(st);
             }
             // a39: if the call-audio output reads muted,

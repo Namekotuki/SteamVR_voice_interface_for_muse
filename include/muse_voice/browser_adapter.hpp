@@ -178,9 +178,8 @@ struct BrowserStatus {
     bool connected = false;    // CDP WebSocket is up
     bool browserLaunched = false;
     // a10: resolved browser actually in use ("EDGE", "CHROMIUM", ...)
-    // and its CDP port, for the dashboard/desktop settings UI.
+    // for the dashboard/desktop settings UI.
     std::string browserName;
-    int debugPort = 0;
     bool pageFound = false;    // a Muse page target is attached
     bool loginLikely = false;  // page looks like a sign-in screen
     bool inCall = false;       // voice conversation UI detected
@@ -188,34 +187,22 @@ struct BrowserStatus {
     bool muted = false;
     bool outputMutedKnown = false;  // a39, see BrowserPageState
     bool outputMuted = false;
-    // a13 diagnostics: what the adapter wants the mic to be (PTT
-    // gate), the last button it actually clicked, and the visible
-    // button labels the probe last saw. Shown/logged so a mute
-    // button that is not being found can be identified on device
-    // instead of guessed at.
-    bool desiredMutedKnown = false;
-    bool desiredMuted = false;
-    // a44: desired call state (CallGate) for the shell, so the
-    // wrist/dashboard UI can tell "transition still converging
-    // to what the user asked" apart from "page state is the
-    // truth now" (external start/end, or enforcement gave up).
-    bool desiredInCallKnown = false;
-    bool desiredInCall = false;
+    // a44: a start/end transition the user asked for is still
+    // converging (CallGate), so the shell keeps showing the
+    // desired state instead of the page state. The desired
+    // mic/call states themselves stay worker-private; they are
+    // in the diagnostic log lines.
     bool callTransitionPending = false;
-    std::string lastClicked;   // e.g. "mute:マイクをミュート"
-    std::string buttonsDiag;   // "label | label | ..."
     std::string caption;       // latest aria-live text, if any
     // a25: chat transcript tail + diagnostics (see IAdapter).
     std::vector<ChatMessage> chatMessages;
     std::string chatDiag;  // "CHAT: 3 MSG (DOM)" etc.
-    std::string pageTitle;
-    // a17: detected Muse name + where it came from
-    // ("selector" | "talk-to" | "title" | ""), for the UI/logs.
+    // a17: detected Muse name, for the UI. Where it came
+    // from ("selector" | "talk-to" | "title") is log-only
+    // (BrowserPageState::museNameSource).
     std::string museName;
-    std::string museNameSource;
     // a48: page shows a typing/generating indicator.
     bool thinking = false;
-    std::string thinkingDiag;  // signal name, no page text
     // a24: fetched avatar image (null until fetched / on
     // failure), where the candidate came from, and a short
     // diagnostics line. The image URL itself is deliberately
@@ -228,13 +215,11 @@ struct BrowserStatus {
     // fails; the shell then shows the still avatar. Never
     // cached, never used for panel/dashboard icons.
     AvatarImagePtr liveAvatar;
-    std::string liveAvatarSource;  // "live-video" etc.
     bool avatarProvisional = false;  // b1: fetched pre-name
     // b3: suspected default picture + short reason
     // ("default-hint" / "flat-generic" / "same-as-early").
     bool avatarSuspectDefault = false;
     std::string avatarSuspectReason;
-    std::string avatarSource;  // "selector"|"img"|"talk-button"|...
     std::string avatarDiag;    // "AVATAR: OK (IMG)" etc.
     std::string error;         // last error, empty when healthy
     // a11 recovery diagnostics, shown under the BROWSER: line so
@@ -244,9 +229,6 @@ struct BrowserStatus {
     // tab closed (port answers, no page target), CDP dropped
     // mid-session (was connected, reconnecting).
     std::string detail;        // e.g. "PORT 9333 CLOSED - RELAUNCH 2/5"
-    int reconnectAttempt = 0;  // consecutive failed connect tries
-    int launchAttempts = 0;    // launches since last successful connect
-    int nextRetrySeconds = 0;  // countdown to next connect try, 0 = now
     // Short ASCII line for dashboard / panel, e.g. "CONNECTED IN CALL".
     std::string summary() const;
 };
@@ -295,7 +277,6 @@ struct BrowserPageState {
     // the worker can unmute a muted output.
     bool outputMutedKnown = false;
     bool outputMuted = false;
-    std::string outputMuteLabel;
     // a44: page-level error the probe can see ("" normally,
     // "timed-out" / "http-error" / "page-error" when the page
     // shows an error instead of the app and no call controls

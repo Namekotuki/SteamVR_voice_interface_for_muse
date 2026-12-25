@@ -182,29 +182,6 @@ struct Canvas {
                 if (dx * dx + dy * dy <= r * r) blend(i, j, c);
             }
     }
-    void ellipse(int cx, int cy, int rx, int ry, Color c) {
-        for (int j = cy - ry; j <= cy + ry; ++j)
-            for (int i = cx - rx; i <= cx + rx; ++i) {
-                float dx = (i - cx) / (float)rx, dy = (j - cy) / (float)ry;
-                if (dx * dx + dy * dy <= 1.0f) blend(i, j, c);
-            }
-    }
-    void triangle(int x0, int y0, int x1, int y1, int x2, int y2, Color c) {
-        int minx = std::min({x0, x1, x2}), maxx = std::max({x0, x1, x2});
-        int miny = std::min({y0, y1, y2}), maxy = std::max({y0, y1, y2});
-        auto edge = [](int ax, int ay, int bx, int by, int px, int py) {
-            return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
-        };
-        for (int j = miny; j <= maxy; ++j)
-            for (int i = minx; i <= maxx; ++i) {
-                int e0 = edge(x0, y0, x1, y1, i, j);
-                int e1 = edge(x1, y1, x2, y2, i, j);
-                int e2 = edge(x2, y2, x0, y0, i, j);
-                if ((e0 >= 0 && e1 >= 0 && e2 >= 0) ||
-                    (e0 <= 0 && e1 <= 0 && e2 <= 0))
-                    blend(i, j, c);
-            }
-    }
     // Thick line segment with round caps (for the logo mark).
     void line(int x0, int y0, int x1, int y1, int thickness, Color c) {
         int r = std::max(1, thickness / 2);

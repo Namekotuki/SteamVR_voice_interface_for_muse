@@ -49,11 +49,10 @@ std::vector<std::string> dashboardBindingLines(
 // hosts the embedded WebView2 page itself).
 //
 // The wrist panel is for quick talk actions; everything else
-// (connection, hand, panel size, placement reset, diagnostics) lives in
+// (connection, hand, panel size, placement reset) lives in
 // the SteamVR dashboard, opened with the system button, where the
-// user always has laser input focus. That also gives a reliable way
-// to operate the app while controller-button input outside the
-// dashboard is being diagnosed (see InputDiagnostics below).
+// user always has laser input focus. Input diagnostics are
+// log-only (see InputDiagnostics below).
 //
 // Like Panel, this is pure CPU RGBA rendering: the same code feeds
 // the dashboard overlay texture on device and a preview PNG
@@ -195,10 +194,11 @@ enum class DashboardButton {
     RefetchAvatar  // b4: Display+Input tab
 };
 
-// Live view of whether controller-button input reaches the app.
+// Live view of whether controller-button input reaches the app,
+// kept for the diagnostic log dump (not drawn in the settings UI).
 // bActive=false while the laser is off the panel means SteamVR is
 // not delivering the (overlay-global) action set, which is exactly
-// the a2 problem this panel helps diagnose from inside the dashboard.
+// the a2 problem this helps diagnose from a pasted log.
 struct InputDiagnostics {
     bool talkActive = false, talkPressed = false;
     bool toggleActive = false, togglePressed = false;
@@ -220,23 +220,6 @@ struct InputDiagnostics {
     bool inputAvailable = false;
     int leftDevice = -1, rightDevice = -1;
     int scenePid = 0;
-    bool operator==(const InputDiagnostics& o) const {
-        return talkActive == o.talkActive && talkPressed == o.talkPressed &&
-               toggleActive == o.toggleActive &&
-               togglePressed == o.togglePressed &&
-               expandActive == o.expandActive &&
-               expandPressed == o.expandPressed &&
-               globalInputKnown == o.globalInputKnown &&
-               globalInputOn == o.globalInputOn &&
-               dashboardVisible == o.dashboardVisible &&
-               lastEvent == o.lastEvent &&
-               lastEventAgeSec == o.lastEventAgeSec &&
-               aimingAtPanel == o.aimingAtPanel &&
-               inputAvailable == o.inputAvailable &&
-               leftDevice == o.leftDevice && rightDevice == o.rightDevice &&
-               scenePid == o.scenePid;
-    }
-    bool operator!=(const InputDiagnostics& o) const { return !(*this == o); }
 };
 
 struct DashboardView {
@@ -299,12 +282,11 @@ struct DashboardView {
     bool updateNotice = false;
     std::string updateLatestVersion;
     bool offsetCustomized = false;
-    InputDiagnostics input;
     DashboardButton hover = DashboardButton::None;
     Language language = Language::English;  // a21: UI language
     TalkMode talkMode = TalkMode::Hold;  // a23: talk selector
     int callVolumePercent = 100;  // b2: Call tab volume
-    // a25: chat-log popup settings + acquisition diagnostics.
+    // a25: chat-log popup settings.
     bool chatLogEnabled = true;
     int chatLogSeconds = 8;
     bool chatLogKeepExpanded = true;  // a26
@@ -323,9 +305,6 @@ struct DashboardView {
     float laserYawDegrees = 0.0f;      // a41
     // Detected controller family (binding explanation).
     ControllerKind controllerKind = ControllerKind::Unknown;
-    // Chat acquisition diagnostics. Kept for the log; no
-    // longer drawn in the settings UI.
-    std::string chatDiag;  // "CHAT: 3 MSG (DOM)" etc.
     // a42: tabbed settings UI.
     SettingsTab tab = SettingsTab::Call;
     // Embedded page shown in its own window instead of the

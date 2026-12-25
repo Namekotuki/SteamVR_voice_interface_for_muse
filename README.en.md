@@ -222,9 +222,13 @@ conversation interface; the OS/headset microphone itself is
 never muted. Call volume can be adjusted in the settings.
 
 Point at the grab bar at the bottom of the panel with the
-other hand's laser pointer and hold the trigger (or grip)
-while moving your hand to change the panel's relative
-position and orientation. Tilting the stick up/down while
+other hand's laser pointer and hold the right grip (or the
+trigger) while moving your hand to change the panel's
+relative position and orientation. The grip only grabs;
+it never presses panel buttons (use the trigger for
+buttons). The separated chat log can likewise be grabbed
+by its grab bar with the grip (except while following
+the HMD). Tilting the stick up/down while
 grabbing adjusts the distance. The new position is saved
 automatically; the panel's RESET button or the reset action
 restores the default. While following the HMD, direct panel
@@ -279,7 +283,7 @@ also be opened from the Display+Input tab.
 | Chat log full text / fold | Left D-pad right | Right stick click | Right stick click |
 | Reset to default position | Left D-pad left | Left stick click | Left stick click |
 | Laser click (panel/settings) | Left/right trigger | Left/right trigger | Left/right trigger |
-| Grab panel (hold on grab bar) | Right grip (right trigger also works) | Right grip | Right grip |
+| Grab panel / separated chat log (hold on grab bar; never presses buttons) | Left/right grip | Right grip | Right grip |
 | Distance while grabbing | Right stick up/down | Right stick up/down | Right stick up/down |
 
 No default bindings for Vive controllers are included.

@@ -1,7 +1,6 @@
 #include "muse_voice/browser_launch.hpp"
 #include "muse_voice/log.hpp"
 #include "muse_voice/naming.hpp"
-#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -191,14 +190,6 @@ std::vector<fs::path> candidatesFor(BrowserKind kind) {
             envPath("LOCALAPPDATA",
                     "Google\\Chrome\\Application\\chrome.exe");
             break;
-        case BrowserKind::Firefox:
-            envPath("ProgramFiles",
-                    "Mozilla Firefox\\firefox.exe");
-            envPath("ProgramFiles(x86)",
-                    "Mozilla Firefox\\firefox.exe");
-            envPath("LOCALAPPDATA",
-                    "Mozilla Firefox\\firefox.exe");
-            break;
         case BrowserKind::Chromium:
             envPath("LOCALAPPDATA", "Chromium\\Application\\chrome.exe");
             envPath("ProgramFiles", "Chromium\\Application\\chrome.exe");
@@ -219,9 +210,6 @@ std::vector<fs::path> candidatesFor(BrowserKind kind) {
             break;
         case BrowserKind::Edge:
             names = {"microsoft-edge", "microsoft-edge-stable"};
-            break;
-        case BrowserKind::Firefox:
-            names = {"firefox", "firefox-esr"};
             break;
         default:
             break;

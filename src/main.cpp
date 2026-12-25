@@ -2,17 +2,14 @@
 // (a20: all names follow the project name; see
 // include/muse_voice/naming.hpp.)
 //
-// PC mode (now): OpenVR overlay app attached to the left controller,
-// SteamVR Input actions for push-to-talk / toggle / mute, clickable
-// panel via overlay mouse events, events forwarded to a connection
-// driving Muse web (embedded WebView2 window, or an external
-// Chromium-family browser over CDP).
-//
-// Steam Frame standalone (future): the core library (state/panel/
-// adapter/config) is platform-independent C++17. The OpenVR shell in
-// this file is the part to re-target (SteamOS ARM64 OpenVR if available
-// on-device, otherwise an OpenXR composition-layer / WebXR shell).
-// See README.md "Steam Frame単体へのロードマップ".
+// OpenVR overlay app (Windows PC and Steam Frame standalone /
+// SteamOS ARM64): wrist panel following a controller or the HMD,
+// SteamVR Input actions for talk / start-end / full-text, clickable
+// panel via the app's own laser pointer, events forwarded to a
+// connection driving Muse web (embedded WebView2 on Windows, or
+// an external Chromium-family browser over CDP). The core library
+// (state/panel/adapter/config) is platform-independent C++17; this
+// file is the OpenVR shell around it.
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -402,7 +399,6 @@ struct App {
     v.controllerKind = controllerKindOverrideSet
                            ? controllerKindOverride
                            : controllerKind;
-        if (adapter) v.chatDiag = adapter->chatDiag();
         v.museName = museNameDisplay();
         v.avatar = museAvatar();
         v.version = MUSE_VOICE_VERSION_LABEL;
@@ -445,7 +441,6 @@ struct App {
         v.autoLaunch = autoLaunch;
         v.desktopWindowVisible = desktopWindowVisible;
         v.offsetCustomized = placement.isCustomized();
-        v.input = diag;
         v.updateStatus = updater.statusLine();
         if (v.updateStatus.empty())
             v.updateStatus = "UPDATE: OFF (SET update_repo)";
@@ -1798,7 +1793,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     vr::VRActionHandle_t actGrab = vr::k_ulInvalidActionHandle;
     vr::VRActionHandle_t actReset = vr::k_ulInvalidActionHandle;
     vr::VRActionHandle_t actDistance = vr::k_ulInvalidActionHandle;
-    // a40: own-laser click inputs (right trigger / grip).
+    // a40: own-laser click inputs (triggers; pointer_grip is a
+    // legacy optional action kept for manual bindings).
     vr::VRActionHandle_t actPointerClick = vr::k_ulInvalidActionHandle;
     vr::VRActionHandle_t actPointerGrip = vr::k_ulInvalidActionHandle;
     // a48: expand all collapsed chat entries (HMD follow).
@@ -1858,7 +1854,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             logPrintf("[muse-voice] SteamVR global overlay input "
                         "(globalActionSetPriority): %s (err=%d)\n",
                         on ? "ON" : "OFF", (int)serr);
-            app.dashDirty = true;
         }
         app.diag.globalInputKnown = known;
         app.diag.globalInputOn = on;
@@ -2386,10 +2381,12 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     bool ownNearPanel = false;    // ray near panel/chat: beam shown
     RayPanelHit ownPanelHit, ownChatHit;
     int ownChatHitX = 0, ownChatHitY = 0;  // strip pixels
-    PointerClickGate pointerGate;
-    bool pointerDown = false;     // trigger/grip held (own laser)
+    PointerActionGate pointerGate;  // click vs grab, kept separate
     bool laserShown = false, cursorShown = false;
-    enum class GrabSource { None, Mouse, Action };
+    // Mouse = started by a click press on the grab bar;
+    // GrabAction = started by the grab-only action (grip).
+    // Releases only end the grab they started.
+    enum class GrabSource { None, Mouse, GrabAction };
     GrabSource grabSource = GrabSource::None;
     GrabSource chatGrabSource = GrabSource::None;  // a48
     // b5: delayed follow state (separated log) and the
@@ -2495,7 +2492,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                          GrabSource source) {
         // a47: no direct panel operation while HMD-following.
         if (app.cfg.followTarget == "hmd") return;
-        if (app.placement.grabbing()) return;
+        if (app.placement.grabbing() ||
+            app.chatPlacement.grabbing())
+            return;
         Transform pointer;
         if (!devicePose(pointerIdx, pointer)) {
             logPrintf("[muse-voice] grab: pointer pose unavailable\n");
@@ -2607,7 +2606,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             return chatLag.current();
         return targetChatTransform();
     };
-    auto beginChatGrab = [&](vr::TrackedDeviceIndex_t pointerIdx) {
+    auto beginChatGrab = [&](vr::TrackedDeviceIndex_t pointerIdx,
+                             GrabSource source = GrabSource::Mouse) {
         if (app.cfg.chatLogDocked ||
             app.cfg.chatLogFollowTarget == "hmd" ||
             app.chatPlacement.grabbing() ||
@@ -2619,14 +2619,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                     currentChatTransform());
         chatLag.snap(currentChatTransform());
         app.showChatPositionPreview(nowSecOf());  // a49
-        chatGrabSource = GrabSource::Mouse;
+        chatGrabSource = source;
         chatGrabDevice = pointerIdx;
         chatForceRedraw = true;
         logPrintf("[muse-voice] chat log grab started\n");
     };
-    auto endChatGrab = [&]() {
+    auto endChatGrab = [&](GrabSource source = GrabSource::Mouse) {
         if (!app.chatPlacement.grabbing() ||
-            chatGrabSource != GrabSource::Mouse)
+            chatGrabSource != source)
             return;
         Transform wrist;
         if (devicePose(chatDevice, wrist)) {
@@ -2714,6 +2714,36 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (app.panelTalkHeld) {
             app.panelTalkHeld = false;
             app.dispatch(UiEvent::TalkReleased);
+        }
+    };
+    // Grab-only press (right grip by default): starts a grab when
+    // the laser is on a grab bar, and does nothing anywhere else.
+    // It never presses panel buttons or chat arrows -- that is the
+    // trigger click's job. The grabbable area is exactly the grab
+    // bars, as before this split.
+    auto grabPointerDown = [&](vr::TrackedDeviceIndex_t idx,
+                               double nowSec) {
+        if (ownAimingPanel) {
+            if (app.cfg.followTarget == "hmd") return;
+            int x = (int)(ownPanelHit.u * Panel::kWidth);
+            int y = (int)(ownPanelHit.v * Panel::kHeight);
+            if (Panel::hitTest(x, y) == PanelButton::GrabBar) {
+                if (idx == vr::k_unTrackedDeviceIndexInvalid)
+                    idx = pointerDevice;
+                beginGrab(idx, GrabSource::GrabAction);
+            }
+            return;
+        }
+        if (ownAimingChat) {
+            bool chatHmd = app.cfg.chatLogDocked
+                               ? app.cfg.followTarget == "hmd"
+                               : app.cfg.chatLogFollowTarget == "hmd";
+            if (chatHmd) return;
+            ChatPopupView cv = app.chatView(nowSec);
+            if (ChatPopupPanel::hitTestGrabBar(cv, ownChatHitX,
+                                               ownChatHitY))
+                beginChatGrab(chatLaserDevice,
+                              GrabSource::GrabAction);
         }
     };
     auto chatPointerDown = [&](int x, int y, double nowSec,
@@ -3516,8 +3546,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         app.dashDirty = true;
     };
 #ifdef _WIN32
-    // Desktop settings window (a8, Windows PC only; omitted in a
-    // future Steam Frame standalone build).
+    // Desktop settings window (a8, Windows PC only; the Steam
+    // Frame standalone build has none).
     desktopWindow = std::make_unique<DesktopSettingsWindow>(
         [&]() {
             DashboardView v = app.dashboardView();
@@ -3644,12 +3674,15 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                 chatDevice);
                 }
             }
-            // Keep diagnostics live: the global-input setting may be
-            // flipped in SteamVR settings while we run, and the
-            // last-event age should tick while the dashboard is open.
+            // Keep the log diagnostics current: the global-input
+            // setting may be flipped in SteamVR settings while we
+            // run. The controller family below is drawn (binding
+            // explanation), so its change marks the dashboard
+            // dirty directly; the diag fields themselves are
+            // log-only and no longer force a redraw.
             refreshGlobalInput(false);
             {
-                InputDiagnostics before = app.diag;
+                ControllerKind kindBefore = app.controllerKind;
                 auto li = vr::VRSystem()
                               ->GetTrackedDeviceIndexForControllerRole(
                                   vr::TrackedControllerRole_LeftHand);
@@ -3686,17 +3719,14 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         ? (int)vr::VRApplications()
                               ->GetCurrentSceneProcessId()
                         : 0;
-                if (app.diag != before) app.dashDirty = true;
+                if (app.controllerKind != kindBefore)
+                    app.dashDirty = true;
             }
             if (haveInputEvent && app.diag.dashboardVisible) {
-                int age = (int)std::chrono::duration_cast<
-                              std::chrono::seconds>(
-                              now - lastInputEventAt)
-                              .count();
-                if (age != app.diag.lastEventAgeSec) {
-                    app.diag.lastEventAgeSec = age;
-                    app.dashDirty = true;
-                }
+                app.diag.lastEventAgeSec =
+                    (int)std::chrono::duration_cast<
+                        std::chrono::seconds>(now - lastInputEventAt)
+                        .count();
             }
         }
 
@@ -4196,7 +4226,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             int setCount = 1;
             if (panelActionSet != vr::k_ulInvalidActionSetHandle) {
                 active[1].ulActionSet = panelActionSet;
-                // a40: panel set (pointer click/grip, grab,
+                // a40: panel set (pointer click, grab,
                 // distance) rises to 100 only while the own ray
                 // aims at the panel/chat or while grabbing, so
                 // the trigger is taken from the game only when
@@ -4272,7 +4302,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             };
             bool talk = false, talkChanged = false, s = false, ch = false;
             bool act = false;
-            InputDiagnostics diagBefore = app.diag;
             readDigital(actTalk, talk, talkChanged, &act, "push_to_talk");
             app.diag.talkActive = act;
             app.diag.talkPressed = talk;
@@ -4319,7 +4348,6 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 chatForceRedraw = true;
             }
-            if (app.diag != diagBefore) app.dashDirty = true;
             // a7 diagnostics: every 10 s, dump enough state that a
             // pasted console log identifies why buttons do or do
             // not arrive (binding origins, controller type, focus
@@ -4389,31 +4417,39 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                                app.diag.expandActive);
                 }
             }
-            // Grab / panel click: pointer click = trigger OR
-            // grip OR the (rebindable) grab action, edge-gated
-            // so a press that started in the game never clicks
-            // the panel. While HMD-following aiming is always
-            // false, so no direct operation happens.
+            // Panel click vs grab, edge-gated so a press that
+            // started in the game never acts on the panel. Click
+            // (triggers, plus the legacy optional pointer_grip for
+            // manual bindings) presses buttons and can drag the
+            // grab bar. The grab action (right grip by default)
+            // only grabs: it never presses buttons. While
+            // HMD-following aiming is always false, so no direct
+            // operation happens.
             readDigital(actGrab, s, ch);
             {
                 bool click = false, grip = false, dummy = false;
                 readDigital(actPointerClick, click, dummy);
                 readDigital(actPointerGrip, grip, dummy);
-                pointerDown = click || grip || s;
                 auto edges = pointerGate.update(
-                    ownAimingPanel || ownAimingChat, pointerDown);
+                    ownAimingPanel || ownAimingChat, click || grip, s);
                 double nowSec = std::chrono::duration<double>(
                                     now - appStart)
                                     .count();
-                if (edges.pressed && ownAimingPanel)
+                if (edges.clickPressed && ownAimingPanel)
                     panelPointerDown(
                         (int)(ownPanelHit.u * Panel::kWidth),
                         (int)(ownPanelHit.v * Panel::kHeight),
                         pointerDevice);
-                else if (edges.pressed && ownAimingChat)
+                else if (edges.clickPressed && ownAimingChat)
                     chatPointerDown(ownChatHitX, ownChatHitY, nowSec,
                                     chatLaserDevice);
-                if (edges.released) panelPointerUp();
+                if (edges.grabPressed)
+                    grabPointerDown(pointerDevice, nowSec);
+                if (edges.clickReleased) panelPointerUp();
+                if (edges.grabReleased) {
+                    endGrab(GrabSource::GrabAction);
+                    endChatGrab(GrabSource::GrabAction);
+                }
             }
             readDigital(actReset, s, ch);
             if (s && ch) resetPlacement();
@@ -4490,7 +4526,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             }
         }
 
-        // Dashboard open/closed state for the diagnostics display.
+        // Dashboard open/closed state (present gate, chat
+        // preview, log).
         // The wrist panel coexists with the dashboard (it can be
         // hidden from the dashboard UI) so size/hand changes are
         // visible immediately while adjusting them.
@@ -4984,39 +5021,6 @@ std::string currentExePath(const char* argv0) {
     return ec ? std::string() : p.string();
 }
 
-#ifdef _WIN32
-std::wstring widenUtf8(const std::string& s) {
-    if (s.empty()) return L"";
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(),
-                                nullptr, 0);
-    std::wstring w((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-    return w;
-}
-// Quote one argument for a Windows command line.
-std::wstring quoteArg(const std::string& arg) {
-    std::wstring w = widenUtf8(arg);
-    if (!w.empty() && w.find_first_of(L" \t\"") == std::wstring::npos)
-        return w;
-    std::wstring out = L"\"";
-    size_t backslashes = 0;
-    for (wchar_t c : w) {
-        if (c == L'\\') {
-            ++backslashes;
-            continue;
-        }
-        if (c == L'"') out.append(backslashes * 2 + 1, L'\\');
-        else
-            out.append(backslashes, L'\\');
-        backslashes = 0;
-        out += c;
-    }
-    out.append(backslashes * 2, L'\\');
-    out += L'"';
-    return out;
-}
-#endif
-
 // Single-instance guard for the normal (VR) run.
 //
 // Nothing prevented a second copy from starting: auto-launch
@@ -5324,7 +5328,7 @@ int main(int argc, char** argv) {
                 "[--demo] [--version]\n"
                 "  default config: steamvr-voice-interface-for-muse.cfg "
                 "in the per-user data folder\n"
-                "                 (%LOCALAPPDATA%\\"
+                "                 (%%LOCALAPPDATA%%\\"
                 "SteamVRVoiceInterfaceForMuse\\ on Windows; a legacy\n"
                 "                 config next to the exe is migrated "
                 "there on first start)\n"
@@ -5425,8 +5429,8 @@ int main(int argc, char** argv) {
                   "unavailable (%s); running unlocked\n",
                   instanceLockNote.c_str());
     // Default config (a35): the project-name file in the
-    // per-user data folder (%LOCALAPPDATA%\
-    // SteamVRVoiceInterfaceForMuse\ on Windows, next to the
+    // per-user data folder (%LOCALAPPDATA%/
+    // SteamVRVoiceInterfaceForMuse on Windows, next to the
     // browser/embedded profiles), so settings survive
     // updates and per-version extract folders and the install
     // folder need not be writable. A legacy config next to

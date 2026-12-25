@@ -1,6 +1,5 @@
 #include "muse_voice/panel.hpp"
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 

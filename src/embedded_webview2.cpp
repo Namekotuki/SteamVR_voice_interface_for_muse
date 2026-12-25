@@ -377,10 +377,8 @@ struct EmbeddedAdapter::Impl {
         st.error = "STARTING";
     }
 
-    // a44: publish desired/pending call state for UI sync.
+    // a44: publish call-transition-pending for UI sync.
     void syncCallGateStatus() {
-        st.desiredInCallKnown = callGate.desiredKnown;
-        st.desiredInCall = callGate.desiredInCall;
         st.callTransitionPending =
             callGate.transitionPending(st.inCall);
     }
@@ -1207,8 +1205,6 @@ struct EmbeddedAdapter::Impl {
         if (a->embedded_.showWindow) showWindow();
     }
 
-    void resizeToWindow() { refreshController("resize", false); }
-
     // a32: single navigation entry point with diagnostics.
     bool navigateTo(const std::string& url, const char* why) {
         if (!webview) return false;
@@ -1372,8 +1368,6 @@ struct EmbeddedAdapter::Impl {
         st.outputMutedKnown = page.outputMutedKnown;
         st.outputMuted = page.outputMuted;
         st.caption = page.caption;
-        st.pageTitle = page.title;
-        st.buttonsDiag = page.buttons;
         // a25: chat transcript for the popup (shared probe;
         // text itself is never logged).
         st.chatMessages = page.chatMessages;
@@ -1448,8 +1442,6 @@ struct EmbeddedAdapter::Impl {
         if (!page.museName.empty()) {
             st.museName = page.museName;
             st.thinking = page.thinking;
-            st.thinkingDiag = page.thinkingDiag;
-            st.museNameSource = page.museNameSource;
         }
         // a24: avatar candidate (see browser_adapter.cpp).
         if (!page.loginLikely && a->browser_.detectAvatar) {
@@ -1484,7 +1476,6 @@ struct EmbeddedAdapter::Impl {
             }
         }
         if (page.detail.rfind("clicked:", 0) == 0) {
-            st.lastClicked = page.detail.substr(8);
             // a38: clicks were never logged in the embedded
             // adapter, so the a37 log could not show whether
             // an end click had even been dispatched.
@@ -1533,8 +1524,6 @@ struct EmbeddedAdapter::Impl {
             log("%s; visible buttons: %s", page.detail.c_str(),
                 page.buttons.empty() ? "(none)"
                                      : page.buttons.c_str());
-        st.desiredMutedKnown = gate.desiredKnown;
-        st.desiredMuted = gate.desiredMuted;
         if (usable) {
             st.error.clear();
         } else {
@@ -1628,14 +1617,14 @@ struct EmbeddedAdapter::Impl {
                         st.liveAvatar =
                             std::make_shared<const AvatarImage>(
                                 std::move(img));
-                        st.liveAvatarSource =
+                        std::string liveAvatarSource =
                             avatarFetchSource(inner);
                         if (!liveAvatarOk)
                             log("live avatar capturing (%dx%d) "
                                 "via %s",
                                 st.liveAvatar->width,
                                 st.liveAvatar->height,
-                                st.liveAvatarSource.c_str());
+                                liveAvatarSource.c_str());
                         liveAvatarOk = true;
                     } else {
                         if (liveAvatarOk)
@@ -1690,7 +1679,6 @@ struct EmbeddedAdapter::Impl {
                                          : generic
                                                ? "flat-generic"
                                                : "same-as-early";
-                        st.avatarSource = avatarWantedSource;
                         st.avatarDiag =
                             st.avatarSuspectDefault
                                 ? "AVATAR: SUSPECT-DEFAULT (" +
@@ -1795,8 +1783,6 @@ struct EmbeddedAdapter::Impl {
         if (gate.desiredKnown != wasKnown ||
             gate.desiredMuted != wasMuted)
             muteAttempts = 0;
-        st.desiredMutedKnown = gate.desiredKnown;
-        st.desiredMuted = gate.desiredMuted;
         log("event %s (inCall=%d muted=%d known=%d "
             "desiredMuted=%s)",
             toString(ev), st.inCall ? 1 : 0, st.muted ? 1 : 0,
@@ -2177,8 +2163,6 @@ struct EmbeddedAdapter::Impl {
                                 : "MIC MUTED? UNMUTING...";
             if (!micDetail.empty() && st.detail != micDetail) {
                 st.detail = micDetail;
-                st.desiredMutedKnown = gate.desiredKnown;
-                st.desiredMuted = gate.desiredMuted;
                 a->setStatus(st);
             }
         }

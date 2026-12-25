@@ -151,10 +151,8 @@ static void testTalkToggleMode() {
     CHECK(s.apply(UiEvent::TalkPressed, out));
     CHECK(out == AdapterEvent::TalkStopped);
 
-    // Reset keeps the mode (a setting, not session state).
-    CHECK(!s.apply(UiEvent::Reset, out));
     CHECK(s.talkMode() == TalkMode::Toggle);
-    CHECK(!s.conversationActive());
+    CHECK(s.conversationActive());
 
     // Config round-trip: talk_mode saves and reloads.
     const char* path = "muse_voice_test_talk_mode.cfg";
@@ -839,7 +837,7 @@ static void testDashboardPanel() {
     }
 
     // Render + frame gate: identical view => no re-upload; a settings
-    // or diagnostics change => new frame.
+    // change => new frame.
     DashboardPanel dash;
     DashboardView v;  // embedded selected by default (a19)
     CHECK(dash.render(v));
@@ -848,13 +846,10 @@ static void testDashboardPanel() {
     v2.adapter = "browser";
     CHECK(dash.render(v2));
     DashboardView v3 = v2;
-    v3.tab = SettingsTab::DisplayInput;  // diagnostics here
-    v3.input.talkActive = true;
-    v3.input.lastEvent = "PUSH_TO_TALK PRESSED";
+    v3.tab = SettingsTab::DisplayInput;
     CHECK(dash.render(v3));
     CHECK(!dash.render(v3));
-    // a4: version label (header + bottom-right corner) and
-    // last-event age are visible changes.
+    // a4: version label (footer + Other tab) is a visible change.
     DashboardView v4 = v3;
     v4.tab = SettingsTab::Call;
     v4.version = "a4";
@@ -862,16 +857,8 @@ static void testDashboardPanel() {
     CHECK(!dash.render(v4));
     DashboardView v5 = v4;
     v5.tab = SettingsTab::DisplayInput;
-    v5.input.lastEventAgeSec = 12;
     CHECK(dash.render(v5));
     CHECK(!dash.render(v5));
-    InputDiagnostics d1, d2;
-    CHECK(d1 == d2);
-    d2.lastEventAgeSec = 3;
-    CHECK(d1 != d2);
-    d1 = d2;
-    d2.aimingAtPanel = true;
-    CHECK(d1 != d2);
 
     // Hover changes only on button change, with edge hysteresis.
     DashboardHoverTracker hover;
@@ -1157,6 +1144,24 @@ static void testInputAndLaser() {
         CHECK(gate.update(true, true).pressed);
         gate.reset();
         CHECK(gate.update(true, true).pressed);
+
+        // Grab-only action: a grab press/release must never look
+        // like a click (grip must not press panel buttons), and
+        // releasing one input must not release the other.
+        PointerActionGate pg;
+        auto e1 = pg.update(true, false, true);   // grip press
+        CHECK(e1.grabPressed && !e1.clickPressed);
+        auto e2 = pg.update(true, true, true);    // trigger too
+        CHECK(e2.clickPressed && !e2.grabPressed);
+        auto e3 = pg.update(true, true, false);   // grip released
+        CHECK(e3.grabReleased && !e3.clickReleased);
+        auto e4 = pg.update(true, false, false);  // trigger released
+        CHECK(e4.clickReleased && !e4.grabReleased);
+        // Press starting off-panel stays inert for both.
+        CHECK(!pg.update(false, false, true).grabPressed);
+        CHECK(!pg.update(true, false, true).grabPressed);
+        CHECK(pg.update(true, false, false).grabReleased);
+        CHECK(pg.update(true, false, true).grabPressed);
     }
 
 
@@ -3362,7 +3367,6 @@ static void testI18n() {
           "デスクトップに設定画面を表示：ON");
     CHECK(std::string(ja.desktopSettingsOff) ==
           "デスクトップに設定画面を表示：OFF");
-    CHECK(std::string(ja.firefoxNote) == "Firefoxは未対応です");
     // b7: embedded-browser note wording.
     CHECK(std::string(ja.browserTabNote) ==
           "※内蔵ブラウザーの画面は「ブラウザー」タブで確認可能");
@@ -6361,12 +6365,8 @@ static void testSettingsRevision() {
               DashboardButton::ChatMaxVisible8);
     }
 
-    // Removed displays do not change pixels: chat
-    // diagnostics (Chat Log tab), input diagnostics
-    // (Display+Input), and the header version (footer
-    // version still differs). Hint removal is covered by
-    // the preview; here the Call tab must not react to
-    // diagnostics either.
+    // Controller kind changes the bindings box pixels;
+    // log off collapses the Chat Log settings + preview.
     {
         auto pixelsEqual = [](DashboardView a, DashboardView b) {
             DashboardPanel pa, pb;
@@ -6379,20 +6379,8 @@ static void testSettingsRevision() {
         };
         DashboardView v;
         v.language = Language::Japanese;
-        v.tab = SettingsTab::ChatLog;
-        v.chatLogEnabled = true;
-        DashboardView w = v;
-        w.chatDiag = "CHAT: 3 MSG (DOM)";
-        CHECK(pixelsEqual(v, w));
         v.tab = SettingsTab::DisplayInput;
-        w = v;
-        w.input.talkActive = true;
-        w.input.talkPressed = true;
-        w.input.lastEvent = "PUSH_TO_TALK PRESSED";
-        w.input.lastEventAgeSec = 3;
-        CHECK(pixelsEqual(v, w));
-        // Controller kind does change the bindings box.
-        w = v;
+        DashboardView w = v;
         w.controllerKind = ControllerKind::OculusTouch;
         v.controllerKind = ControllerKind::SteamFrame;
         CHECK(!pixelsEqual(v, w));

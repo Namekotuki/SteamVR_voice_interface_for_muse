@@ -73,7 +73,7 @@
         {
           "inputs": {
             "click": {
-              "output": "/actions/muse_voice_panel/in/pointer_grip"
+              "output": "/actions/muse_voice_panel/in/grab_panel"
             }
           },
           "mode": "button",

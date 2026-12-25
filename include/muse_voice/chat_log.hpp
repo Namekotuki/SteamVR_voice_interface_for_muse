@@ -152,11 +152,9 @@ public:
         }
         enabled_ = enabled;
     }
-    bool enabled() const { return enabled_; }
     void setSeconds(int seconds) {
         seconds_ = clampChatLogSeconds(seconds);
     }
-    int seconds() const { return seconds_; }
     // b3: maximum entries shown at once (3|5|8; other
     // values snap to the nearest offered choice at or
     // below, matching snapChatLogMaxVisible in config).
@@ -169,7 +167,6 @@ public:
     // it from expiring. Default on; switchable in the
     // settings UI / config (chat_log_keep_expanded).
     void setKeepExpanded(bool keep) { keepExpanded_ = keep; }
-    bool keepExpanded() const { return keepExpanded_; }
     bool isPinned(const ChatPopupEntry& e) const {
         return keepExpanded_ && e.expanded;
     }

@@ -7,7 +7,7 @@
 // Both surfaces drive the same App state, so changes reflect on
 // each other immediately.
 //
-// PLATFORM NOTE: this is Windows-PC-only by design. A future Steam
+// PLATFORM NOTE: this is Windows-PC-only by design. The Steam
 // Frame standalone build omits this file entirely (it is only added
 // to the executable on WIN32 in CMakeLists.txt); the dashboard UI
 // in VR remains the settings surface there.

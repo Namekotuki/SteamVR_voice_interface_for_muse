@@ -31,7 +31,7 @@ struct Config {
     // any other value is shown as-is (display_name in the config file).
     std::string displayName;
     // a21: UI language (language = en|ja). Also switchable from
-    // the settings UI footer; saved back automatically.
+    // the settings UI header; saved back automatically.
     Language language = Language::English;
     // a23: talk button behaviour (talk_mode = hold|toggle).
     // Also switchable from the settings UI; saved back
@@ -58,13 +58,13 @@ struct Config {
     // a43: chat-log text size (chat_log_font_size =
     // small|medium|large). Small is the pre-a43 size and
     // stays the default. Also switchable from the settings
-    // UI (Display tab, with a live preview); saved back
+    // UI (Chat Log tab, with a live preview); saved back
     // automatically.
     ChatLogFontSize chatLogFontSize = ChatLogFontSize::Small;
     // a44: chat-log popup size (chat_log_popup_size =
     // small|medium|large), independent of the text size.
     // Medium is the pre-a44 popup size and the default.
-    // Also switchable from the settings UI (Display tab,
+    // Also switchable from the settings UI (Chat Log tab,
     // with a live preview); saved back automatically.
     ChatLogPopupSize chatLogPopupSize = ChatLogPopupSize::Medium;
     // a48: chat-log placement. Docked = above the panel
@@ -139,8 +139,8 @@ struct Config {
     float laserPitchDegrees = kLaserPitchDefaultDegrees;
     float laserYawDegrees = kLaserYawDefaultDegrees;
     // Windows PC only (a8): show the dashboard settings UI in a
-    // desktop window too. Omitted in a future Steam Frame
-    // standalone build; see src/desktop_window.* (Win32-only).
+    // desktop window too. The Steam Frame standalone build has
+    // no desktop window; see src/desktop_window.* (Win32-only).
     bool desktopSettingsWindow = true;
     // Saved wrist offset restored at startup: where the panel sits
     // relative to the controller, as last set by grabbing/dropping it
@@ -203,9 +203,11 @@ bool saveOffsetToConfig(const std::string& path, const Transform& offset,
 bool saveChatOffsetToConfig(const std::string& path,
                             const Transform& offset, bool hmd);
 
-// Persist dashboard-editable settings (adapter, hand, panel width,
-// wrist panel visibility) the same way, preserving other lines.
-// Other config-file-only keys are not rewritten.
+// Persist dashboard-editable settings (language, talk mode,
+// volume, chat-log, adapter/browser kind, follow target, panel
+// size/visibility, laser angle, desktop window) the same way,
+// preserving other lines. Other config-file-only keys are not
+// rewritten; removed keys are dropped.
 bool saveSettingsToConfig(const std::string& path, const Config& cfg);
 
 }  // namespace muse_voice

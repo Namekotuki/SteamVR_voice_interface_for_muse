@@ -106,12 +106,6 @@ bool ConversationState::apply(UiEvent ev, AdapterEvent& out) {
         case UiEvent::AdapterSpeakingStopped:
             speaking_ = false;
             return false;
-        case UiEvent::Reset: {
-            TalkMode mode = talkMode_;
-            *this = ConversationState{};
-            talkMode_ = mode;  // a setting, not session state
-            return false;
-        }
     }
     return false;
 }

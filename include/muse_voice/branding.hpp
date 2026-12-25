@@ -15,7 +15,6 @@ namespace muse_voice {
 inline const char* appName() {
     return "SteamVR Voice Interface for Muse";
 }
-inline const char* appShortName() { return "Muse Voice Interface"; }
 
 // Cleans a candidate Muse name from config or the page: trims,
 // collapses whitespace, drops control characters, and rejects

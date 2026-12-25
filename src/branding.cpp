@@ -185,7 +185,6 @@ std::string museNameFromPageTitle(const std::string& title) {
                 return name;
         }
     }
-    (void)endsWith;
     return "";
 }
 

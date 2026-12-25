@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 # Project: SteamVR Voice Interface for Muse. a20 removed the
 # historical codename from every file/folder name and internal
 # identifier; see include/muse_voice/naming.hpp.
-project(steamvr-voice-interface-for-muse VERSION 0.2.2 LANGUAGES CXX)
+project(steamvr-voice-interface-for-muse LANGUAGES CXX)
 
 # Single source of truth for the release label: the VERSION file at the
 # project root (beta stage since b1: "b" + number; alpha was "a" + number).

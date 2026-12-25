@@ -122,7 +122,7 @@ ChatLaserSelection selectChatLaser(
     float yawDegrees);
 
 // a40: click edge gate for the own laser. A press only counts when
-// it starts while aiming; if the trigger/grip was already held when
+// it starts while aiming; if the trigger was already held when
 // the ray moved onto the panel (e.g. held for the game), the press
 // is ignored until released, so aiming never fires a stray click.
 // Release edges are always reported so a started press (talk hold,
@@ -143,6 +143,31 @@ public:
 private:
     bool prevDown_ = false;
     bool armed_ = true;
+};
+
+// Click and grab are separate inputs: the grab action (right grip by
+// default) must never press panel buttons, and the click action
+// (triggers) keeps its usual behaviour. Each gets its own edge gate
+// so a press/release of one can never start or end the other's
+// action (e.g. releasing the grip must not end a trigger-started
+// grab or a held talk button).
+class PointerActionGate {
+public:
+    struct Edges {
+        bool clickPressed = false;
+        bool clickReleased = false;
+        bool grabPressed = false;
+        bool grabReleased = false;
+    };
+    Edges update(bool aiming, bool clickDown, bool grabDown) {
+        auto c = click_.update(aiming, clickDown);
+        auto g = grab_.update(aiming, grabDown);
+        return {c.pressed, c.released, g.pressed, g.released};
+    }
+    void reset() { click_.reset(); grab_.reset(); }
+private:
+    PointerClickGate click_;
+    PointerClickGate grab_;
 };
 
 // The panel follows its follow target (a hand controller,
@@ -173,7 +198,6 @@ public:
     bool grabbing() const { return grabbing_; }
     // Current panel offset relative to the wrist controller.
     const Transform& offset() const { return offset_; }
-    const Transform& defaultOffset() const { return defaultOffset_; }
     bool isCustomized() const { return !offset_.approxEquals(defaultOffset_); }
     // Panel transform while grabbing (valid only when grabbing()).
     const Transform& grabTransform() const { return grabCurrent_; }

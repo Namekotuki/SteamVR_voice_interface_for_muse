@@ -833,7 +833,6 @@ std::vector<std::string> wrapChatText(const std::string& text,
     int lineW = 0;
     size_t i = 0;
     size_t lastBreakByte = std::string::npos;  // in `line`
-    int lastBreakW = 0;
     auto flush = [&](const std::string& s) {
         // Trim trailing spaces.
         size_t b = s.find_last_not_of(' ');
@@ -901,11 +900,7 @@ std::vector<std::string> wrapChatText(const std::string& text,
         if (cp == ' ' && line.empty()) continue;
         line.append(text, start, i - start);
         lineW += w;
-        if (isBreakable(cp)) {
-            lastBreakByte = line.size();
-            lastBreakW = lineW;
-        }
-        (void)lastBreakW;
+        if (isBreakable(cp)) lastBreakByte = line.size();
     }
     if (!line.empty() || lines.empty()) flush(line);
     if ((int)lines.size() > maxLines) lines.resize(maxLines);

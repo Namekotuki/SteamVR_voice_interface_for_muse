@@ -148,8 +148,6 @@ class HoverTracker {
 public:
     static constexpr int kHysteresisPx = 6;
     PanelButton button() const { return button_; }
-    int x() const { return x_; }
-    int y() const { return y_; }
     // Feed a MouseMove position; true => hovered button changed.
     bool update(int x, int y, bool followHmd = false);
     // Feed a MouseLeave; true => hovered button changed.

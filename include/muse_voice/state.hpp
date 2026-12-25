@@ -24,9 +24,8 @@ enum class UiEvent {
     ToggleConversation,  // start or end the voice conversation
     TalkPressed,         // push-to-talk button went down
     TalkReleased,        // push-to-talk button went up
-    AdapterSpeakingStarted,  // feedback from a real voice backend (future)
-    AdapterSpeakingStopped,
-    Reset
+    AdapterSpeakingStarted,  // feedback from the web page
+    AdapterSpeakingStopped
 };
 
 // Events emitted towards the integration adapter (Muse bridge).
@@ -67,7 +66,6 @@ public:
     // and clears speaking, like ToggleConversation does.
     bool syncConversationActive(bool active);
     bool talkHeld() const { return talkHeld_; }
-    bool speaking() const { return speaking_; }
     // Short ASCII status line for the panel subtitle area.
     std::string subtitle() const;
 

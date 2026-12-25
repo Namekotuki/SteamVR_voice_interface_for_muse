@@ -18,7 +18,8 @@ namespace muse_voice {
 // comparison the user asked for: "Chrome or Firefox based,
 // embedded?"):
 //   - WebView2 (adopted for Windows): Chromium/Edge engine, but
-//     hosted in our own window with our own dedicated profile.
+//     hosted in the app (desktop settings Browser tab, or a
+//     separate window) with its own dedicated profile.
 //     The Evergreen runtime is preinstalled on Windows 11 and
 //     delivered to eligible Windows 10 machines, so the app only
 //     ships WebView2Loader.dll (~195 KB) instead of a browser.
@@ -48,9 +49,9 @@ namespace muse_voice {
 struct EmbeddedConfig {
     // Empty = %LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\embedded-profile.
     std::string profileDir;
-    // Show the embedded window at startup (needed for first
-    // sign-in). Closing it only hides it; RELAUNCH BROWSER in
-    // the settings UI shows it again.
+    // Surface the embedded page at startup (desktop settings
+    // Browser tab; needed for first sign-in). False starts it
+    // parked; opening the Browser tab shows it.
     bool showWindow = true;
     // Microphone permission for the Muse origin:
     //   allow  = auto-allow mic for the configured Muse origin
@@ -129,12 +130,6 @@ std::string buildEmbeddedAvatarFetchJs(const std::string& url);
 // capture (buildBrowserLiveAvatarJs).
 std::string buildEmbeddedLiveAvatarJs(const BrowserConfig& cfg);
 
-// True when this build/platform can actually host the embedded
-// browser (Windows + WebView2 SDK compiled in). The dashboard
-// still offers EMBEDDED elsewhere so the status line can explain
-// itself instead of the button silently doing nothing.
-bool embeddedBrowserSupported();
-
 // a31: watchdog for the embedded script slot. ExecuteScript
 // does not await promises, so actions park their result in
 // window.__museVoiceResult and the host polls it. If the page
@@ -207,10 +202,12 @@ bool embeddedAutoReloadAllowed(int attemptsAlready, bool inCall,
 // matching the SDK; CMake extracts that value from the SDK
 // header into MUSE_VOICE_WEBVIEW2_TARGET_VERSION. The
 // fallback is an old, widely available runtime version.
-std::string embeddedWebView2TargetVersion();
 // True for a dotted numeric version string the loader can
 // parse (e.g. "159.0.4402.50"); false for "" / "abc" / "1..2".
 bool embeddedWebView2VersionValid(const std::string& v);
+// The SDK target version when it validates, else the
+// fallback above.
+std::string embeddedWebView2TargetVersion();
 
 class EmbeddedAdapter : public IAdapter {
 public:

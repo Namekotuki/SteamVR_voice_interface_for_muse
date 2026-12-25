@@ -1,5 +1,5 @@
 #pragma once
-#include <memory>
+#include <utility>
 #include <string>
 #include <vector>
 #include "muse_voice/avatar.hpp"
@@ -64,7 +64,8 @@ public:
     // unless positively seen, so the panel reads standby
     // rather than thinking whenever nothing is prepared.
     virtual bool museThinking() const { return false; }
-    // a24: short avatar diagnostics for the log/settings
+    // a24: short avatar diagnostics for the log (b7:
+    // log-only, not drawn in the settings UI).
     // ("AVATAR: OK (IMG)", "AVATAR: NOT FOUND", ...). Never
     // contains the image URL (it may be signed).
     virtual std::string avatarDiag() const { return ""; }

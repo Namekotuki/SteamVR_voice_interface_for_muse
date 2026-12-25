@@ -4,7 +4,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "muse_voice/naming.hpp"
+#include "muse_voice/naming.hpp"  // defaultAssetPattern
 
 namespace muse_voice {
 

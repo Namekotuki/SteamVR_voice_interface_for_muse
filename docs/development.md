@@ -24,6 +24,19 @@ User documentation is in [README.md](../README.md) /
   and per-release notes. Release notes contain changes
   only; install/uninstall instructions live in the README.
 
+## Input actions
+
+Click and grab are separate SteamVR Input actions
+(`assets/input/actions.json`). `pointer_click` (triggers by
+default) presses panel buttons and can drag a grab bar.
+`grab_panel` (right grip by default; both grips on
+Steam Frame, whose left grip is otherwise unused) only
+grabs: it starts a drag when the laser
+is on the panel/chat grab bar and does nothing elsewhere,
+so the grip never presses buttons. `pointer_grip` is a
+legacy optional action kept only so manual bindings that
+use it keep working; it is not in any default binding.
+
 ## Headless build and tests
 
 No headset or OpenVR needed:
@@ -97,9 +110,53 @@ and auto-start; SteamVR must be running).
 
 1. Bump `VERSION`, update `CHANGELOG.md`, write
    `release-notes-<version>.md` (changes only).
-2. Run headless tests; build Windows and ARM64 packages
-   with checksums (`.sha256` next to each package; the
-   in-app updater verifies them).
+2. Build both packages with the unified script:
+
+   ```bash
+   tools/package-release.sh
+   ```
+
+   One run cross-compiles Windows x64 (MinGW + WebView2)
+   and Linux ARM64 standalone (zig, target
+   `aarch64-linux-gnu.2.36`, against the OpenVR SDK's
+   `lib/linuxarm64/libopenvr_api.so` via the
+   `tools/openvr_stub.c` SONAME stub; the ARM64 binary is
+   stripped), runs the headless tests, and writes to the
+   project root:
+
+   - `steamvr-voice-interface-for-muse-win64-<version>.zip`
+     + `.sha256`
+   - `steamvr-voice-interface-for-muse-linux-arm64-<version>.tar.gz`
+     + `.sha256`
+
+   plus the source zip in the parent directory. The
+   `.sha256` files sit next to each package; the in-app
+   updater verifies them. Both staged binaries are checked
+   to contain the current `VERSION` label before packaging
+   (the b12 stale-build guard), and `assets/app-icon.ico`
+   (build-time only, embedded into the Windows exe) is
+   excluded from both packages. Re-running the script is
+   idempotent.
+
+   Toolchain paths are overridable via environment
+   variables (the script fails early with a clear message
+   when one is missing):
+
+   - `OUT_DIR` — output directory instead of the project
+     root (the source zip goes there too; use this for
+     test runs that must not overwrite published assets)
+   - `ZIG` — zig executable or its directory (default
+     `~/workspace/.cache/zig-x86_64-linux-0.15.2/zig`)
+   - `OPENVR_SDK` — full OpenVR SDK checkout with
+     `lib/linuxarm64/libopenvr_api.so` for the ARM64 build
+     (default `~/workspace/.cache/openvr-full`); also used
+     for Windows unless `MUSE_VOICE_OPENVR_DIR` is set
+     (Windows default `~/workspace/.cache/openvr-master`)
+   - `AARCH64_TARGET` — zig target triple (default
+     `aarch64-linux-gnu.2.36`)
+   - `AARCH64_STRIP` — strip tool for the ARM64 binary
+     (default: `llvm-strip` / `aarch64-linux-gnu-strip`
+     from `PATH` or the workspace llvm-mingw cache)
 3. Push the source snapshot to GitHub `main`.
 4. Create the GitHub release (tag = version, Latest) and
    attach: Windows zip + `.sha256`, standalone tar.gz +
