@@ -22,6 +22,13 @@ namespace muse_voice {
 int clampCallVolumePercent(int percent) {
     return std::clamp(percent, kCallVolumeMin, kCallVolumeMax);
 }
+
+int snapChatLogMaxVisible(int count) {
+    // b3: only 3 / 5 / 8 are offered (see config.hpp).
+    if (count >= 8) return 8;
+    if (count >= 5) return 5;
+    return 3;
+}
 namespace {
 
 // a35: the config now lives under %LOCALAPPDATA%, whose path
@@ -116,6 +123,16 @@ bool loadConfig(const std::string& path, Config& cfg, std::string& error) {
             cfg.chatLogEnabled = (val == "true" || val == "1");
         else if (key == "chat_log_seconds")
             cfg.chatLogSeconds = clampChatLogSeconds(std::stoi(val));
+        // b3: max entries shown at once (3|5|8, default 3).
+        // A malformed value keeps the default; old config
+        // files without the key load unchanged.
+        else if (key == "chat_log_max_visible") {
+            try {
+                cfg.chatLogMaxVisible =
+                    snapChatLogMaxVisible(std::stoi(val));
+            } catch (...) {
+            }
+        }
         else if (key == "chat_log_keep_expanded")
             cfg.chatLogKeepExpanded = (val == "true" || val == "1");
         else if (key == "chat_log_font_size")
@@ -482,6 +499,9 @@ bool saveSettingsToConfig(const std::string& path, const Config& cfg) {
                           {"chat_log_seconds",
                            std::to_string(
                                clampChatLogSeconds(cfg.chatLogSeconds))},
+                          {"chat_log_max_visible",
+                           std::to_string(snapChatLogMaxVisible(
+                               cfg.chatLogMaxVisible))},
                           {"chat_log_keep_expanded",
                            cfg.chatLogKeepExpanded ? "true" : "false"},
                           {"chat_log_font_size",

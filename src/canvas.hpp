@@ -474,6 +474,63 @@ inline void drawAvatarImage(Canvas& c, int cx, int cy, int r,
     }
 }
 
+// b3: the avatar as a tall rectangle (chat-log column
+// during a call, where the call screen's large animated
+// figure is shown nearly full-body). Same teal frame as
+// the medallion, but the image fills the rectangle
+// (cover-cropped to its aspect) instead of a circle.
+// Falls back to the generic mark when no image is held.
+inline void drawAvatarRect(Canvas& c, int x, int y, int w, int h,
+                           const AvatarImagePtr& avatar) {
+    c.roundedRect(x, y, w, h, 18, Color{19, 78, 74, 255});
+    int ix = x + 4, iy = y + 4, iw = w - 8, ih = h - 8;
+    c.roundedRect(ix, iy, iw, ih, 14, Color{13, 36, 48, 255});
+    if (!avatar || !avatar->valid()) {
+        drawMuseMark(c, x + w / 2, y + h / 2,
+                     std::min(w, h) / 3);
+        return;
+    }
+    const AvatarImage& img = *avatar;
+    // Cover-crop the source to the rectangle's aspect.
+    float want = (float)iw / (float)ih;
+    float have = (float)img.width / (float)img.height;
+    float sw = (float)img.width, sh = (float)img.height;
+    if (have > want) sw = sh * want;
+    else sh = sw / want;
+    float sx0 = (img.width - sw) / 2.0f;
+    float sy0 = (img.height - sh) / 2.0f;
+    auto sample = [&](float u, float v, int ch) -> float {
+        float fx = sx0 + u * sw - 0.5f;
+        float fy = sy0 + v * sh - 0.5f;
+        int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
+        float tx = fx - x0, ty = fy - y0;
+        auto px = [&](int px_, int py_) -> float {
+            px_ = std::clamp(px_, 0, img.width - 1);
+            py_ = std::clamp(py_, 0, img.height - 1);
+            return img.rgba[((size_t)py_ * img.width + px_) * 4 + ch];
+        };
+        return px(x0, y0) * (1 - tx) * (1 - ty) +
+               px(x0 + 1, y0) * tx * (1 - ty) +
+               px(x0, y0 + 1) * (1 - tx) * ty +
+               px(x0 + 1, y0 + 1) * tx * ty;
+    };
+    for (int j = iy; j < iy + ih; ++j) {
+        for (int i = ix; i < ix + iw; ++i) {
+            int cx = std::clamp(i, ix + 14, ix + iw - 1 - 14);
+            int cy = std::clamp(j, iy + 14, iy + ih - 1 - 14);
+            int dx = i - cx, dy = j - cy;
+            if (dx * dx + dy * dy > 14 * 14) continue;
+            float u = (i - ix + 0.5f) / (float)iw;
+            float v = (j - iy + 0.5f) / (float)ih;
+            Color col{(uint8_t)std::lround(sample(u, v, 0)),
+                      (uint8_t)std::lround(sample(u, v, 1)),
+                      (uint8_t)std::lround(sample(u, v, 2)),
+                      (uint8_t)std::lround(sample(u, v, 3))};
+            c.blend(i, j, col);
+        }
+    }
+}
+
 // Top-left icon: the connected Muse's avatar once fetched,
 // otherwise the generic Muse mark. One helper so the wrist
 // panel, settings header and dashboard tab thumbnail can never

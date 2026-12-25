@@ -317,6 +317,14 @@ struct EmbeddedAdapter::Impl {
         std::chrono::steady_clock::now() - std::chrono::seconds(10);
     bool liveAvatarOk = false;
     bool avatarNameKnown = false;  // b1: see browser adapter
+    // b3: default-avatar suspicion / verification (see
+    // browser adapter / avatar.hpp).
+    uint64_t avatarEarlyFingerprint = 0;
+    uint64_t avatarFingerprintSeen = 0;
+    int avatarSameVerifyCount = 0;
+    std::chrono::steady_clock::time_point lastAvatarFetchOk =
+        std::chrono::steady_clock::now() -
+        std::chrono::seconds(3600);
     // a32: navigation / white-screen tracking. pageUsable
     // becomes true once a page-state poll has succeeded; only
     // before that may the watchdog retry navigation or show
@@ -1417,10 +1425,17 @@ struct EmbeddedAdapter::Impl {
         // a24: avatar candidate (see browser_adapter.cpp).
         if (!page.loginLikely && a->browser_.detectAvatar) {
             if (!page.avatarUrl.empty() &&
-                page.avatarUrl != avatarWantedUrl) {
+                (page.avatarUrl != avatarWantedUrl ||
+                 page.avatarSource != avatarWantedSource)) {
+                bool urlChanged =
+                    page.avatarUrl != avatarWantedUrl;
                 avatarWantedUrl = page.avatarUrl;
                 avatarWantedSource = page.avatarSource;
                 avatarAttempts = 0;
+                if (!urlChanged) {
+                    avatarFetchedUrl.clear();
+                    avatarTriedUrl.clear();
+                }
                 log("avatar candidate via %s stage=%s (%s); "
                     "fetching",
                     page.avatarSource.c_str(),
@@ -1584,10 +1599,14 @@ struct EmbeddedAdapter::Impl {
                         st.liveAvatar =
                             std::make_shared<const AvatarImage>(
                                 std::move(img));
+                        st.liveAvatarSource =
+                            avatarFetchSource(inner);
                         if (!liveAvatarOk)
-                            log("live avatar capturing (%dx%d)",
+                            log("live avatar capturing (%dx%d) "
+                                "via %s",
                                 st.liveAvatar->width,
-                                st.liveAvatar->height);
+                                st.liveAvatar->height,
+                                st.liveAvatarSource.c_str());
                         liveAvatarOk = true;
                     } else {
                         if (liveAvatarOk)
@@ -1606,23 +1625,70 @@ struct EmbeddedAdapter::Impl {
                     std::string why;
                     if (parseAvatarFetchResult(inner, img, &why)) {
                         avatarFetchedUrl = avatarWantedUrl;
+                        lastAvatarFetchOk =
+                            std::chrono::steady_clock::now();
+                        uint64_t fp = avatarFingerprint(img);
+                        bool changed =
+                            fp != avatarFingerprintSeen;
+                        if (changed) avatarSameVerifyCount = 0;
+                        else ++avatarSameVerifyCount;
+                        avatarFingerprintSeen = fp;
+                        if (!avatarNameKnown)
+                            avatarEarlyFingerprint = fp;
+                        int colors = 0;
+                        bool generic =
+                            avatarLooksGeneric(img, &colors);
+                        bool hinted =
+                            avatarSourceSuspectDefault(
+                                avatarWantedSource, "");
+                        bool sameEarly =
+                            avatarNameKnown &&
+                            avatarEarlyFingerprint != 0 &&
+                            fp == avatarEarlyFingerprint &&
+                            avatarSameVerifyCount < 3;
                         st.avatar =
                             std::make_shared<const AvatarImage>(
                                 std::move(img));
                         st.avatarProvisional = !avatarNameKnown;
+                        st.avatarSuspectDefault =
+                            avatarNameKnown &&
+                            (hinted || generic || sameEarly);
+                        st.avatarSuspectReason =
+                            !st.avatarSuspectDefault
+                                ? ""
+                                : hinted ? "default-hint"
+                                         : generic
+                                               ? "flat-generic"
+                                               : "same-as-early";
                         st.avatarSource = avatarWantedSource;
                         st.avatarDiag =
-                            "AVATAR: OK (" + avatarWantedSource +
-                            ", " +
-                            avatarStageLabel(avatarNameKnown) +
-                            ")";
+                            st.avatarSuspectDefault
+                                ? "AVATAR: SUSPECT-DEFAULT (" +
+                                      st.avatarSuspectReason +
+                                      ", re-fetching)"
+                                : "AVATAR: OK (" +
+                                      avatarWantedSource + ", " +
+                                      avatarStageLabel(
+                                          avatarNameKnown) +
+                                      ")";
                         log("avatar fetched via %s stage=%s "
-                            "(%dx%d); icon updated%s",
+                            "(%dx%d) fp=%08llx colors=%d %s%s%s",
                             avatarWantedSource.c_str(),
                             avatarStageLabel(avatarNameKnown),
                             st.avatar->width, st.avatar->height,
+                            (unsigned long long)(
+                                fp & 0xffffffffull),
+                            colors,
+                            changed ? "changed"
+                                    : "same-as-before",
                             st.avatarProvisional
                                 ? " (provisional, not cached)"
+                                : "",
+                            st.avatarSuspectDefault
+                                ? (" (suspect default: " +
+                                   st.avatarSuspectReason +
+                                   ", re-fetching, not cached)")
+                                      .c_str()
                                 : "");
                     } else {
                         st.avatarDiag =
@@ -2069,6 +2135,26 @@ struct EmbeddedAdapter::Impl {
                 st.desiredMuted = gate.desiredMuted;
                 a->setStatus(st);
             }
+        }
+        // b3: periodic avatar verification (see browser
+        // adapter): rescan + re-fetch even if the candidate
+        // URL never changes.
+        if (!st.loginLikely && a->browser_.detectAvatar &&
+            avatarVerifyDue(
+                avatarNameKnown, st.avatar != nullptr,
+                st.avatarSuspectDefault,
+                (int)std::chrono::duration_cast<
+                    std::chrono::seconds>(now - lastAvatarFetchOk)
+                    .count())) {
+            avatarFetchedUrl.clear();
+            avatarTriedUrl.clear();
+            avatarAttempts = 0;
+            avatarRescanPending = true;
+            lastAvatarFetchOk = now;
+            if (st.avatarSuspectDefault)
+                log("avatar verify re-fetch (suspect default: "
+                    "%s)",
+                    st.avatarSuspectReason.c_str());
         }
         // a24: avatar fetch (after mute enforcement above, so
         // mic control always wins the script slot; never during

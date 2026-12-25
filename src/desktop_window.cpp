@@ -18,6 +18,8 @@ struct DesktopSettingsWindow::Impl {
     ButtonHandler onButton;
     std::string version;
     QuitHandler onQuit;
+    VolumeHandler onVolume;  // b3
+    bool volumeDragging = false;
     HWND hwnd = nullptr;
     DashboardPanel panel;
     DashboardHoverTracker hover;
@@ -37,6 +39,19 @@ struct DesktopSettingsWindow::Impl {
         ctx.windowsBrowserKinds = v.windowsBrowserKinds;
         ctx.chatSeparated = !v.chatLogDocked;  // a48
         return ctx;
+    }
+
+    // b3: unclamped conversion for volume dragging, so
+    // pulling past either end clamps to 0 / 100 instead of
+    // dropping the drag.
+    bool toPanelRaw(int cx, int cy, int& px, int& py) const {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        int w = rc.right - rc.left, h = rc.bottom - rc.top;
+        if (w <= 0 || h <= 0) return false;
+        px = cx * DashboardPanel::kWidth / w;
+        py = cy * DashboardPanel::kHeight / h;
+        return true;
     }
 
     // Client-area point -> dashboard pixel coordinates.
@@ -124,6 +139,15 @@ struct DesktopSettingsWindow::Impl {
                 return 0;
             case WM_MOUSEMOVE: {
                 int px, py;
+                if (self->volumeDragging && self->onVolume) {
+                    if (self->toPanelRaw((short)LOWORD(lp),
+                                         (short)HIWORD(lp), px, py))
+                        self->onVolume(
+                            DashboardPanel::volumePercentForX(px),
+                            false);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
                 if (self->toPanel((short)LOWORD(lp), (short)HIWORD(lp),
                                   px, py) &&
                     self->hover.update(px, py, self->hitContext()))
@@ -140,7 +164,17 @@ struct DesktopSettingsWindow::Impl {
                                   px, py)) {
                     DashboardButton b = DashboardPanel::hitTest(
                         px, py, self->hitContext());
-                    if (b != DashboardButton::None) {
+                    if (b == DashboardButton::VolumeBar &&
+                        self->onVolume) {
+                        // b3: grab the bar itself; capture so
+                        // release outside still commits.
+                        self->volumeDragging = true;
+                        SetCapture(hwnd);
+                        self->onVolume(
+                            DashboardPanel::volumePercentForX(px),
+                            false);
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                    } else if (b != DashboardButton::None) {
                         self->onButton(b);
                         self->lastTab = self->view().tab;
                         InvalidateRect(hwnd, nullptr, FALSE);
@@ -148,6 +182,21 @@ struct DesktopSettingsWindow::Impl {
                 }
                 return 0;
             }
+            case WM_LBUTTONUP:
+            case WM_CAPTURECHANGED:
+                if (self->volumeDragging) {
+                    self->volumeDragging = false;
+                    if (msg == WM_LBUTTONUP) ReleaseCapture();
+                    int px, py;
+                    if (self->onVolume &&
+                        self->toPanelRaw((short)LOWORD(lp),
+                                         (short)HIWORD(lp), px, py))
+                        self->onVolume(
+                            DashboardPanel::volumePercentForX(px),
+                            true);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
             case WM_CLOSE:
                 // Hide only: app keeps running, tray/dashboard
                 // button reopens the window.
@@ -202,9 +251,11 @@ struct DesktopSettingsWindow::Impl {
 DesktopSettingsWindow::DesktopSettingsWindow(ViewProvider view,
                                              ButtonHandler onButton,
                                              std::string version,
-                                             QuitHandler onQuit)
+                                             QuitHandler onQuit,
+                                             VolumeHandler onVolume)
     : impl_(new Impl{std::move(view), std::move(onButton),
-                     std::move(version), std::move(onQuit)}) {}
+                     std::move(version), std::move(onQuit),
+                     std::move(onVolume)}) {}
 
 DesktopSettingsWindow::~DesktopSettingsWindow() {
     if (impl_->hwnd) DestroyWindow(impl_->hwnd);

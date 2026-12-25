@@ -205,6 +205,64 @@ AvatarImagePtr loadAvatarCache(const std::string& path) {
     return img;
 }
 
+uint64_t avatarFingerprint(const AvatarImage& img) {
+    // FNV-1a over dimensions + pixels: equality only, to
+    // tell "same picture as before" from "page swapped it".
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint8_t b) {
+        h ^= b;
+        h *= 1099511628211ull;
+    };
+    mix((uint8_t)(img.width & 0xff));
+    mix((uint8_t)((img.width >> 8) & 0xff));
+    mix((uint8_t)(img.height & 0xff));
+    mix((uint8_t)((img.height >> 8) & 0xff));
+    for (uint8_t b : img.rgba) mix(b);
+    return h;
+}
+
+bool avatarLooksGeneric(const AvatarImage& img,
+                        int* distinctColorsOut) {
+    if (distinctColorsOut) *distinctColorsOut = 0;
+    if (!img.valid()) return true;
+    // Quantized colour histogram over opaque pixels.
+    // A placeholder silhouette / initial-letter tile is a
+    // handful of flat colours with one dominant fill; a
+    // rendered character (any design) has shading and
+    // therefore many more.
+    static thread_local uint32_t counts[4096];
+    std::memset(counts, 0, sizeof(counts));
+    size_t opaque = 0;
+    uint32_t dominant = 0;
+    for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) {
+        if (img.rgba[i + 3] < 32) continue;
+        ++opaque;
+        int key = ((img.rgba[i] >> 4) << 8) |
+                  ((img.rgba[i + 1] >> 4) << 4) |
+                  (img.rgba[i + 2] >> 4);
+        dominant = std::max(dominant, ++counts[key]);
+    }
+    if (!opaque) return true;
+    int distinct = 0;
+    for (uint32_t c : counts)
+        if (c) ++distinct;
+    if (distinctColorsOut) *distinctColorsOut = distinct;
+    double dominantShare = (double)dominant / (double)opaque;
+    return distinct <= 28 && dominantShare >= 0.50;
+}
+
+bool avatarSourceSuspectDefault(const std::string& source,
+                                const std::string& diag) {
+    return source.find("default-hint") != std::string::npos ||
+           diag.find("defaultHint=1") != std::string::npos;
+}
+
+std::string avatarFetchSource(const std::string& json) {
+    Json root;
+    if (!parseJson(json, root) || !root.isObject()) return "";
+    return root["source"].asString();
+}
+
 AvatarImagePtr makePreviewAvatarImage() {
     // Abstract gradient + soft circles (preview only, see the
     // header comment): enough to verify circular clipping,

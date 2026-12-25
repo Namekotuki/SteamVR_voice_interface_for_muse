@@ -58,8 +58,9 @@ talk_mode = hold
 # Call audio volume (b2): 0-100 percent, default 100.
 # Adjusts the volume of the Muse web page's call-audio
 # elements (both connections). Also switchable in the
-# settings UI (Call tab: CALL VOLUME -/+ in 5% steps,
-# Japanese: 通話音量); saved back here. At 0 the app does
+# settings UI (Call tab: CALL VOLUME -/+ in 5% steps or
+# drag/click the bar itself since b3, Japanese: 通話音量);
+# saved back here. At 0 the app does
 # not auto-unmute the page output either.
 call_volume_percent = 100
 
@@ -76,6 +77,12 @@ call_volume_percent = 100
 chat_log_enabled = true
 chat_log_seconds = 8
 chat_log_keep_expanded = true
+# b3: maximum entries shown at once: 3 (default) | 5 | 8.
+# The strip grows taller for 5 / 8. Also switchable in the
+# settings UI (Chat Log tab, preview shows that many test
+# bubbles); saved back here. An expanded entry kept by
+# chat_log_keep_expanded may still exceed the count.
+chat_log_max_visible = 3
 # a43: chat-log text size: small (default, the pre-a43 size) |
 # medium | large. Also switchable in the settings UI (Chat
 # Log tab since a47, with a test-text preview); saved back.

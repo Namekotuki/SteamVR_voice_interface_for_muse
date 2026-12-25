@@ -3794,13 +3794,15 @@ static void testA49() {
     // 2) Preview test sentences are shared (settings preview
     // and position-adjustment preview show identical text).
     {
+        // b3: default count is the max-visible default (3),
+        // long Muse reply last.
         auto ja = chatLogPreviewEntries(Language::Japanese, 100.0);
-        CHECK(ja.size() == 2);
-        CHECK(ja[0].role == "user" && ja[1].role == "muse");
+        CHECK(ja.size() == 3);
+        CHECK(ja[0].role == "user" && ja.back().role == "muse");
         CHECK(ja[0].text.find("プレビュー") != std::string::npos);
-        CHECK(ja[0].shownAt == 90.0 && ja[1].shownAt == 95.0);
+        CHECK(ja[0].shownAt == 85.0 && ja.back().shownAt == 95.0);
         auto en = chatLogPreviewEntries(Language::English, 50.0);
-        CHECK(en.size() == 2);
+        CHECK(en.size() == 3);
         CHECK(en[0].text.find("preview") != std::string::npos);
         CHECK(kChatPositionPreviewSeconds > 0);
     }
@@ -3951,12 +3953,12 @@ static void testB1() {
         cv.language = lang;
         cv.entries = chatLogPreviewEntries(lang, 100.0);
         auto layout = chatPopupLayout(cv);
-        CHECK(layout.size() == 2);
-        CHECK(layout[1].expandable);
-        CHECK(layout[1].lines.size() == 3);
-        cv.entries[1].expanded = true;
+        CHECK(layout.size() == 3);
+        CHECK(layout.back().expandable);
+        CHECK(layout.back().lines.size() == 3);
+        cv.entries.back().expanded = true;
         layout = chatPopupLayout(cv);
-        CHECK(layout[1].lines.size() > 3);
+        CHECK(layout.back().lines.size() > 3);
     }
     // 2) Avatar stage labels (early may be the default
     // avatar; named is the re-fetch after the name is known).
@@ -4132,7 +4134,8 @@ static void testB2() {
         CHECK(fetch.find("viaElement") != std::string::npos);
         CHECK(fetch.find("objectFit") != std::string::npos);
         std::string live = buildBrowserLiveAvatarJs(bc);
-        CHECK(live.find("no-live-avatar") != std::string::npos);
+        CHECK(live.find("no-large-live-avatar") !=
+              std::string::npos);
         CHECK(live.find("live-tagged") != std::string::npos);
     }
     // 3) Empty log hides the left avatar; a showing bubble
@@ -4228,6 +4231,255 @@ static void testB2() {
 }
 
 
+static void testB3() {
+    // 1) Default-avatar suspicion: flat generic pixels,
+    // fingerprint equality, source hints, verify cadence.
+    {
+        AvatarImage flat;
+        flat.width = flat.height = 128;
+        flat.rgba.assign((size_t)128 * 128 * 4, 0);
+        for (size_t i = 0; i < flat.rgba.size(); i += 4) {
+            flat.rgba[i] = 200;
+            flat.rgba[i + 1] = 200;
+            flat.rgba[i + 2] = 210;
+            flat.rgba[i + 3] = 255;
+        }
+        int colors = -1;
+        CHECK(avatarLooksGeneric(flat, &colors));
+        CHECK(colors >= 1 && colors <= 28);
+        auto rich = makePreviewAvatarImage();
+        CHECK(!avatarLooksGeneric(*rich, &colors));
+        CHECK(colors > 28);
+        CHECK(avatarFingerprint(flat) ==
+              avatarFingerprint(flat));
+        AvatarImage flat2 = flat;
+        flat2.rgba[0] = 201;
+        CHECK(avatarFingerprint(flat) !=
+              avatarFingerprint(flat2));
+        CHECK(avatarSourceSuspectDefault(
+            "tagged-closeup+default-hint", ""));
+        CHECK(avatarSourceSuspectDefault(
+            "tagged", "imgs=2 defaultHint=1"));
+        CHECK(!avatarSourceSuspectDefault("tagged-closeup",
+                                          "defaultHint=0"));
+        CHECK(avatarVerifyDelaySeconds(true) <
+              avatarVerifyDelaySeconds(false));
+        CHECK(!avatarVerifyDue(false, true, true, 9999));
+        CHECK(!avatarVerifyDue(true, false, true, 9999));
+        CHECK(avatarVerifyDue(true, true, true,
+                              avatarVerifyDelaySeconds(true)));
+        CHECK(!avatarVerifyDue(true, true, false,
+                               avatarVerifyDelaySeconds(true)));
+        CHECK(avatarVerifyDue(true, true, false,
+                              avatarVerifyDelaySeconds(false)));
+        CHECK(avatarFetchSource(
+                  "{\"ok\":true,\"source\":\"live-x\"}") ==
+              "live-x");
+        BrowserConfig bc;
+        std::string js = buildBrowserActionJs("state", bc);
+        CHECK(js.find("defaultHint") != std::string::npos);
+        CHECK(js.find("+default-hint") != std::string::npos);
+        // Live capture: large call figure, portrait frame,
+        // small right-side picture penalised / rejected.
+        std::string live = buildBrowserLiveAvatarJs(bc);
+        CHECK(live.find("WOUT=144,HOUT=192") !=
+              std::string::npos);
+        CHECK(live.find("no-large-live-avatar") !=
+              std::string::npos);
+        CHECK(live.find("cx>vw*0.68") != std::string::npos);
+        CHECK(live.find("-large") != std::string::npos);
+    }
+    // 2) Max visible 3/5/8: snap, config round-trip, old
+    // config, popup trimming, pinned expanded kept.
+    CHECK(snapChatLogMaxVisible(0) == 3);
+    CHECK(snapChatLogMaxVisible(3) == 3);
+    CHECK(snapChatLogMaxVisible(4) == 3);
+    CHECK(snapChatLogMaxVisible(5) == 5);
+    CHECK(snapChatLogMaxVisible(7) == 5);
+    CHECK(snapChatLogMaxVisible(8) == 8);
+    CHECK(snapChatLogMaxVisible(99) == 8);
+    {
+        const char* path = "muse_voice_test_b3.cfg";
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("language = ja\n", f);  // old config
+            std::fclose(f);
+        }
+        Config cfg;
+        std::string err;
+        CHECK(loadConfig(path, cfg, err));
+        CHECK(cfg.chatLogMaxVisible == 3);
+        cfg.chatLogMaxVisible = 8;
+        CHECK(saveSettingsToConfig(path, cfg));
+        Config cfg2;
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.chatLogMaxVisible == 8);
+        {
+            FILE* f = std::fopen(path, "w");
+            std::fputs("chat_log_max_visible = many\n", f);
+            std::fclose(f);
+        }
+        CHECK(loadConfig(path, cfg2, err));
+        CHECK(cfg2.chatLogMaxVisible == 3);
+        std::remove(path);
+    }
+    {
+        ChatLogPopups popups;
+        popups.setMaxVisible(5);
+        CHECK(popups.maxVisible() == 5);
+        std::vector<ChatMessage> msgs;
+        for (int i = 0; i < 8; ++i)
+            msgs.push_back(
+                {"muse", "msg " + std::to_string(i)});
+        popups.update({{"muse", "baseline"}}, 0.0);
+        popups.update(msgs, 1.0);
+        CHECK(popups.entries().size() == 5);
+        CHECK(popups.entries().back().text == "msg 7");
+        popups.setMaxVisible(3);
+        CHECK(popups.entries().size() == 3);
+        // Pinned expanded entry survives trimming.
+        popups.toggleExpanded(0, 2.0);
+        popups.setMaxVisible(8);
+        std::vector<ChatMessage> more = msgs;
+        more.push_back({"muse", "msg 8"});
+        more.push_back({"muse", "msg 9"});
+        more.push_back({"muse", "msg 10"});
+        popups.update(more, 3.0);
+        bool pinnedKept = false;
+        for (const auto& e : popups.entries())
+            if (e.expanded) pinnedKept = true;
+        CHECK(pinnedKept);
+    }
+    // Texture height grows with the count; preview entries
+    // match the count and layout keeps them all.
+    CHECK(chatPopupTextureHeight(ChatLogPopupSize::Medium, 3) ==
+          ChatPopupPanel::kHeight);
+    CHECK(chatPopupTextureHeight(ChatLogPopupSize::Medium, 5) >
+          chatPopupTextureHeight(ChatLogPopupSize::Medium, 3));
+    CHECK(chatPopupTextureHeight(ChatLogPopupSize::Medium, 8) >
+          chatPopupTextureHeight(ChatLogPopupSize::Medium, 5));
+    for (int count : {3, 5, 8}) {
+        auto entries = chatLogPreviewEntries(
+            Language::Japanese, 100.0, count);
+        CHECK((int)entries.size() == count);
+        ChatPopupView v;
+        v.entries = entries;
+        v.now = 100.0;
+        v.seconds = 60;
+        v.language = Language::Japanese;
+        v.maxVisible = count;
+        auto layout = chatPopupLayout(v);
+        CHECK((int)layout.size() == count);
+        ChatPopupPanel panel;
+        panel.render(v);
+        CHECK(panel.height() ==
+              chatPopupTextureHeight(v.popupSize, count));
+    }
+    // Dashboard buttons for the count, on the Chat Log tab.
+    {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::ChatLog;
+        for (DashboardButton b :
+             {DashboardButton::ChatMaxVisible3,
+              DashboardButton::ChatMaxVisible5,
+              DashboardButton::ChatMaxVisible8}) {
+            Panel::Rect r = DashboardPanel::rectFor(b);
+            CHECK(r.w > 0 && r.h > 0);
+            CHECK(DashboardPanel::hitTest(r.x + r.w / 2,
+                                          r.y + r.h / 2,
+                                          ctx) == b);
+            CHECK(DashboardPanel::tabFor(b) ==
+                  SettingsTab::ChatLog);
+        }
+        DashboardView v;
+        v.tab = SettingsTab::ChatLog;
+        v.language = Language::Japanese;
+        v.chatLogMaxVisible = 8;
+        DashboardPanel dash;
+        CHECK(dash.render(v));
+        v.chatLogMaxVisible = 3;
+        CHECK(dash.render(v));
+    }
+    // 3) Live avatar rectangle: wider column, bubbles
+    // narrow, empty log still hides it.
+    {
+        ChatPopupView v;
+        v.now = 100.0;
+        v.seconds = 60;
+        v.showAvatar = true;
+        v.avatar = makePreviewAvatarImage();
+        v.entries = {{"muse", "こんにちは", 95.0, 95.0}};
+        auto roundLayout = chatPopupLayout(v);
+        v.avatarLive = true;
+        auto liveLayout = chatPopupLayout(v);
+        CHECK(!roundLayout.empty() && !liveLayout.empty());
+        CHECK(liveLayout[0].x > roundLayout[0].x);
+        CHECK(liveLayout[0].w < roundLayout[0].w);
+        ChatPopupPanel panel;
+        panel.render(v);
+        bool rectPixel = false;
+        for (int y = panel.height() - 240; y < panel.height();
+             ++y)
+            for (int x = 16; x < 200; ++x)
+                if (panel.data()[(y * panel.width() + x) * 4 +
+                                 3] > 0)
+                    rectPixel = true;
+        CHECK(rectPixel);
+        v.entries.clear();
+        ChatPopupPanel empty;
+        empty.render(v);
+        bool anyPixel = false;
+        for (int i = 0; i < empty.width() * empty.height(); ++i)
+            if (empty.data()[i * 4 + 3] > 0) anyPixel = true;
+        CHECK(!anyPixel);
+    }
+    // 4) Volume bar: x mapping, hit test, hover render.
+    CHECK(DashboardPanel::volumePercentForX(32) == 0);
+    CHECK(DashboardPanel::volumePercentForX(262) == 50);
+    CHECK(DashboardPanel::volumePercentForX(491) == 100);
+    CHECK(DashboardPanel::volumePercentForX(-100) == 0);
+    CHECK(DashboardPanel::volumePercentForX(2000) == 100);
+    {
+        DashboardPanel::HitContext ctx;
+        ctx.tab = SettingsTab::Call;
+        Panel::Rect bar = DashboardPanel::volumeBarRect();
+        CHECK(bar.w == 460 && bar.h >= 30);
+        CHECK(DashboardPanel::hitTest(bar.x + bar.w / 2,
+                                      bar.y + bar.h / 2, ctx) ==
+              DashboardButton::VolumeBar);
+        ctx.tab = SettingsTab::ChatLog;
+        CHECK(DashboardPanel::hitTest(bar.x + bar.w / 2,
+                                      bar.y + bar.h / 2, ctx) !=
+              DashboardButton::VolumeBar);
+        CHECK(DashboardPanel::tabFor(
+                  DashboardButton::VolumeBar) ==
+              SettingsTab::Call);
+        DashboardView v;
+        v.tab = SettingsTab::Call;
+        v.callVolumePercent = 50;
+        DashboardPanel dash;
+        CHECK(dash.render(v));
+        v.hover = DashboardButton::VolumeBar;
+        CHECK(dash.render(v));  // knob/track highlight
+    }
+    // 5) Preview rule: dashboard close returns to normal
+    // even with the desktop window visible, unless the
+    // desktop was the surface last operated.
+    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, true,
+                              false, false));
+    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, true,
+                              true, false));
+    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false,
+                               true, false));
+    CHECK(chatTabPreviewShown(SettingsTab::ChatLog, false,
+                              true, true));
+    CHECK(!chatTabPreviewShown(SettingsTab::ChatLog, false,
+                               false, true));
+    CHECK(!chatTabPreviewShown(SettingsTab::Call, true,
+                               true, true));
+}
+
+
 int main() {
     testStateMachine();
     testTalkToggleMode();
@@ -4256,6 +4508,7 @@ int main() {
     testA49();
     testB1();
     testB2();
+    testB3();
     std::printf("[steamvr_voice_interface_for_muse_tests] %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

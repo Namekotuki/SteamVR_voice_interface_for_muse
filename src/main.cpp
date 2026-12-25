@@ -103,10 +103,12 @@ struct App {
     // entries, for kChatPositionPreviewSeconds after the
     // last adjustment input and for the whole grab drag.
     // b1: the preview also stays up for as long as the Chat
-    // Log settings tab is showing (SteamVR dashboard open or
-    // desktop settings window visible), and live entries do
-    // not replace it meanwhile; leaving the tab (or closing
-    // both settings surfaces) returns to the live log. The
+    // Log settings tab is showing, and live entries do not
+    // replace it meanwhile. b3: closing the SteamVR
+    // dashboard returns to the live log even when the tab
+    // is still Chat Log and the desktop window is visible
+    // (unless the desktop window was the surface last
+    // operated). Leaving the tab also returns. The
     // long preview entry can be folded/unfolded with its
     // arrow or the expand button (chatPreviewExpanded).
     // Epoch stamps the preview entries so they stay faded in
@@ -122,9 +124,19 @@ struct App {
         }
         chatPreviewUntil = now + kChatPositionPreviewSeconds;
     }
+    // b3: which settings surface the user last operated.
+    // The desktop window is often merely visible on the
+    // monitor while the user is in VR; closing the SteamVR
+    // dashboard must return the log to normal even then,
+    // so a visible-but-unused desktop window does not keep
+    // the preview up. Operating the desktop window (any
+    // button) makes it the active surface again.
+    bool settingsLastSurfaceDesktop = false;
     bool chatTabPreviewActive() const {
-        return settingsTab == SettingsTab::ChatLog &&
-               (diag.dashboardVisible || desktopWindowVisible);
+        return chatTabPreviewShown(settingsTab,
+                                   diag.dashboardVisible,
+                                   desktopWindowVisible,
+                                   settingsLastSurfaceDesktop);
     }
     bool chatPreviewActive(double now) const {
         return chatPlacement.grabbing() ||
@@ -161,6 +173,16 @@ struct App {
             // named-stage avatar on screen.
             if (adapter->museAvatarProvisional() &&
                 cachedAvatar && cfg.browser.detectAvatar)
+                return cachedAvatar;
+            // b3: a suspected-default fetch must not
+            // replace a different cached avatar on screen
+            // (the cache may hold the real one; a default
+            // already in the cache is overwritten once a
+            // non-suspect fetch lands).
+            if (adapter->museAvatarSuspectDefault() &&
+                cachedAvatar && cfg.browser.detectAvatar &&
+                avatarFingerprint(*cachedAvatar) !=
+                    avatarFingerprint(*adapter->museAvatar()))
                 return cachedAvatar;
             return adapter->museAvatar();
         }
@@ -326,6 +348,7 @@ struct App {
         v.chatLogEnabled = cfg.chatLogEnabled;
         v.chatLogSeconds = cfg.chatLogSeconds;
         v.chatLogKeepExpanded = cfg.chatLogKeepExpanded;
+        v.chatLogMaxVisible = cfg.chatLogMaxVisible;  // b3
         v.chatLogFontSize = cfg.chatLogFontSize;  // a43
         v.chatLogPopupSize = cfg.chatLogPopupSize;  // a44
         v.chatLogDocked = cfg.chatLogDocked;  // a48
@@ -397,6 +420,7 @@ struct App {
         chatPopups.setEnabled(cfg.chatLogEnabled);
         chatPopups.setSeconds(cfg.chatLogSeconds);
         chatPopups.setKeepExpanded(cfg.chatLogKeepExpanded);
+        chatPopups.setMaxVisible(cfg.chatLogMaxVisible);  // b3
         std::vector<ChatMessage> msgs;
         if (adapter) msgs = adapter->chatMessages();
         if (msgs.empty() && adapter &&
@@ -417,11 +441,12 @@ struct App {
                         ? chatLogPreviewEntries(
                               cfg.language,
                               chatPreviewEpoch < 0 ? now
-                                                   : chatPreviewEpoch)
+                                                   : chatPreviewEpoch,
+                              cfg.chatLogMaxVisible)
                         : chatPopups.entries();
         if (preview && chatPreviewExpanded &&
-            v.entries.size() > 1)
-            v.entries[1].expanded = true;  // long test entry
+            !v.entries.empty())
+            v.entries.back().expanded = true;  // long test entry
         v.now = now;
         v.seconds = preview ? 60 : cfg.chatLogSeconds;
         v.language = cfg.language;
@@ -429,6 +454,7 @@ struct App {
         v.keepExpanded = cfg.chatLogKeepExpanded;
         v.fontSize = cfg.chatLogFontSize;  // a43
         v.popupSize = cfg.chatLogPopupSize;  // a44
+        v.maxVisible = cfg.chatLogMaxVisible;  // b3
         v.hoverEntry = chatHoverEntry;
         // a48: separated-log extras.
         v.showGrabBar = !cfg.chatLogDocked &&
@@ -440,8 +466,13 @@ struct App {
         // still avatar otherwise. Panel/settings icons are
         // unaffected (they use museAvatar() directly).
         v.avatar = museAvatar();
-        if (adapter && adapter->liveAvatar())
+        if (adapter && adapter->liveAvatar()) {
             v.avatar = adapter->liveAvatar();
+            // b3: live frame -> tall rectangle, nearly
+            // full body. No live frame (capture failed /
+            // not in a call) keeps the round still avatar.
+            v.avatarLive = true;
+        }
         return v;
     }
 };
@@ -468,13 +499,15 @@ int runPreview(const std::string& path, const std::string& stateName,
                bool avatarDemo = false,
                ChatLogFontSize chatFontSize = ChatLogFontSize::Small,
                ChatLogPopupSize chatPopupSize =
-                   ChatLogPopupSize::Medium) {
+                   ChatLogPopupSize::Medium,
+               int chatMaxVisible = 3) {
     App app;
     app.cfg = defaultConfig();
     app.cfg.language = language;
     app.cfg.talkMode = talkMode;
     app.cfg.chatLogFontSize = chatFontSize;  // a43 preview
     app.cfg.chatLogPopupSize = chatPopupSize;  // a44 preview
+    app.cfg.chatLogMaxVisible = chatMaxVisible;  // b3 preview
     if (avatarDemo) {
         // Abstract placeholder (not any character design) so
         // the circular avatar icon can be checked headlessly.
@@ -486,7 +519,8 @@ int runPreview(const std::string& path, const std::string& stateName,
     // Preview only renders pixels: never open a real connection.
     app.adapter = std::make_unique<LoggingAdapter>();
     if (stateName == "chatlog" || stateName == "chatlog-expanded" ||
-        stateName == "chatlog-separated") {
+        stateName == "chatlog-separated" ||
+        stateName == "chatlog-live") {
         // a25 preview: sample popups (generic text, both
         // languages renderable) over a transparent strip.
         app.cfg.chatLogEnabled = true;
@@ -498,12 +532,28 @@ int runPreview(const std::string& path, const std::string& stateName,
         v.language = language;
         v.fontSize = chatFontSize;  // a43
         v.popupSize = chatPopupSize;  // a44
+        v.maxVisible = chatMaxVisible;  // b3
         v.museName = "MyMuse";
-        if (stateName == "chatlog-separated") {
+        if (stateName == "chatlog-separated" ||
+            stateName == "chatlog-live") {
             // a48: separated strip with grab bar + avatar.
+            // b3 chatlog-live: tall rectangle live avatar.
             v.showGrabBar = true;
             v.showAvatar = true;
             v.avatar = makePreviewAvatarImage();
+            v.avatarLive = stateName == "chatlog-live";
+            v.seconds = 60;  // preview entries stay faded in
+            v.entries = chatLogPreviewEntries(language, 100.0,
+                                              chatMaxVisible);
+            app.chatPanel.render(v);
+            if (!writePng(path, app.chatPanel.data(),
+                          app.chatPanel.width(),
+                          app.chatPanel.height()))
+                return 1;
+            logPrintf("[muse-voice] preview written: %s "
+                        "(state=%s)\n",
+                      path.c_str(), stateName.c_str());
+            return 0;
         }
         if (language == Language::Japanese) {
             v.entries = {
@@ -1180,10 +1230,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     app.chatPopups.setEnabled(app.cfg.chatLogEnabled);
     app.chatPopups.setSeconds(app.cfg.chatLogSeconds);
     app.chatPopups.setKeepExpanded(app.cfg.chatLogKeepExpanded);
+    app.chatPopups.setMaxVisible(app.cfg.chatLogMaxVisible);
     logPrintf("[muse-voice] chat log popup: %s, %d sec/entry, "
-                "keep-expanded %s, font %s, popup %s\n",
+                "max %d, keep-expanded %s, font %s, popup %s\n",
                 app.cfg.chatLogEnabled ? "ON" : "OFF",
-                app.cfg.chatLogSeconds,
+                app.cfg.chatLogSeconds, app.cfg.chatLogMaxVisible,
                 app.cfg.chatLogKeepExpanded ? "ON" : "OFF",
                 chatLogFontSizeCode(app.cfg.chatLogFontSize),
                 chatLogPopupSizeCode(app.cfg.chatLogPopupSize));
@@ -1222,7 +1273,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 (float)chatPopupTextureWidth(
                     app.cfg.chatLogPopupSize),
                 (float)chatPopupTextureHeight(
-                    app.cfg.chatLogPopupSize)};
+                    app.cfg.chatLogPopupSize,
+                    app.cfg.chatLogMaxVisible)};
             vr::VROverlay()->SetOverlayMouseScale(chatOverlay,
                                                   &chatScale);
             // a31: explicit passive start, same as the wrist
@@ -1239,7 +1291,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     D3DPanelTexture chatGpuTexture;
     bool useChatGpuTexture = chatGpuTexture.init(
         chatPopupTextureWidth(app.cfg.chatLogPopupSize),
-        chatPopupTextureHeight(app.cfg.chatLogPopupSize));
+        chatPopupTextureHeight(app.cfg.chatLogPopupSize,
+                               app.cfg.chatLogMaxVisible));
 #else
     bool useChatGpuTexture = false;
 #endif
@@ -1285,12 +1338,17 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         float pw = app.cfg.panelWidthMeters;
         float cw = chatWidthMeters();
         // Half the panel height + half the popup height + gap.
+        // b3: popup height follows the max-visible choice,
+        // so the strip bottom stays anchored above the panel
+        // and grows upward.
+        float texH = (float)chatPopupTextureHeight(
+            app.cfg.chatLogPopupSize, app.cfg.chatLogMaxVisible);
+        float texW = (float)chatPopupTextureWidth(
+            app.cfg.chatLogPopupSize);
         t.position = {0.0f,
                       pw * (float)Panel::kHeight /
                               (2.0f * (float)Panel::kWidth) +
-                          cw * (float)ChatPopupPanel::kHeight /
-                              (2.0f * (float)ChatPopupPanel::kWidth) +
-                          0.012f,
+                          cw * texH / (2.0f * texW) + 0.012f,
                       0.0f};
         return t;
     };
@@ -1587,6 +1645,30 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                         "to %s\n",
                         configPath.c_str());
     };
+    // b3: one volume path for -/+ buttons and bar drags.
+    // Bar values snap to the 5% step (laser-friendly);
+    // button steps stay exact. commit=false during a drag
+    // applies live without rewriting the config file per
+    // mouse move; release commits (log + save).
+    auto applyCallVolume = [&](int percent, bool commit,
+                               bool snap) {
+        int vol = clampCallVolumePercent(percent);
+        if (snap)
+            vol = clampCallVolumePercent(
+                ((vol + kCallVolumeStep / 2) / kCallVolumeStep) *
+                kCallVolumeStep);
+        if (vol != app.cfg.callVolumePercent) {
+            app.cfg.callVolumePercent = vol;
+            if (app.adapter) app.adapter->setCallVolume(vol);
+            app.dashDirty = true;
+        }
+        if (commit) {
+            logPrintf("[muse-voice] call volume: %d%%\n",
+                      app.cfg.callVolumePercent);
+            saveSettings();
+        }
+    };
+    bool volumeDragging = false;  // b3 dashboard bar drag
     // Panel's current absolute transform (wrist pose x offset).
     auto currentPanelTransform = [&]() {
         if (app.placement.grabbing())
@@ -1829,7 +1911,11 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #ifdef _WIN32
     std::unique_ptr<DesktopSettingsWindow> desktopWindow;
 #endif
-    auto handleDashboardButton = [&](DashboardButton btn) {
+    auto handleDashboardButton = [&](DashboardButton btn,
+                                     bool fromDesktop = false) {
+        // b3: remember the operated surface (preview rule).
+        if (btn != DashboardButton::None)
+            app.settingsLastSurfaceDesktop = fromDesktop;
         switch (btn) {
             case DashboardButton::ToggleConversation:
                 app.dispatch(UiEvent::ToggleConversation);
@@ -2060,14 +2146,31 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 int dir = btn == DashboardButton::VolumeUp
                               ? kCallVolumeStep
                               : -kCallVolumeStep;
-                int vol = clampCallVolumePercent(
-                    app.cfg.callVolumePercent + dir);
-                if (vol != app.cfg.callVolumePercent) {
-                    app.cfg.callVolumePercent = vol;
-                    if (app.adapter)
-                        app.adapter->setCallVolume(vol);
-                    logPrintf("[muse-voice] call volume: %d%%\n",
-                              vol);
+                applyCallVolume(app.cfg.callVolumePercent + dir,
+                                true, false);
+                break;
+            }
+            case DashboardButton::VolumeBar:
+                // b3: handled by the surfaces' drag paths,
+                // never as a plain button press.
+                break;
+            case DashboardButton::ChatMaxVisible3:
+            case DashboardButton::ChatMaxVisible5:
+            case DashboardButton::ChatMaxVisible8: {
+                int count =
+                    btn == DashboardButton::ChatMaxVisible8
+                        ? 8
+                        : btn == DashboardButton::ChatMaxVisible5
+                              ? 5
+                              : 3;
+                if (count != app.cfg.chatLogMaxVisible) {
+                    app.cfg.chatLogMaxVisible = count;
+                    app.chatPopups.setMaxVisible(count);
+                    placementDirty = true;  // strip height
+                    chatForceRedraw = true;
+                    logPrintf("[muse-voice] chat log max "
+                              "visible: %d\n",
+                              count);
                     saveSettings();
                 }
                 break;
@@ -2499,11 +2602,17 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 desktopWindow && desktopWindow->visible();
             return v;
         },
-        [&](DashboardButton btn) { handleDashboardButton(btn); },
+        [&](DashboardButton btn) {
+            handleDashboardButton(btn, true);
+        },
         MUSE_VOICE_VERSION_LABEL,
         [&]() {
             app.quitRequested = true;
             logPrintf("[muse-voice] quit requested from tray\n");
+        },
+        [&](int percent, bool commit) {
+            app.settingsLastSurfaceDesktop = true;
+            applyCallVolume(percent, commit, true);
         });
     if (desktopWindow->create()) {
         if (app.cfg.desktopSettingsWindow) {
@@ -2771,7 +2880,8 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 int texW = chatPopupTextureWidth(
                     app.cfg.chatLogPopupSize);
                 int texH = chatPopupTextureHeight(
-                    app.cfg.chatLogPopupSize);
+                    app.cfg.chatLogPopupSize,
+                    app.cfg.chatLogMaxVisible);
                 int top = texH, bottomPx = 0;
                 int leftPx = texW, rightPx = 0;
                 for (const auto& b : layout) {
@@ -2790,7 +2900,9 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 }
                 if (cv.showAvatar && !layout.empty()) {
                     leftPx = std::min(leftPx, 16);
-                    top = std::min(top, texH - 160);
+                    // b3: live rectangle is taller.
+                    top = std::min(top, texH -
+                                       (cv.avatarLive ? 260 : 160));
                     bottomPx = std::max(bottomPx, texH - 8);
                 }
                 if (bottomPx > top && rightPx > leftPx) {
@@ -3301,14 +3413,45 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                     app.cfg.adapter == "browser";
                 ctx.chatSeparated = !app.cfg.chatLogDocked;
                 if (devent.eventType == vr::VREvent_MouseMove) {
-                    if (app.dashHover.update(x, y, ctx))
+                    if (volumeDragging) {
+                        // b3: bar drag (live, uncommitted).
+                        applyCallVolume(
+                            DashboardPanel::volumePercentForX(x),
+                            false, true);
+                    } else if (app.dashHover.update(x, y, ctx))
                         app.dashDirty = true;
                 } else if (devent.eventType == vr::VREvent_MouseLeave) {
+                    if (volumeDragging) {
+                        // Laser left the overlay mid-drag:
+                        // commit what is already applied so
+                        // the drag cannot stick.
+                        volumeDragging = false;
+                        applyCallVolume(
+                            app.cfg.callVolumePercent, true,
+                            false);
+                    }
                     if (app.dashHover.clear()) app.dashDirty = true;
                 } else if (devent.eventType ==
                            vr::VREvent_MouseButtonDown) {
-                    handleDashboardButton(
-                        DashboardPanel::hitTest(x, y, ctx));
+                    DashboardButton hit =
+                        DashboardPanel::hitTest(x, y, ctx);
+                    if (hit == DashboardButton::VolumeBar) {
+                        volumeDragging = true;
+                        app.settingsLastSurfaceDesktop = false;
+                        applyCallVolume(
+                            DashboardPanel::volumePercentForX(x),
+                            false, true);
+                    } else {
+                        handleDashboardButton(hit);
+                    }
+                } else if (devent.eventType ==
+                           vr::VREvent_MouseButtonUp) {
+                    if (volumeDragging) {
+                        volumeDragging = false;
+                        applyCallVolume(
+                            DashboardPanel::volumePercentForX(x),
+                            true, true);
+                    }
                 }
             }
         }
@@ -3362,6 +3505,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
                 app.adapter &&
                 app.adapter->museAvatar() == avatar &&
                 !app.adapter->museAvatarProvisional() &&
+                !app.adapter->museAvatarSuspectDefault() &&
                 !app.avatarCacheFile.empty()) {
                 lastSavedAvatar = avatar;
                 if (saveAvatarCache(app.avatarCacheFile,
@@ -3624,6 +3768,7 @@ int main(int argc, char** argv) {
     TalkMode previewTalkMode = TalkMode::Hold;
     ChatLogFontSize previewChatFontSize = ChatLogFontSize::Small;
     ChatLogPopupSize previewChatPopupSize = ChatLogPopupSize::Medium;
+    int previewChatMaxVisible = 3;  // b3
     bool previewAvatar = false;
     bool demo = false;
     bool browserTest = false;
@@ -3657,6 +3802,9 @@ int main(int argc, char** argv) {
         else if (a == "--chat-popup-size" && i + 1 < argc)
             previewChatPopupSize =
                 parseChatLogPopupSize(argv[++i]);
+        else if (a == "--chat-max-visible" && i + 1 < argc)
+            previewChatMaxVisible =
+                snapChatLogMaxVisible(std::atoi(argv[++i]));
         else if (a == "--preview-avatar") previewAvatar = true;
         else if (a == "--help" || a == "-h") {
             logPrintf(
@@ -3674,7 +3822,8 @@ int main(int argc, char** argv) {
                 "                                    needs update_repo)\n"
                 "                 [--preview out.png [--state "
                 "idle|listening|speaking|in-call|grabbing|hmd|hmd-call|hmd-input|chatlog|"
-                "chatlog-expanded|dashboard|dashboard-call|"
+                "chatlog-expanded|chatlog-separated|chatlog-live|"
+                "dashboard|dashboard-call|"
                 "dashboard-call-browser|dashboard-display-input|"
                 "dashboard-display-input-hmd|dashboard-chatlog|dashboard-chatlog-separated|"
                 "dashboard-browser|dashboard-other|"
@@ -3682,6 +3831,7 @@ int main(int argc, char** argv) {
                 "[--talk-mode hold|toggle] "
                 "[--chat-font-size small|medium|large] "
                 "[--chat-popup-size small|medium|large] "
+                "[--chat-max-visible 3|5|8] "
                 "[--preview-avatar]]\n",
                 appName(), MUSE_VOICE_VERSION_LABEL);
             return 0;
@@ -3690,7 +3840,8 @@ int main(int argc, char** argv) {
     if (!previewPath.empty())
         return runPreview(previewPath, previewState, previewLanguage,
                           previewTalkMode, previewAvatar,
-                          previewChatFontSize, previewChatPopupSize);
+                          previewChatFontSize, previewChatPopupSize,
+                          previewChatMaxVisible);
     if (demo) return runDemo();
 
     App app;

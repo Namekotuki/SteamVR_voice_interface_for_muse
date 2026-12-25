@@ -35,6 +35,9 @@ Rect openBrowserTabRect() { return {548, 272, 420, 44}; }
 // b2: call volume row under the connection rows.
 Rect volumeDownRect() { return {32, 560, 64, 52}; }
 Rect volumeUpRect() { return {428, 560, 64, 52}; }
+// b3: bar hit area (drawn track is 32,624,460x12; the hit
+// rect is taller so a laser can grab it).
+Rect volumeBarHitRect() { return {32, 612, 460, 36}; }
 
 // Display+Input tab (a47), left column.
 Rect followLeftRect() { return {32, 184, 148, 44}; }
@@ -75,6 +78,10 @@ Rect chatFollowLeftRect() { return {32, 568, 148, 44}; }
 Rect chatFollowRightRect() { return {188, 568, 148, 44}; }
 Rect chatFollowHmdRect() { return {344, 568, 148, 44}; }
 Rect chatAvatarRect() { return {32, 628, 224, 44}; }
+// b3: max visible entries row at the column bottom.
+Rect chatMax3Rect() { return {32, 708, 148, 44}; }
+Rect chatMax5Rect() { return {188, 708, 148, 44}; }
+Rect chatMax8Rect() { return {344, 708, 148, 44}; }
 Rect chatExpandButtonRect() { return {268, 628, 224, 44}; }
 // a48: separated chat position rows, right column under
 // the (shortened) preview.
@@ -128,6 +135,7 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
     pv.keepExpanded = v.chatLogKeepExpanded;
     pv.fontSize = v.chatLogFontSize;
     pv.popupSize = v.chatLogPopupSize;  // a44
+    pv.maxVisible = v.chatLogMaxVisible;  // b3
     // a48: preview reflects separated placement extras.
     pv.showGrabBar =
         !v.chatLogDocked && v.chatLogFollowTarget != "hmd";
@@ -136,7 +144,8 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
     // a47: preview uses obvious test sentences. a49: shared
     // with the in-VR position-adjustment preview
     // (chatLogPreviewEntries), so both show identical bubbles.
-    pv.entries = chatLogPreviewEntries(v.language, 100.0);
+    pv.entries = chatLogPreviewEntries(v.language, 100.0,
+                                       v.chatLogMaxVisible);
     // Reused across renders; its frame gate makes repeat
     // renders of the same preview free.
     static thread_local ChatPopupPanel panel;
@@ -199,12 +208,30 @@ void drawChatLogPreview(Canvas& c, const DashboardView& v, int x,
 
 }  // namespace
 
+bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible,
+                         bool desktopWindowVisible,
+                         bool lastSurfaceDesktop) {
+    if (tab != SettingsTab::ChatLog) return false;
+    if (dashboardVisible) return true;
+    return desktopWindowVisible && lastSurfaceDesktop;
+}
+
 float clampPanelWidth(float meters) {
     return std::clamp(meters, kPanelWidthMin, kPanelWidthMax);
 }
 
 Panel::Rect DashboardPanel::browserRect() {
     return {32, 216, 960, 608};
+}
+
+Panel::Rect DashboardPanel::volumeBarRect() {
+    return volumeBarHitRect();
+}
+
+int DashboardPanel::volumePercentForX(int x) {
+    // Track spans x=32..492 (460 px); round to nearest %.
+    int pct = ((x - 32) * 100 + 230) / 460;
+    return std::clamp(pct, 0, 100);
 }
 
 SettingsTab DashboardPanel::tabFor(DashboardButton b) {
@@ -224,6 +251,7 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::TalkToggle:
         case DashboardButton::VolumeDown:
         case DashboardButton::VolumeUp:
+        case DashboardButton::VolumeBar:
         case DashboardButton::OpenBrowserTab:
             return SettingsTab::Call;
         case DashboardButton::TabDisplayInput:
@@ -286,6 +314,9 @@ SettingsTab DashboardPanel::tabFor(DashboardButton b) {
         case DashboardButton::ChatOffsetRollDown:
         case DashboardButton::ChatOffsetRollUp:
         case DashboardButton::ResetChatPlacement:
+        case DashboardButton::ChatMaxVisible3:
+        case DashboardButton::ChatMaxVisible5:
+        case DashboardButton::ChatMaxVisible8:
             return SettingsTab::ChatLog;
         case DashboardButton::TabBrowser:
         case DashboardButton::RelaunchBrowser:
@@ -330,6 +361,7 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
         case DashboardButton::TalkToggle: return talkToggleRect();
         case DashboardButton::VolumeDown: return volumeDownRect();
         case DashboardButton::VolumeUp: return volumeUpRect();
+        case DashboardButton::VolumeBar: return volumeBarHitRect();
         case DashboardButton::OpenBrowserTab:
             return openBrowserTabRect();
         case DashboardButton::FollowLeft: return followLeftRect();
@@ -438,6 +470,12 @@ Panel::Rect DashboardPanel::rectFor(DashboardButton b) {
             return chatOffsetUpRect(5);
         case DashboardButton::ResetChatPlacement:
             return chatResetRect();
+        case DashboardButton::ChatMaxVisible3:
+            return chatMax3Rect();
+        case DashboardButton::ChatMaxVisible5:
+            return chatMax5Rect();
+        case DashboardButton::ChatMaxVisible8:
+            return chatMax8Rect();
         case DashboardButton::None: break;
     }
     return {0, 0, 0, 0};
@@ -457,6 +495,7 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
         DashboardButton::BrowserChrome,      DashboardButton::BrowserEdge,
         DashboardButton::TalkHold,           DashboardButton::TalkToggle,
         DashboardButton::VolumeDown,         DashboardButton::VolumeUp,
+        DashboardButton::VolumeBar,
         DashboardButton::OpenBrowserTab,
         DashboardButton::FollowLeft,         DashboardButton::FollowRight,
         DashboardButton::FollowHmd,
@@ -515,6 +554,9 @@ DashboardButton DashboardPanel::hitTest(int x, int y,
         DashboardButton::ChatOffsetRollDown,
         DashboardButton::ChatOffsetRollUp,
         DashboardButton::ResetChatPlacement,
+        DashboardButton::ChatMaxVisible3,
+        DashboardButton::ChatMaxVisible5,
+        DashboardButton::ChatMaxVisible8,
     };
     for (DashboardButton b : all) {
         bool isTabButton = b >= DashboardButton::TabCall &&
@@ -767,11 +809,18 @@ bool DashboardPanel::render(const DashboardView& v) {
             char buf[16];
             std::snprintf(buf, sizeof(buf), "%d%%", vol);
             valueBox({108, 560, 308, 52}, buf);
+            bool barHover = v.hover == DashboardButton::VolumeBar;
             c.roundedRect(32, 624, 460, 12, 6,
-                          Color{23, 32, 48, 255});
+                          barHover ? Color{35, 48, 70, 255}
+                                   : Color{23, 32, 48, 255});
             if (vol > 0)
                 c.roundedRect(32, 624, 460 * vol / 100, 12, 6,
                               kAccent);
+            // b3: knob showing the bar can be grabbed.
+            int knobX = std::clamp(32 + 460 * vol / 100, 42, 482);
+            c.circle(knobX, 630, barHover ? 13 : 11, kAccent);
+            c.circle(knobX, 630, barHover ? 6 : 5,
+                     Color{13, 36, 48, 255});
         }
 
         int y = infoBox(524, 164, 468, 168, ui.infoConnection);
@@ -1069,19 +1118,32 @@ bool DashboardPanel::render(const DashboardView& v) {
                v.chatLogExpandButton ? ui.chatExpandButtonOn
                                      : ui.chatExpandButtonOff,
                v.chatLogExpandButton, kButton, 2);
-        line(32, 692,
+        // b3: max entries shown at once (3 / 5 / 8); the
+        // preview on the right shows that many test bubbles.
+        sectionLabel(32, 688, ui.chatMaxVisible);
+        button(DashboardButton::ChatMaxVisible3,
+               ja ? "3件" : "3", v.chatLogMaxVisible == 3,
+               kButton, 2);
+        button(DashboardButton::ChatMaxVisible5,
+               ja ? "5件" : "5", v.chatLogMaxVisible == 5,
+               kButton, 2);
+        button(DashboardButton::ChatMaxVisible8,
+               ja ? "8件" : "8", v.chatLogMaxVisible == 8,
+               kButton, 2);
+        line(32, 768,
              ja ? "プレビューはテスト文章です"
                 : "PREVIEW USES TEST TEXT",
              kMutedText);
         if (!v.chatDiag.empty())
-            line(32, 720, truncChars(v.chatDiag, 29), kMutedText);
-        line(32, 748,
-             ja ? "全文表示はコントローラーのボタンでも可能"
-                : "EXPAND: CONTROLLER BUTTON TOO",
-             kMutedText);
+            line(32, 796, truncChars(v.chatDiag, 29), kMutedText);
 
-        int y = infoBox(524, 164, 468, 300, ui.chatPreview);
-        drawChatLogPreview(c, v, 548, y, 420, 164 + 300 - y - 16);
+        // b3: docked leaves the right column below empty,
+        // so the preview grows taller there (8 entries stay
+        // readable); separated keeps room for position rows.
+        int previewH = v.chatLogDocked ? 640 : 300;
+        int y = infoBox(524, 164, 468, previewH, ui.chatPreview);
+        drawChatLogPreview(c, v, 548, y, 420,
+                           164 + previewH - y - 16);
         if (!v.chatLogDocked) {
             sectionLabel(524, 484, ui.sectionChatPosition);
             const char* labels[6] = {ui.offsetX, ui.offsetY,

@@ -79,6 +79,7 @@ enum class DashboardButton {
     // b2: call-audio volume -/+ (Call tab, 0-100%, step 5).
     VolumeDown,
     VolumeUp,
+    VolumeBar,  // b3: drag/click the bar itself (Call tab)
     // a25: chat-log popup settings (Chat Log tab since a47).
     ToggleChatLog,       // show/hide popups
     ChatLogSecondsDown,  // shorter display time (presets)
@@ -152,7 +153,11 @@ enum class DashboardButton {
     ChatOffsetYawUp,
     ChatOffsetRollDown,
     ChatOffsetRollUp,
-    ResetChatPlacement
+    ResetChatPlacement,
+    // b3: chat-log max visible entries (Chat Log tab).
+    ChatMaxVisible3,
+    ChatMaxVisible5,
+    ChatMaxVisible8
 };
 
 // Live view of whether controller-button input reaches the app.
@@ -256,6 +261,7 @@ struct DashboardView {
     bool chatLogEnabled = true;
     int chatLogSeconds = 8;
     bool chatLogKeepExpanded = true;  // a26
+    int chatLogMaxVisible = 3;  // b3: 3|5|8
     ChatLogFontSize chatLogFontSize = ChatLogFontSize::Small;  // a43
     ChatLogPopupSize chatLogPopupSize = ChatLogPopupSize::Medium;  // a44
     // a48: chat-log placement + separated offset.
@@ -281,6 +287,17 @@ struct DashboardView {
     // Config file path for the Other tab (display + reveal).
     std::string configPath;
 };
+
+// b1/b3: whether the real chat log shows the settings
+// preview test bubbles because the Chat Log tab is up.
+// The SteamVR dashboard showing always counts. The
+// desktop settings window counts only when it was the
+// surface last operated: it is often just visible on the
+// monitor during VR use, and closing the dashboard must
+// return the log to normal then (b3). Pure for tests.
+bool chatTabPreviewShown(SettingsTab tab, bool dashboardVisible,
+                         bool desktopWindowVisible,
+                         bool lastSurfaceDesktop);
 
 class DashboardPanel {
 public:
@@ -340,6 +357,12 @@ public:
     // rect (scaled to the window); in VR a placeholder with
     // guidance is drawn there instead.
     static Panel::Rect browserRect();
+    // b3: volume bar hit rect (taller than the drawn track
+    // so a laser can grab it) and the raw 0-100 percent a
+    // dashboard x maps to on it (clamped at both ends).
+    // Snapping to the 5% step happens in the shell.
+    static Panel::Rect volumeBarRect();
+    static int volumePercentForX(int x);
 
     // Renders the dashboard tab thumbnail into a caller-provided
     // kThumbSize*kThumbSize RGBA buffer: the connected Muse's

@@ -45,6 +45,13 @@ public:
     // It is re-fetched once the name is known; until then it
     // must not be persisted to the avatar cache.
     virtual bool museAvatarProvisional() const { return false; }
+    // b3: the fetched avatar is suspected to be the page's
+    // default picture (see avatar.hpp). It is shown, but
+    // re-fetched periodically and not persisted to the
+    // cache; a differing cached avatar wins on screen.
+    virtual bool museAvatarSuspectDefault() const {
+        return false;
+    }
     // b2: live animated avatar frame from the call screen,
     // for the chat-log overlay's left column ONLY (panel /
     // settings / dashboard icons stay on the still avatar).

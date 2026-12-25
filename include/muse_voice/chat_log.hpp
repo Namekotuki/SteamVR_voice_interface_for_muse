@@ -100,6 +100,13 @@ float chatLogPopupWidthMeters(float panelWidthMeters,
 // constant across popup sizes.
 int chatPopupTextureWidth(ChatLogPopupSize size);
 int chatPopupTextureHeight(ChatLogPopupSize size);
+// b3: texture height for a max-visible choice (3|5|8).
+// More entries need a taller strip or the oldest bubbles
+// fall off the top before the count is reached; the width
+// (and therefore glyph physical size) is unchanged, the
+// overlay simply grows taller. 3 keeps the historical
+// height exactly.
+int chatPopupTextureHeight(ChatLogPopupSize size, int maxVisible);
 
 struct ChatPopupEntry {
     std::string role;  // "user" | "muse" | ""
@@ -113,6 +120,8 @@ struct ChatPopupEntry {
 
 class ChatLogPopups {
 public:
+    // b3: default / historical maximum; the settings UI
+    // offers 3 / 5 / 8 (chat_log_max_visible).
     static constexpr size_t kMaxVisible = 3;
 
     void setEnabled(bool enabled) {
@@ -125,6 +134,14 @@ public:
         seconds_ = clampChatLogSeconds(seconds);
     }
     int seconds() const { return seconds_; }
+    // b3: maximum entries shown at once (3|5|8; other
+    // values snap to the nearest offered choice at or
+    // below, matching snapChatLogMaxVisible in config).
+    // Lowering it trims immediately, except pinned
+    // expanded entries, which keep the pre-b3 behaviour
+    // of staying up past the count.
+    void setMaxVisible(int count);
+    int maxVisible() const { return maxVisible_; }
     // a26: while an entry is expanded (full text shown), keep
     // it from expiring. Default on; switchable in the
     // settings UI / config (chat_log_keep_expanded).
@@ -179,6 +196,7 @@ public:
 private:
     bool enabled_ = true;
     int seconds_ = kChatLogSecondsDefault;
+    int maxVisible_ = (int)kMaxVisible;  // b3
     bool keepExpanded_ = true;  // a26
     bool baselinePending_ = true;
     std::vector<ChatMessage> lastSnapshot_;
@@ -206,6 +224,7 @@ struct ChatPopupView {
     int hoverEntry = -1;       // a26: entry whose arrow is aimed at
     ChatLogFontSize fontSize = ChatLogFontSize::Small;  // a43
     ChatLogPopupSize popupSize = ChatLogPopupSize::Medium;  // a44
+    int maxVisible = 3;  // b3: strip height follows this
     // a48: separated chat log. showGrabBar draws the drag
     // bar under the bubbles (separated + hand following);
     // showAvatar draws the Muse avatar at the left of the
@@ -218,6 +237,13 @@ struct ChatPopupView {
     bool grabbing = false;
     bool showAvatar = false;
     AvatarImagePtr avatar;
+    // b3: while a call is live, the avatar beside the log
+    // is the call screen's large animated figure, drawn as
+    // a tall rectangle (nearly full body) instead of the
+    // round medallion. The column widens and the bubbles
+    // narrow accordingly; only this overlay does this --
+    // panel / settings / dashboard icons stay still.
+    bool avatarLive = false;
 };
 
 // a26: bubble layout shared by rendering, arrow hit-testing
@@ -260,8 +286,13 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
 // fold / full-text arrow is visible in the preview. `now`
 // is the caller's clock; entries are stamped a few seconds
 // in the past so they are fully faded in and do not slide.
+// b3: `count` (the max-visible choice, 3|5|8) preview
+// entries, so the preview shows exactly how many bubbles
+// the setting keeps: short alternating test turns with
+// the long folding Muse reply last.
 std::vector<ChatPopupEntry> chatLogPreviewEntries(Language language,
-                                                  double now);
+                                                  double now,
+                                                  int count = 3);
 // How long the adjustment preview stays up after the last
 // adjustment input (it also stays for the whole grab drag).
 constexpr double kChatPositionPreviewSeconds = 6.0;

@@ -39,6 +39,13 @@ struct Config {
     // switchable from the settings UI; saved back automatically.
     bool chatLogEnabled = true;
     int chatLogSeconds = kChatLogSecondsDefault;
+    // b3: maximum chat-log entries shown at once
+    // (chat_log_max_visible = 3|5|8, default 3 = pre-b3).
+    // Also switchable from the settings UI (Chat Log tab,
+    // with a live preview); saved back automatically. An
+    // expanded entry kept by chatLogKeepExpanded may still
+    // exceed this temporarily, as before.
+    int chatLogMaxVisible = 3;
     // a26: an expanded (full-text) log entry does not expire
     // while this is on (chat_log_keep_expanded, default true).
     bool chatLogKeepExpanded = true;
@@ -136,6 +143,12 @@ constexpr int kCallVolumeMin = 0;
 constexpr int kCallVolumeMax = 100;
 constexpr int kCallVolumeStep = 5;
 int clampCallVolumePercent(int percent);
+
+// b3: snap a chat-log max-visible value to the offered
+// 3 / 5 / 8 choices (anything below 5 -> 3, 5..7 -> 5,
+// 8 or more -> 8), so hand-edited config values land on
+// a supported choice instead of an arbitrary count.
+int snapChatLogMaxVisible(int count);
 
 // Loads a simple key=value config file. Missing file => defaults.
 // Returns false only on a malformed hotkey value (message in `error`).

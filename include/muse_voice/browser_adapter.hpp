@@ -230,6 +230,10 @@ struct BrowserStatus {
     AvatarImagePtr liveAvatar;
     std::string liveAvatarSource;  // "live-video" etc.
     bool avatarProvisional = false;  // b1: fetched pre-name
+    // b3: suspected default picture + short reason
+    // ("default-hint" / "flat-generic" / "same-as-early").
+    bool avatarSuspectDefault = false;
+    std::string avatarSuspectReason;
     std::string avatarSource;  // "selector"|"img"|"talk-button"|...
     std::string avatarDiag;    // "AVATAR: OK (IMG)" etc.
     std::string error;         // last error, empty when healthy
@@ -447,6 +451,16 @@ int avatarRetryDelaySeconds(int attempts);
 // screen, name not known yet (may be a default avatar);
 // "named" = after the name was detected on the chat page.
 const char* avatarStageLabel(bool nameKnown);
+// b3: periodic avatar verification. Even a named-stage
+// fetch is re-checked (the page can swap the default
+// picture for the real one without the candidate URL
+// changing, which is how b2 stayed on the default):
+// suspect fetches verify soon, accepted ones rarely.
+// Pure for tests.
+int avatarVerifyDelaySeconds(bool suspectDefault);
+bool avatarVerifyDue(bool nameKnown, bool haveAvatar,
+                     bool suspectDefault,
+                     int secondsSinceFetch);
 // Effective state-probe interval (seconds), clamped to sane ranges.
 // Login wait never polls faster than 5s, whatever the config says:
 // the whole point is to leave the sign-in form alone.
@@ -526,6 +540,9 @@ public:
     }
     bool museAvatarProvisional() const override {
         return status().avatarProvisional;
+    }
+    bool museAvatarSuspectDefault() const override {
+        return status().avatarSuspectDefault;
     }
     bool museThinking() const override {
         return status().thinking;

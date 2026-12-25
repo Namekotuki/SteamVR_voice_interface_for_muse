@@ -182,6 +182,7 @@ struct UiStrings {
     const char* sectionChatPosition;
     const char* chatResetPos;
     const char* volumeLabel;  // b2 Call tab volume
+    const char* chatMaxVisible;  // b3 Chat Log tab
 };
 
 const UiStrings& uiStrings(Language lang);

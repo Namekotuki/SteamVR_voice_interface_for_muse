@@ -24,13 +24,17 @@ public:
     using ViewProvider = std::function<DashboardView()>;
     using ButtonHandler = std::function<void(DashboardButton)>;
     using QuitHandler = std::function<void()>;
+    // b3: volume bar drag: raw percent + commit on release.
+    using VolumeHandler =
+        std::function<void(int percent, bool commit)>;
 
     // a47: onQuit is the tray menu's Exit item -- with the
     // debug console gone, the tray is the desktop quit path
     // (SteamVR quit still works too).
     DesktopSettingsWindow(ViewProvider view, ButtonHandler onButton,
                           std::string version,
-                          QuitHandler onQuit = nullptr);
+                          QuitHandler onQuit = nullptr,
+                          VolumeHandler onVolume = nullptr);
     ~DesktopSettingsWindow();
     DesktopSettingsWindow(const DesktopSettingsWindow&) = delete;
     DesktopSettingsWindow& operator=(const DesktopSettingsWindow&) =

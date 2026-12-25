@@ -692,9 +692,20 @@ function avatarCandidateScan(){
       return ['','','selector-empty'];
     }catch(e){ return ['','','selector-error']; }
   }
-  var best='',bestScore=0,bestSrc='';
-  function consider(url,score,src){
-    if(url&&score>bestScore){ best=url;bestScore=score;bestSrc=src; }
+  var best='',bestScore=0,bestSrc='',bestDefault=0;
+  function consider(url,score,src,defHint){
+    if(url&&score>bestScore){
+      best=url;bestScore=score;bestSrc=src;
+      bestDefault=defHint?1:0;
+    }
+  }
+  // b3: default/placeholder picture hints (class/alt/URL
+  // words only, design-agnostic). A hinted candidate is
+  // penalised so a real avatar elsewhere wins, and the
+  // source is tagged +default-hint so the app keeps
+  // re-fetching instead of fixing/caching it.
+  function defaultHint(h){
+    return /(default|placeholder|generic|fallback|silhouette|anonymous|no[-_ ]?avatar|empty[-_ ]?avatar|unknown[-_ ]?user)/.test(h);
   }
   // a49 diagnostics: why candidates were rejected / scored
   // low, counts and shapes only -- never alt/class text or
@@ -743,7 +754,13 @@ function avatarCandidateScan(){
       var vh=window.innerHeight||0,vw=window.innerWidth||0;
       if(vh&&tr.top<vh*0.35){ tscore+=10; if(tsrc==='tagged-closeup') tsrc='tagged-closeup-top'; }
       if(vw&&tr.left>vw*0.55) tscore+=5;
-      consider(tu,tscore,tsrc);
+      var thints=((te.className||'')+' '+(te.id||'')+' '+
+        (te.getAttribute&&te.getAttribute('data-testid')||'')+
+        ' '+(te.getAttribute&&te.getAttribute('aria-label')||'')+
+        ' '+tu).toLowerCase();
+      var tdef=defaultHint(thints);
+      if(tdef){ tscore-=35; tsrc+='+default-hint'; }
+      consider(tu,tscore,tsrc,tdef);
     }
     tagDiag='tagged='+tagged.length+' ok='+tagOk+
       ' rej[hidden='+tagRej.hidden+' size='+tagRej.size+
@@ -782,6 +799,8 @@ function avatarCandidateScan(){
     if(hints.indexOf('emoji')>=0||hints.indexOf('sticker')>=0){
       score-=40; why.push('-emoji');
     }
+    var idef=defaultHint(hints);
+    if(idef){ score-=35; why.push('-default-hint'); }
     var ar=r.width/Math.max(1,r.height);
     if(ar>=0.75&&ar<=1.34){ score+=20; why.push('+square'); }
     else if(ar>=0.6&&ar<=1.67){ score+=8; why.push('+near-square'); }
@@ -836,9 +855,11 @@ function avatarCandidateScan(){
         ' cls='+((im.className||'').trim()?1:0)+
         ' score='+score+
         (why.length?' why='+why.join(','):' why=none'));
-    consider(src,score,src2);
+    consider(src,score,
+             idef?src2+'+default-hint':src2,idef);
   }
-  var diag=('imgs='+imgs.length+' best='+bestScore+' '+tagDiag+
+  var diag=('imgs='+imgs.length+' best='+bestScore+
+    ' defaultHint='+bestDefault+' '+tagDiag+
     ' skip[nosrc='+imgSkip.nosrc+' hidden='+imgSkip.hidden+
     ' small='+imgSkip.small+']'+
     (imgDiag.length?' img['+imgDiag.join('; ')+']':''))
@@ -1639,19 +1660,24 @@ std::string buildBrowserLiveAvatarJs(const BrowserConfig& cfg) {
     // animated image); capturing the element itself --
     // not its URL -- is what makes the frame move. Only
     // the chat-log overlay column uses this; panel and
-    // settings icons stay on the still avatar. Design-
-    // agnostic scoring like avatarCandidateScan: tagged
-    // avatar elements and drawable media, square-ish,
-    // reasonably sized, near the page centre (call UI),
-    // upper area as a weaker hint. A stream <video> that
-    // is tiny/hidden is the audio carrier (a39), not the
-    // avatar, and is skipped by the size gate.
+    // settings icons stay on the still avatar.
+    // b3: on device b2 captured the small ordinary avatar
+    // at the right of the page, not the call screen's
+    // large figure. Scoring is now size-dominant: the
+    // large tall call figure wins by area/height, a small
+    // right-side/header picture is heavily penalised, and
+    // if only that small picture exists capture fails so
+    // the still avatar shows instead of the wrong one.
+    // The frame is portrait 144x192 (nearly full body),
+    // drawn as a tall rectangle beside the log. A stream
+    // <video> that is tiny/hidden is the audio carrier
+    // (a39), skipped by the size gate.
     std::string js = "(function(){var SEL_AVATAR=" +
                      jsonEscape(cfg.avatarSelector) +
                      ";var DETECT=" +
                      (cfg.detectAvatar ? "true" : "false") + ";";
     js += R"JS(
-var SIZE=96;
+var WOUT=144,HOUT=192;
 function fail(e){ return JSON.stringify({ok:false,
   error:String(e&&e.message||e).slice(0,60)}); }
 try{
@@ -1677,50 +1703,63 @@ try{
     cands.push(d); d.__mvBase=base; d.__mvSrc=src;
   }
   if(SEL_AVATAR){
-    try{ add(document.querySelector(SEL_AVATAR),200,'live-selector'); }
+    try{ add(document.querySelector(SEL_AVATAR),300,'live-selector'); }
     catch(e){}
   }
   var tagged=document.querySelectorAll(
     '[class*="avatar" i],[class*="profile-pic" i],'+
     '[class*="profilepic" i],[data-testid*="avatar" i]');
   for(var i=0;i<tagged.length&&i<40;i++)
-    add(tagged[i],60,'live-tagged');
-  var media=document.querySelectorAll('video,canvas');
-  for(var j=0;j<media.length&&j<40;j++)
-    add(media[j],30,'live-media');
-  var best=null,bestScore=0,bestSrc='';
+    add(tagged[i],50,'live-tagged');
+  var media=document.querySelectorAll('video,canvas,img');
+  for(var j=0;j<media.length&&j<80;j++)
+    add(media[j],20,'live-media');
+  var best=null,bestScore=0,bestSrc='',bestRect=null;
   var vw=window.innerWidth||0,vh=window.innerHeight||0;
   for(var k=0;k<cands.length;k++){
     var el=cands[k];
     if(!el.getClientRects||!el.getClientRects().length) continue;
     var r=el.getBoundingClientRect();
-    if(r.width<40||r.height<40||r.width>720||r.height>720)
+    if(r.width<40||r.height<40||r.width>900||r.height>900)
       continue;
     var ns=natSize(el);
     if(!ns[0]||!ns[1]) continue;
     var score=el.__mvBase||0,src=el.__mvSrc||'live';
     var t=el.tagName||'';
     if(t==='VIDEO'||t==='CANVAS'){ score+=30; src+='-'+t.toLowerCase(); }
+    // Size dominates (b3): call figure >> side avatar.
+    score+=Math.min(90,Math.sqrt(r.width*r.height)/4);
+    if(r.height>=240) score+=45;
+    else if(r.height>=160) score+=25;
+    else if(r.height<120) score-=35;
     var ratio=r.width/Math.max(1,r.height);
-    if(ratio>=0.75&&ratio<=1.34) score+=20;
-    else if(ratio<0.6||ratio>1.67) score-=25;
-    if(r.width>=64&&r.width<=420) score+=15;
+    if(ratio>=0.45&&ratio<=1.05) score+=25;  // tall figure
+    else if(ratio>1.67) score-=30;
     if(vw&&vh){
-      var dx=(r.left+r.width/2)-vw/2,dy=(r.top+r.height/2)-vh/2;
+      var cx=r.left+r.width/2,cy=r.top+r.height/2;
+      var dx=cx-vw/2,dy=cy-vh/2;
       var dist=Math.sqrt(dx*dx+dy*dy)/Math.max(vw,vh);
       if(dist<0.25) score+=15;
       else if(dist<0.45) score+=5;
-      if(r.top<vh*0.35) score+=5;
+      // The ordinary avatar at the right / in the header
+      // is exactly what b2 wrongly captured.
+      if(cx>vw*0.68&&r.width<240) score-=95;
+      if(r.top<vh*0.18&&r.height<160) score-=45;
     }
-    if(score>bestScore){ bestScore=score; best=el; bestSrc=src; }
+    if(score>bestScore){
+      bestScore=score; best=el; bestRect=r;
+      bestSrc=src+(r.height>=160?'-large':'-small')+'-'+
+        Math.round(r.width)+'x'+Math.round(r.height);
+    }
   }
-  if(!best||bestScore<70) return fail('no-live-avatar');
+  if(!best||bestScore<90||
+     (bestSrc.indexOf('live-selector')<0&&bestRect.height<140))
+    return fail('no-large-live-avatar');
   var ns2=natSize(best),W=ns2[0],H=ns2[1];
   var rect=best.getBoundingClientRect();
   var sx=0,sy=0,sw=W,sh=H;
-  // Respect an object-fit:cover crop on img/video, like
-  // the still fetch (b2 close-up): the visible part is
-  // what the user sees moving.
+  // Respect an object-fit:cover crop on img/video: the
+  // visible part is what the user sees moving.
   try{
     var cs=window.getComputedStyle(best);
     if(cs&&cs.objectFit==='cover'&&rect.width>0&&rect.height>0){
@@ -1739,18 +1778,25 @@ try{
       sx=(W-sw)*frac(parts[0]); sy=(H-sh)*frac(parts[1]);
     }
   }catch(e){}
-  var side=Math.min(sw,sh);
+  // Crop to portrait 3:4 keeping nearly the full height
+  // (full body): trim sides first; only a very tall
+  // source loses a little at the bottom.
+  var want=WOUT/HOUT;
+  if(sw/sh>want){
+    var nw=sh*want; sx+=(sw-nw)/2; sw=nw;
+  }else if(sw/sh<want){
+    var nh=sw/want; sy+=(sh-nh)*0.15; sh=nh;
+  }
   var cv=document.createElement('canvas');
-  cv.width=SIZE; cv.height=SIZE;
+  cv.width=WOUT; cv.height=HOUT;
   var ctx=cv.getContext('2d');
-  ctx.drawImage(best,sx+(sw-side)/2,sy+(sh-side)/2,side,side,
-                0,0,SIZE,SIZE);
-  var data=ctx.getImageData(0,0,SIZE,SIZE).data;
+  ctx.drawImage(best,sx,sy,sw,sh,0,0,WOUT,HOUT);
+  var data=ctx.getImageData(0,0,WOUT,HOUT).data;
   var bin='';
   for(var m=0;m<data.length;m+=8192)
     bin+=String.fromCharCode.apply(null,
       data.subarray(m,Math.min(m+8192,data.length)));
-  return JSON.stringify({ok:true,w:SIZE,h:SIZE,rgba:btoa(bin),
+  return JSON.stringify({ok:true,w:WOUT,h:HOUT,rgba:btoa(bin),
     source:bestSrc});
 }catch(e){ return fail(e); }
 })()
@@ -1775,6 +1821,22 @@ bool avatarFetchDue(const std::string& wantedUrl,
 
 const char* avatarStageLabel(bool nameKnown) {
     return nameKnown ? "named" : "early";
+}
+
+int avatarVerifyDelaySeconds(bool suspectDefault) {
+    // b3: suspect pictures re-check within the minute (the
+    // real one may swap in any moment); accepted ones are
+    // re-verified rarely, as a safety net only. One 128px
+    // canvas read at either cadence cannot jank the page.
+    return suspectDefault ? 45 : 300;
+}
+
+bool avatarVerifyDue(bool nameKnown, bool haveAvatar,
+                     bool suspectDefault,
+                     int secondsSinceFetch) {
+    if (!nameKnown || !haveAvatar) return false;
+    return secondsSinceFetch >=
+           avatarVerifyDelaySeconds(suspectDefault);
 }
 
 int avatarRetryDelaySeconds(int attempts) {
@@ -2967,6 +3029,14 @@ void BrowserAdapter::workerMain() {
     // 2026-12-25). Once the name is known (chat page), rescan
     // and re-fetch even if the candidate URL is unchanged.
     bool avatarNameKnown = false;
+    // b3: default-avatar suspicion / verification (see
+    // avatar.hpp). Early fingerprint + repeated identical
+    // named verifies decide the same-as-early signal.
+    uint64_t avatarEarlyFingerprint = 0;
+    uint64_t avatarFingerprintSeen = 0;
+    int avatarSameVerifyCount = 0;
+    auto lastAvatarFetchOk = std::chrono::steady_clock::now() -
+                             std::chrono::seconds(3600);
 
     auto applyPageState = [&](const BrowserPageState& page,
                               const std::string& detail) {
@@ -3086,10 +3156,19 @@ void BrowserAdapter::workerMain() {
         // mark. Login wait never reaches here with a candidate.
         if (!page.loginLikely && cfg_.detectAvatar) {
             if (!page.avatarUrl.empty() &&
-                page.avatarUrl != avatarWantedUrl) {
+                (page.avatarUrl != avatarWantedUrl ||
+                 page.avatarSource != avatarWantedSource)) {
+                bool urlChanged =
+                    page.avatarUrl != avatarWantedUrl;
                 avatarWantedUrl = page.avatarUrl;
                 avatarWantedSource = page.avatarSource;
                 avatarAttempts = 0;
+                // b3: same URL but the default-hint came or
+                // went: re-fetch under the new verdict.
+                if (!urlChanged) {
+                    avatarFetchedUrl.clear();
+                    avatarTriedUrl.clear();
+                }
                 logPrintf("[muse-voice][adapter:browser] avatar "
                             "candidate via %s stage=%s (%s); "
                             "fetching\n",
@@ -3269,22 +3348,60 @@ void BrowserAdapter::workerMain() {
         std::string why;
         if (parseAvatarFetchResult(value, img, &why)) {
             avatarFetchedUrl = avatarWantedUrl;
+            lastAvatarFetchOk = std::chrono::steady_clock::now();
+            uint64_t fp = avatarFingerprint(img);
+            bool changed = fp != avatarFingerprintSeen;
+            if (changed) avatarSameVerifyCount = 0;
+            else ++avatarSameVerifyCount;
+            avatarFingerprintSeen = fp;
+            if (!avatarNameKnown)
+                avatarEarlyFingerprint = fp;
+            int colors = 0;
+            bool generic = avatarLooksGeneric(img, &colors);
+            bool hinted = avatarSourceSuspectDefault(
+                avatarWantedSource, "");
+            bool sameEarly =
+                avatarNameKnown && avatarEarlyFingerprint != 0 &&
+                fp == avatarEarlyFingerprint &&
+                avatarSameVerifyCount < 3;
             st.avatar = std::make_shared<const AvatarImage>(
                 std::move(img));
             st.avatarProvisional = !avatarNameKnown;
+            st.avatarSuspectDefault =
+                avatarNameKnown && (hinted || generic || sameEarly);
+            st.avatarSuspectReason =
+                !st.avatarSuspectDefault
+                    ? ""
+                    : hinted ? "default-hint"
+                             : generic ? "flat-generic"
+                                       : "same-as-early";
             st.avatarSource = avatarWantedSource;
-            st.avatarDiag = "AVATAR: OK (" + avatarWantedSource +
-                            ", " +
-                            avatarStageLabel(avatarNameKnown) +
-                            ")";
+            st.avatarDiag =
+                st.avatarSuspectDefault
+                    ? "AVATAR: SUSPECT-DEFAULT (" +
+                          st.avatarSuspectReason +
+                          ", re-fetching)"
+                    : "AVATAR: OK (" + avatarWantedSource +
+                          ", " +
+                          avatarStageLabel(avatarNameKnown) +
+                          ")";
             logPrintf("[muse-voice][adapter:browser] avatar "
-                        "fetched via %s stage=%s (%dx%d); icon "
-                        "updated%s\n",
+                        "fetched via %s stage=%s (%dx%d) "
+                        "fp=%08llx colors=%d %s%s%s\n",
                         avatarWantedSource.c_str(),
                         avatarStageLabel(avatarNameKnown),
                         st.avatar->width, st.avatar->height,
+                        (unsigned long long)(fp & 0xffffffffull),
+                        colors,
+                        changed ? "changed" : "same-as-before",
                         st.avatarProvisional
                             ? " (provisional, not cached)"
+                            : "",
+                        st.avatarSuspectDefault
+                            ? (" (suspect default: " +
+                               st.avatarSuspectReason +
+                               ", re-fetching, not cached)")
+                                  .c_str()
                             : "");
         } else {
             st.avatarDiag = "AVATAR: FETCH FAILED (" + why + ")";
@@ -3323,11 +3440,13 @@ void BrowserAdapter::workerMain() {
         if (parseAvatarFetchResult(value, img, &why)) {
             st.liveAvatar = std::make_shared<const AvatarImage>(
                 std::move(img));
+            st.liveAvatarSource = avatarFetchSource(value);
             if (!liveAvatarOk)
                 logPrintf("[muse-voice][adapter:browser] live "
-                          "avatar capturing (%dx%d)\n",
+                          "avatar capturing (%dx%d) via %s\n",
                           st.liveAvatar->width,
-                          st.liveAvatar->height);
+                          st.liveAvatar->height,
+                          st.liveAvatarSource.c_str());
             liveAvatarOk = true;
         } else {
             if (liveAvatarOk)
@@ -3766,6 +3885,29 @@ void BrowserAdapter::workerMain() {
             runAction(avatarRescanPending ? "state-rescan"
                                           : "state");
             avatarRescanPending = false;
+        }
+
+        // b3: periodic avatar verification (suspect
+        // default pictures soon, accepted ones rarely):
+        // rescan + re-fetch even if the URL never changes.
+        if (cdp.ws.isOpen() && !st.loginLikely &&
+            cfg_.detectAvatar &&
+            avatarVerifyDue(
+                avatarNameKnown, st.avatar != nullptr,
+                st.avatarSuspectDefault,
+                (int)std::chrono::duration_cast<
+                    std::chrono::seconds>(now - lastAvatarFetchOk)
+                    .count())) {
+            avatarFetchedUrl.clear();
+            avatarTriedUrl.clear();
+            avatarAttempts = 0;
+            avatarRescanPending = true;
+            lastAvatarFetchOk = now;  // one verify per delay
+            if (st.avatarSuspectDefault)
+                logPrintf("[muse-voice][adapter:browser] "
+                            "avatar verify re-fetch (suspect "
+                            "default: %s)\n",
+                            st.avatarSuspectReason.c_str());
         }
 
         // a24: avatar fetch, once a candidate is known and the

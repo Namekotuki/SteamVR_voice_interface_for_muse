@@ -64,8 +64,18 @@ int chatPopupTextureWidth(ChatLogPopupSize size) {
                             chatLogPopupScale(size));
 }
 int chatPopupTextureHeight(ChatLogPopupSize size) {
-    return (int)std::lround(ChatPopupPanel::kHeight *
-                            chatLogPopupScale(size));
+    return chatPopupTextureHeight(size, 3);
+}
+int chatPopupTextureHeight(ChatLogPopupSize size, int maxVisible) {
+    // b3: base heights per max-visible choice. 5 / 8 get a
+    // taller strip so that many ordinary bubbles actually
+    // fit; expanded / large-font bubbles can still push
+    // the oldest off the top (layout drops them), which is
+    // the pre-existing behaviour at every count.
+    int base = ChatPopupPanel::kHeight;       // 3: 768
+    if (maxVisible >= 8) base = 1408;
+    else if (maxVisible >= 5) base = 1024;
+    return (int)std::lround(base * chatLogPopupScale(size));
 }
 
 ChatFontMetrics chatFontMetrics(ChatLogFontSize size) {
@@ -251,6 +261,20 @@ bool sameStreamingMessage(const ChatMessage& a, const ChatMessage& b) {
 }
 
 
+void ChatLogPopups::setMaxVisible(int count) {
+    // b3: snap like the config loader (3|5|8).
+    maxVisible_ = count >= 8 ? 8 : count >= 5 ? 5 : 3;
+    // Trim right away when lowered, pinned expanded
+    // entries excepted (same rule as update()).
+    while (entries_.size() > (size_t)maxVisible_) {
+        auto it = std::find_if(
+            entries_.begin(), entries_.end(),
+            [&](const ChatPopupEntry& e) { return !isPinned(e); });
+        if (it == entries_.end()) break;
+        entries_.erase(it);
+    }
+}
+
 bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
                            double now) {
     std::vector<ChatMessage> snap = normalizeAll(messages);
@@ -307,12 +331,13 @@ bool ChatLogPopups::update(const std::vector<ChatMessage>& messages,
             entries_.push_back({snap[i].role, snap[i].text, now, now});
             changed = true;
         }
-        // Oldest fall off past kMaxVisible, except a pinned
+        // Oldest fall off past maxVisible_ (b3: 3|5|8),
+        // except a pinned
         // (expanded + keep-expanded) entry the user is still
         // reading: it stays until collapsed, even if that
         // briefly exceeds the visible count (layout then
         // drops whatever no longer fits at the top).
-        while (entries_.size() > kMaxVisible) {
+        while (entries_.size() > (size_t)maxVisible_) {
             auto it = std::find_if(
                 entries_.begin(), entries_.end(),
                 [&](const ChatPopupEntry& e) { return !isPinned(e); });
@@ -552,9 +577,14 @@ constexpr int kBottomPad = 10;  // below text (no arrow)
 // a48: separated log extras. Avatar column at the left of
 // the bubbles; grab bar reserved under them.
 constexpr int kAvatarColW = 112;
+// b3: live call-screen avatar column (tall rectangle).
+constexpr int kLiveAvatarColW = 184;
+int avatarColW(const ChatPopupView& v) {
+    return v.avatarLive ? kLiveAvatarColW : kAvatarColW;
+}
 constexpr int kGrabBarReserveH = 44;  // 34 bar + 10 gap
 int bubbleLeft(const ChatPopupView& v) {
-    return kMargin + (v.showAvatar ? kAvatarColW : 0);
+    return kMargin + (v.showAvatar ? avatarColW(v) : 0);
 }
 
 }  // namespace
@@ -568,7 +598,7 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
     // 4+ exist only in the expanded form.
     const ChatFontMetrics fm = chatFontMetrics(v.fontSize);
     const int texW = chatPopupTextureWidth(v.popupSize);
-    const int texH = chatPopupTextureHeight(v.popupSize);
+    const int texH = chatPopupTextureHeight(v.popupSize, v.maxVisible);
     const int bubbleW = texW - bubbleLeft(v) - kMargin;
     const int textW = bubbleW - 40;
     // a43: at Medium/Large an expanded bubble holds fewer
@@ -627,36 +657,48 @@ std::vector<ChatBubbleLayout> chatPopupLayout(
 }
 
 std::vector<ChatPopupEntry> chatLogPreviewEntries(Language language,
-                                                  double now) {
+                                                  double now,
+                                                  int count) {
     // a47 test sentences, a49 shared: settings preview and
     // the in-VR position-adjustment preview must show the
     // exact same bubbles, so the text lives in one place.
-    if (language == Language::Japanese) {
-        return {
-            {"user", "これはプレビュー用のテスト発言です。",
-             now - 10.0, now - 10.0},
-            {"muse",
-             "プレビュー表示を確認するための、少し長めの"
-             "テスト返答です。文字サイズや吹き出しの"
-             "大きさに加えて、三行を超えた文章が折り"
-             "たたまれて、下側の矢印で全文表示に切り"
-             "替わる様子も確認できます。全文表示中は"
-             "このように最後まで読めます。",
-             now - 5.0, now - 5.0},
-        };
+    // b3: `count` entries (the max-visible choice), so the
+    // preview proves how many bubbles the setting keeps:
+    // short alternating test turns, the long folding Muse
+    // reply last. Stamps step back so every bubble is
+    // fully faded in.
+    count = count >= 8 ? 8 : count >= 5 ? 5 : 3;
+    bool ja = language == Language::Japanese;
+    const char* userShort = ja
+        ? "これはプレビュー用のテスト発言です。"
+        : "This is a test message for the preview.";
+    const char* museShort = ja
+        ? "テスト返答です。表示を確認しています。"
+        : "Test reply. Checking how this looks.";
+    const char* museLong = ja
+        ? "プレビュー表示を確認するための、少し長めの"
+          "テスト返答です。文字サイズや吹き出しの"
+          "大きさに加えて、三行を超えた文章が折り"
+          "たたまれて、下側の矢印で全文表示に切り"
+          "替わる様子も確認できます。全文表示中は"
+          "このように最後まで読めます。"
+        : "This is a somewhat longer test reply for "
+          "checking the preview. Besides the text size "
+          "and the bubble size, you can see how text "
+          "past three lines folds away and how the "
+          "arrow underneath switches it to full text, "
+          "so the whole message can be read like this.";
+    std::vector<ChatPopupEntry> out;
+    for (int i = 0; i < count; ++i) {
+        double t = now - 5.0 - (count - 1 - i) * 5.0;
+        if (i == count - 1)
+            out.push_back({"muse", museLong, t, t});
+        else if (i % 2 == 0)
+            out.push_back({"user", userShort, t, t});
+        else
+            out.push_back({"muse", museShort, t, t});
     }
-    return {
-        {"user", "This is a test message for the preview.",
-         now - 10.0, now - 10.0},
-        {"muse",
-         "This is a somewhat longer test reply for "
-         "checking the preview. Besides the text size "
-         "and the bubble size, you can see how text "
-         "past three lines folds away and how the "
-         "arrow underneath switches it to full text, "
-         "so the whole message can be read like this.",
-         now - 5.0, now - 5.0},
-    };
+    return out;
 }
 
 int ChatPopupPanel::hitTestArrow(const ChatPopupView& view, int x,
@@ -669,7 +711,8 @@ int ChatPopupPanel::hitTestArrow(const ChatPopupView& view, int x,
 Panel::Rect ChatPopupPanel::grabBarRect(const ChatPopupView& view) {
     if (!view.showGrabBar) return {0, 0, 0, 0};
     int texW = chatPopupTextureWidth(view.popupSize);
-    int texH = chatPopupTextureHeight(view.popupSize);
+    int texH = chatPopupTextureHeight(view.popupSize,
+                                      view.maxVisible);
     int left = bubbleLeft(view);
     return {left, texH - 42, texW - left - kMargin, 34};
 }
@@ -711,7 +754,7 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
     // a45: texture size follows the popup-size setting, so
     // glyphs keep their physical size (see chat_log.hpp).
     int w = chatPopupTextureWidth(v.popupSize);
-    int h = chatPopupTextureHeight(v.popupSize);
+    int h = chatPopupTextureHeight(v.popupSize, v.maxVisible);
     if (w != width_ || h != height_) {
         width_ = w;
         height_ = h;
@@ -744,7 +787,9 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
            std::to_string((int)v.popupSize) + "/" +
            std::to_string((int)v.language) + "/" +
            (v.showGrabBar ? "G" : "-") +
-           (v.showAvatar ? "A" : "-") + ";";
+           (v.showAvatar ? "A" : "-") +
+           (v.avatarLive ? "L" : "-") + "/" +
+           std::to_string(v.maxVisible) + ";";
     for (const ChatPopupEntry& e : v.entries) {
         key += e.role;
         key += e.expanded ? 'E' : 'C';
@@ -984,13 +1029,29 @@ bool ChatPopupPanel::render(const ChatPopupView& v) {
     // position-adjustment / settings-tab preview carries
     // entries, so placement can still be judged there).
     if (v.showAvatar && !layouts.empty()) {
-        int cy = height_ - 96 - (v.showGrabBar ? kGrabBarReserveH : 0);
-        {
-            const ChatBubbleLayout& newest = layouts.back();
-            cy = newest.y + newest.h / 2;
+        if (v.avatarLive) {
+            // b3: call-screen figure as a tall rectangle,
+            // bottom-aligned with the newest bubble (the
+            // figure stands beside the log). Height is
+            // capped so it never leaves the strip.
+            int aw = kLiveAvatarColW - 16;
+            int ah = aw * 4 / 3;
+            int bottom = height_ - 8 -
+                         (v.showGrabBar ? kGrabBarReserveH : 0);
+            ah = std::min(ah, bottom - 8);
+            drawAvatarRect(c, kMargin + 8, bottom - ah, aw, ah,
+                           v.avatar);
+        } else {
+            int cy = height_ - 96 -
+                     (v.showGrabBar ? kGrabBarReserveH : 0);
+            {
+                const ChatBubbleLayout& newest = layouts.back();
+                cy = newest.y + newest.h / 2;
+            }
+            cy = std::clamp(cy, 64, height_ - 64);
+            drawMuseIcon(c, kMargin + kAvatarColW / 2, cy, 48,
+                         v.avatar);
         }
-        cy = std::clamp(cy, 64, height_ - 64);
-        drawMuseIcon(c, kMargin + kAvatarColW / 2, cy, 48, v.avatar);
     }
     // a48: separated-log grab bar (hand following only).
     if (v.showGrabBar) {

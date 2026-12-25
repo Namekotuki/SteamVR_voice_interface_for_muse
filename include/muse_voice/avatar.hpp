@@ -61,6 +61,35 @@ bool saveAvatarCache(const std::string& path,
                      const AvatarImage& img);
 AvatarImagePtr loadAvatarCache(const std::string& path);
 
+// b3: default-avatar suspicion. On device the fetched
+// avatar reverted to the page's default picture and then
+// stayed fixed (candidate URL unchanged, cache written).
+// No specific design is assumed; three design-agnostic
+// signals mark a fetch as suspect, and suspect fetches
+// are re-fetched periodically instead of being fixed /
+// cached (see the adapters):
+//   1. the probe saw default/placeholder-style hints in
+//      the element's class/alt/URL (source carries
+//      "+default-hint");
+//   2. the pixels look like a flat generic placeholder
+//      (very few colours, one dominant flat fill);
+//   3. named-stage pixels are identical to the pre-name
+//      first-screen fetch (the page may not have swapped
+//      in the real avatar yet) -- accepted after repeated
+//      identical verifies.
+// A real but very flat avatar can trip (2): it is still
+// shown, just re-verified and not cached. That is the
+// safe direction; the opposite error fixed the wrong
+// picture on screen.
+uint64_t avatarFingerprint(const AvatarImage& img);
+bool avatarLooksGeneric(const AvatarImage& img,
+                        int* distinctColorsOut = nullptr);
+bool avatarSourceSuspectDefault(const std::string& source,
+                                const std::string& diag);
+// "source" field of a fetch/live JSON result ("" if none),
+// for transition logging.
+std::string avatarFetchSource(const std::string& json);
+
 // Abstract placeholder used ONLY by --preview-avatar so the
 // circular avatar rendering can be checked headlessly. It is a
 // plain gradient with soft circles -- deliberately not any

@@ -261,6 +261,9 @@ public:
     bool museAvatarProvisional() const override {
         return status().avatarProvisional;
     }
+    bool museAvatarSuspectDefault() const override {
+        return status().avatarSuspectDefault;
+    }
     bool museThinking() const override {
         return status().thinking;
     }
