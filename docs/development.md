@@ -20,9 +20,10 @@ User documentation is in [README.md](../README.md) /
   below).
 - `VERSION` — single source of the version label
   (beta: `b` + number). Bump it for each release.
-- `CHANGELOG.md`, `release-notes-<version>.md` — history
-  and per-release notes. Release notes contain changes
-  only; install/uninstall instructions live in the README.
+- `CHANGELOG.md`, `docs/release-notes/release-notes-<version>.md`
+  — history and per-release notes. Release notes contain
+  changes only; install/uninstall instructions live in
+  the README.
 
 ## Input actions
 
@@ -109,7 +110,8 @@ and auto-start; SteamVR must be running).
 ## Release process
 
 1. Bump `VERSION`, update `CHANGELOG.md`, write
-   `release-notes-<version>.md` (changes only). Release
+   `docs/release-notes/release-notes-<version>.md`
+    (changes only). Release
    notes are bilingual: Japanese first, then a `---`
    separator, then a faithful English translation headed
    `# <version> (English)` (headings such as Changes /
