@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -381,7 +382,7 @@ std::string sha256Hex(const uint8_t* data, size_t size) {
 }
 
 bool sha256FileHex(const std::string& path, std::string& hexOut) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(fsPathUtf8(path), std::ios::binary);
     if (!in) return false;
     Sha256 s;
     std::array<char, 65536> buf;
@@ -886,7 +887,7 @@ bool isSafeZipEntryPath(const std::string& path) {
 bool extractZipToStaging(const std::string& zipPath,
                          const std::string& destDir, std::string& rootDir,
                          std::string& error) {
-    std::ifstream in(zipPath, std::ios::binary | std::ios::ate);
+    std::ifstream in(fsPathUtf8(zipPath), std::ios::binary | std::ios::ate);
     if (!in) {
         error = "cannot open zip: " + zipPath;
         return false;
@@ -972,7 +973,7 @@ bool extractZipToStaging(const std::string& zipPath,
     }
 
     std::error_code ec;
-    fs::create_directories(destDir, ec);
+    fs::create_directories(fsPathUtf8(destDir), ec);
     std::set<std::string> topLevels;
     for (const Entry& e : list) {
         size_t slash = e.name.find('/');
@@ -980,7 +981,7 @@ bool extractZipToStaging(const std::string& zipPath,
                              ? e.name
                              : e.name.substr(0, slash));
         bool isDir = endsWith(e.name, "/");
-        fs::path dest = fs::path(destDir) / e.name;
+        fs::path dest = fsPathUtf8(destDir) / e.name;
         if (isDir) {
             fs::create_directories(dest, ec);
             continue;
@@ -1018,12 +1019,12 @@ bool extractZipToStaging(const std::string& zipPath,
         fs::create_directories(dest.parent_path(), ec);
         std::ofstream out(dest, std::ios::binary | std::ios::trunc);
         if (!out) {
-            error = "cannot write: " + dest.string();
+            error = "cannot write: " + dest.u8string();
             return false;
         }
         out.write((const char*)raw.data(), (std::streamsize)raw.size());
         if (!out.good()) {
-            error = "write failed: " + dest.string();
+            error = "write failed: " + dest.u8string();
             return false;
         }
         // Preserve the unix executable bit when present.
@@ -1039,8 +1040,8 @@ bool extractZipToStaging(const std::string& zipPath,
     // (steamvr-voice-interface-for-muse-aNN/ since a18).
     rootDir = destDir;
     if (topLevels.size() == 1) {
-        fs::path only = fs::path(destDir) / *topLevels.begin();
-        if (fs::is_directory(only, ec)) rootDir = only.string();
+        fs::path only = fsPathUtf8(destDir) / *topLevels.begin();
+        if (fs::is_directory(only, ec)) rootDir = only.u8string();
     }
     return true;
 }
@@ -1051,7 +1052,7 @@ namespace {
 // path uses.
 bool readPackageFile(const std::string& path,
                      std::vector<uint8_t>& data, std::string& error) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    std::ifstream in(fsPathUtf8(path), std::ios::binary | std::ios::ate);
     if (!in) {
         error = "cannot open package: " + path;
         return false;
@@ -1244,8 +1245,20 @@ bool extractTarGzToStaging(const std::string& tarGzPath,
         }
         const char type = (char)h[156];
         const size_t dataPos = pos + 512;
+        // Reject before rounding up: a base-256 size near
+        // UINT64_MAX would overflow (size + 511) and wrap the
+        // padded length back into range. The entry body must
+        // fit in the bytes actually present (tar itself is
+        // capped at 1 GiB by gunzipData), which also bounds
+        // the metadata-body allocation below.
+        const uint64_t remaining =
+            (uint64_t)(tar.size() - dataPos);
+        if (size > remaining) {
+            error = "tar entry out of range";
+            return false;
+        }
         const uint64_t padded = (size + 511) / 512 * 512;
-        if (dataPos + padded > tar.size()) {
+        if (padded > remaining) {
             error = "tar entry out of range";
             return false;
         }
@@ -1311,12 +1324,14 @@ bool extractTarGzToStaging(const std::string& tarGzPath,
         e.dataPos = dataPos;
         e.size = e.isDir ? 0 : size;
         if (!e.name.empty()) {
-            totalRaw += e.size;
-            if (totalRaw > (uint64_t)1024 * 1024 * 1024 ||
-                list.size() > 10000) {
+            // Check before adding so totalRaw cannot wrap.
+            if (e.size >
+                    (uint64_t)1024 * 1024 * 1024 - totalRaw ||
+                list.size() >= 10000) {
                 error = "tar expands beyond limits";
                 return false;
             }
+            totalRaw += e.size;
             list.push_back(e);
         }
         pos = dataPos + (size_t)padded;
@@ -1331,14 +1346,14 @@ bool extractTarGzToStaging(const std::string& tarGzPath,
     }
 
     std::error_code ec;
-    fs::create_directories(destDir, ec);
+    fs::create_directories(fsPathUtf8(destDir), ec);
     std::set<std::string> topLevels;
     for (const Entry& e : list) {
         size_t slash = e.name.find('/');
         topLevels.insert(slash == std::string::npos
                              ? e.name
                              : e.name.substr(0, slash));
-        fs::path dest = fs::path(destDir) / e.name;
+        fs::path dest = fsPathUtf8(destDir) / e.name;
         // A pre-existing symlink anywhere on the way down
         // would redirect the write outside destDir. The
         // staging folder is normally fresh, but never trust
@@ -1347,7 +1362,7 @@ bool extractTarGzToStaging(const std::string& tarGzPath,
             fs::path walk = destDir;
             bool bad = fs::is_symlink(walk, ec);
             for (const fs::path& part :
-                 fs::path(e.name).parent_path()) {
+                 fsPathUtf8(e.name).parent_path()) {
                 walk /= part;
                 if (fs::is_symlink(walk, ec)) bad = true;
             }
@@ -1363,13 +1378,13 @@ bool extractTarGzToStaging(const std::string& tarGzPath,
         fs::create_directories(dest.parent_path(), ec);
         std::ofstream out(dest, std::ios::binary | std::ios::trunc);
         if (!out) {
-            error = "cannot write: " + dest.string();
+            error = "cannot write: " + dest.u8string();
             return false;
         }
         out.write((const char*)&tar[e.dataPos],
                   (std::streamsize)e.size);
         if (!out.good()) {
-            error = "write failed: " + dest.string();
+            error = "write failed: " + dest.u8string();
             return false;
         }
         out.close();
@@ -1387,8 +1402,8 @@ bool extractTarGzToStaging(const std::string& tarGzPath,
     }
     rootDir = destDir;
     if (topLevels.size() == 1) {
-        fs::path only = fs::path(destDir) / *topLevels.begin();
-        if (fs::is_directory(only, ec)) rootDir = only.string();
+        fs::path only = fsPathUtf8(destDir) / *topLevels.begin();
+        if (fs::is_directory(only, ec)) rootDir = only.u8string();
     }
     return true;
 }
@@ -1406,7 +1421,7 @@ bool extractPackageToStaging(const std::string& packagePath,
 bool applyStagedUpdate(const std::string& installDir,
                        const std::string& stagedRoot, std::string& error) {
     std::error_code ec;
-    if (!fs::is_directory(stagedRoot, ec)) {
+    if (!fs::is_directory(fsPathUtf8(stagedRoot), ec)) {
         error = "staged update missing: " + stagedRoot;
         return false;
     }
@@ -1424,23 +1439,23 @@ bool applyStagedUpdate(const std::string& installDir,
         }
     };
     std::error_code iterEc;
-    for (auto it = fs::recursive_directory_iterator(stagedRoot, iterEc);
+    for (auto it = fs::recursive_directory_iterator(fsPathUtf8(stagedRoot), iterEc);
          it != fs::recursive_directory_iterator();
          it.increment(iterEc)) {
         if (iterEc) break;
         ec.clear();
         if (!it->is_regular_file(ec) || it->is_symlink(ec))
             continue;
-        fs::path rel = fs::relative(it->path(), stagedRoot, ec);
-        std::string relStr = rel.generic_string();
+        fs::path rel = fs::relative(it->path(), fsPathUtf8(stagedRoot), ec);
+        std::string relStr = rel.generic_u8string();
         // Never overwrite the user's config (at any depth) or
         // the staging area. The real config and the browser
         // profile live in the per-user data folder, outside
         // the install dir, and are never touched at all.
-        if (rel.filename().string() == configFileName() ||
+        if (rel.filename().u8string() == configFileName() ||
             startsWith(relStr, "updates/"))
             continue;
-        fs::path dest = fs::path(installDir) / rel;
+        fs::path dest = fsPathUtf8(installDir) / rel;
         fs::create_directories(dest.parent_path(), ec);
         fs::path tmp = dest;
         tmp += ".update-new";
@@ -1571,7 +1586,7 @@ int cleanupUpdateArtifacts(const std::string& installDir,
                            const std::string& currentVersion,
                            std::vector<std::string>* removedOut) {
     std::error_code ec;
-    fs::path root(installDir);
+    fs::path root = fsPathUtf8(installDir);
     if (installDir.empty() || !fs::is_directory(root, ec))
         return 0;
     std::vector<fs::path> targets;
@@ -1593,12 +1608,12 @@ int cleanupUpdateArtifacts(const std::string& installDir,
         fs::path rel = fs::relative(it->path(), root, sec);
         if (sec) continue;
         if (it->is_directory(sec)) {
-            if (rel.generic_string() == "updates")
+            if (rel.generic_u8string() == "updates")
                 it.disable_recursion_pending();
             continue;
         }
         if (it->is_regular_file(sec) &&
-            isUpdateTempName(it->path().filename().string()))
+            isUpdateTempName(it->path().filename().u8string()))
             targets.push_back(it->path());
     }
     // 2) updates/: downloaded packages and staged trees at or
@@ -1615,7 +1630,7 @@ int cleanupUpdateArtifacts(const std::string& installDir,
             if (ec) break;
             std::error_code sec;
             if (it->is_symlink(sec)) continue;
-            std::string name = it->path().filename().string();
+            std::string name = it->path().filename().u8string();
             std::string version;
             if (it->is_regular_file(sec))
                 version = versionFromUpdateAssetName(name);
@@ -1645,8 +1660,8 @@ int cleanupUpdateArtifacts(const std::string& installDir,
             std::error_code relEc;
             fs::path rel = fs::relative(target, root, relEc);
             removedOut->push_back(
-                relEc ? target.string()
-                      : rel.generic_string());
+                relEc ? target.u8string()
+                      : rel.generic_u8string());
         }
     }
     // The staging folder itself, once empty.
@@ -1792,7 +1807,7 @@ bool fetchHttpsWinHttp(const std::string& url, bool githubApi,
     WinHttpCloseHandle(session);
     if (!ok && !outPath.empty()) {
         std::error_code ec;
-        fs::remove(outPath, ec);
+        fs::remove(fsPathUtf8(outPath), ec);
     }
     return ok;
 }
@@ -1879,13 +1894,13 @@ bool fetchHttpsCurl(const std::string& url, bool githubApi,
                 " (network? HTTP error? curl missing?)";
         if (!outPath.empty()) {
             std::error_code ec;
-            fs::remove(outPath, ec);
+            fs::remove(fsPathUtf8(outPath), ec);
         }
         return false;
     }
     if (progress && !outPath.empty()) {
         std::error_code ec;
-        uint64_t size = fs::file_size(outPath, ec);
+        uint64_t size = fs::file_size(fsPathUtf8(outPath), ec);
         progress(size, size);
     }
     return true;
@@ -1921,13 +1936,44 @@ std::string sanitizeTagForPath(const std::string& tag) {
 
 }  // namespace
 
+#ifdef _WIN32
+bool utf8ToWideString(const std::string& utf8, std::wstring& wide) {
+    wide.clear();
+    if (utf8.empty()) return true;
+    if (utf8.size() > (size_t)INT_MAX) return false;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                utf8.data(), (int)utf8.size(),
+                                nullptr, 0);
+    if (n <= 0) return false;
+    wide.assign((size_t)n, L'\0');
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                               utf8.data(), (int)utf8.size(),
+                               wide.data(), n) == n;
+}
+#endif
+
 bool relaunchExecutable(const std::string& exePath, std::string& error) {
 #ifdef _WIN32
-    std::wstring wide(exePath.begin(), exePath.end());
+    // exePath is UTF-8 throughout the app; widening byte by
+    // byte would mangle non-ASCII install paths and make
+    // CreateProcessW fail after an update.
+    std::wstring wide;
+    if (!utf8ToWideString(exePath, wide)) {
+        error = "relaunch failed (invalid UTF-8 exe path)";
+        return false;
+    }
     // Working directory = install dir, so config/assets resolve
-    // exactly as they did for this process.
-    std::string dir = fs::path(exePath).parent_path().string();
-    std::wstring wideDir(dir.begin(), dir.end());
+    // exactly as they did for this process. Split the UTF-8
+    // string directly; fs::path from a narrow string would
+    // reinterpret it in the ANSI code page.
+    std::string dir;
+    size_t slash = exePath.find_last_of("/\\");
+    if (slash != std::string::npos) dir = exePath.substr(0, slash);
+    std::wstring wideDir;
+    if (!utf8ToWideString(dir, wideDir)) {
+        error = "relaunch failed (invalid UTF-8 exe path)";
+        return false;
+    }
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -1957,7 +2003,7 @@ bool relaunchExecutable(const std::string& exePath, std::string& error) {
     }
     if (pid == 0) {
         setsid();
-        std::string dir = fs::path(exePath).parent_path().string();
+        std::string dir = fsPathUtf8(exePath).parent_path().u8string();
         if (!dir.empty() && chdir(dir.c_str()) != 0) _exit(127);
         execl(exePath.c_str(), exePath.c_str(),
               "--update-restart-wait", (char*)nullptr);
@@ -2187,7 +2233,7 @@ void UpdateManager::workerDownload() {
         return;
     }
     std::error_code ec;
-    fs::path updatesDir = fs::path(installDir_) / "updates";
+    fs::path updatesDir = fsPathUtf8(installDir_) / "updates";
     fs::create_directories(updatesDir, ec);
     fs::path packagePath = updatesDir / info.assetName;
     std::string body, error;
@@ -2196,7 +2242,7 @@ void UpdateManager::workerDownload() {
         status_.downloadedBytes = got;
         if (total > 0) status_.totalBytes = total;
     };
-    if (!fetchHttps(info.assetUrl, false, packagePath.string(), body,
+    if (!fetchHttps(info.assetUrl, false, packagePath.u8string(), body,
                     progress,
                     error)) {
         setStatus(UpdateState::Error, "UPDATE: DOWNLOAD FAILED");
@@ -2216,7 +2262,7 @@ void UpdateManager::workerDownload() {
     bool verified = false;
     if (!expected.empty()) {
         std::string actual;
-        if (!sha256FileHex(packagePath.string(), actual) ||
+        if (!sha256FileHex(packagePath.u8string(), actual) ||
             lowerStr(actual) != lowerStr(expected)) {
             fs::remove(packagePath, ec);
             setStatus(UpdateState::Error, "UPDATE: SHA256 MISMATCH");
@@ -2238,13 +2284,13 @@ void UpdateManager::workerDownload() {
     fs::path stageDir = updatesDir / sanitizeTagForPath(info.tag);
     fs::remove_all(stageDir, ec);
     std::string rootDir;
-    if (!extractPackageToStaging(packagePath.string(),
-                                 stageDir.string(), rootDir, error)) {
+    if (!extractPackageToStaging(packagePath.u8string(),
+                                 stageDir.u8string(), rootDir, error)) {
         setStatus(UpdateState::Error, "UPDATE: EXTRACT FAILED");
         logUpdate("extract failed: " + error);
         return;
     }
-    bool hasExe = fs::exists(fs::path(rootDir) / exeFileName(), ec);
+    bool hasExe = fs::exists(fsPathUtf8(rootDir) / exeFileName(), ec);
     if (!hasExe) {
         setStatus(UpdateState::Error, "UPDATE: NO PROGRAM IN PACKAGE");
         logUpdate(std::string("staged package has no ") +
@@ -2254,7 +2300,7 @@ void UpdateManager::workerDownload() {
     // The staged program must be executable after applying
     // (tar preserves the bit, zip extraction restores it;
     // belt and braces for either).
-    fs::permissions(fs::path(rootDir) / exeFileName(),
+    fs::permissions(fsPathUtf8(rootDir) / exeFileName(),
                     fs::perms::owner_exec | fs::perms::group_exec |
                         fs::perms::others_exec,
                     fs::perm_options::add, ec);

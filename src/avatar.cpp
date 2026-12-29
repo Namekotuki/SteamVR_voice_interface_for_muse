@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include "muse_voice/json.hpp"
+#include "muse_voice/naming.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -94,20 +95,6 @@ namespace {
 namespace fs = std::filesystem;
 // Paths are UTF-8; on Windows go through wide strings so a
 // non-ASCII user name in %LOCALAPPDATA% survives (a32).
-fs::path fsPathUtf8(const std::string& utf8) {
-#ifdef _WIN32
-    if (utf8.empty()) return fs::path();
-    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
-                                (int)utf8.size(), nullptr, 0);
-    if (n <= 0) return fs::path();
-    std::wstring w((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
-                        (int)utf8.size(), w.data(), n);
-    return fs::path(w);
-#else
-    return fs::path(utf8);
-#endif
-}
 void putU32(std::vector<uint8_t>& out, uint32_t v) {
     out.push_back((uint8_t)(v & 0xff));
     out.push_back((uint8_t)((v >> 8) & 0xff));

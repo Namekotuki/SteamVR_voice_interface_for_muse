@@ -219,6 +219,12 @@ bool extractPackageToStaging(const std::string& packagePath,
 bool applyStagedUpdate(const std::string& installDir,
                        const std::string& stagedRoot, std::string& error);
 
+#ifdef _WIN32
+// Strict UTF-8 -> UTF-16 conversion for Win32 paths (exePath
+// is UTF-8 throughout the app). False on invalid UTF-8.
+bool utf8ToWideString(const std::string& utf8, std::wstring& wide);
+#endif
+
 // Launches the (new) executable detached, so this process can exit.
 bool relaunchExecutable(const std::string& exePath, std::string& error);
 

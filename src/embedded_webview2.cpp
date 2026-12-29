@@ -29,6 +29,7 @@
 #include "muse_voice/log.hpp"
 #include "muse_voice/naming.hpp"
 #include <filesystem>
+#include <vector>
 
 namespace muse_voice {
 namespace {
@@ -55,9 +56,15 @@ std::string narrow(const wchar_t* w) {
 }
 
 std::string exeDir() {
-    wchar_t buf[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    std::wstring p(buf, n);
+    std::vector<wchar_t> buf(MAX_PATH);
+    DWORD n = 0;
+    for (;;) {
+        n = GetModuleFileNameW(nullptr, buf.data(),
+                               (DWORD)buf.size());
+        if (n == 0 || n < buf.size()) break;
+        buf.resize(buf.size() * 2);
+    }
+    std::wstring p(buf.data(), n < buf.size() ? n : 0);
     size_t slash = p.find_last_of(L"\\/");
     return narrow(slash == std::wstring::npos
                       ? L"."
@@ -71,11 +78,13 @@ std::string exeDir() {
 // mangled profile folder and environment creation could fail
 // or use a broken profile -- one blank-window candidate.
 std::wstring defaultProfileDirW() {
-    wchar_t buf[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf,
-                                      MAX_PATH);
+    DWORD need = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
+    std::vector<wchar_t> buf(need ? need : 1);
+    DWORD n = need ? GetEnvironmentVariableW(L"LOCALAPPDATA",
+                                            buf.data(), need)
+                   : 0;
     std::wstring base =
-        (n > 0 && n < MAX_PATH) ? std::wstring(buf, n) : L".";
+        (n > 0 && n < need) ? std::wstring(buf.data(), n) : L".";
     // Project-name data folder (see naming.hpp). Pre-a20
     // profiles are not migrated.
     return base +

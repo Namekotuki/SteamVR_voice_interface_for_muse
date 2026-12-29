@@ -66,7 +66,7 @@ bool pathExists(const std::string& path) {
            INVALID_FILE_ATTRIBUTES;
 #else
     std::error_code ec;
-    return std::filesystem::exists(path, ec);
+    return std::filesystem::exists(fsPathUtf8(path), ec);
 #endif
 }
 
@@ -85,8 +85,8 @@ bool makeDirs(const std::string& dir) {
            INVALID_FILE_ATTRIBUTES;
 #else
     std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    return std::filesystem::exists(dir, ec);
+    std::filesystem::create_directories(fsPathUtf8(dir), ec);
+    return std::filesystem::exists(fsPathUtf8(dir), ec);
 #endif
 }
 

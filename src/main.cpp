@@ -169,11 +169,11 @@ std::string vrserverExePath() {
 
 bool looksLikeSteamVrRuntime(const std::string& path) {
     std::error_code ec;
-    if (!fs::is_directory(path, ec)) return false;
+    if (!fs::is_directory(fsPathUtf8(path), ec)) return false;
     // A runtime root holds bin/<platform>/vrserver (and
     // vrclient). Accept bin/ alone as a weaker signal so a
     // future layout change does not defeat discovery.
-    return fs::is_directory(fs::path(path) / "bin", ec);
+    return fs::is_directory(fsPathUtf8(path) / "bin", ec);
 }
 
 // Make libopenvr_api able to find the SteamVR runtime
@@ -295,7 +295,7 @@ void ensureOpenVrRuntimeDiscovery() {
     std::error_code ec;
     std::string existing;
     {
-        std::ifstream in(pathsFile);
+        std::ifstream in(fsPathUtf8(pathsFile));
         if (in) existing.assign(std::istreambuf_iterator<char>(in),
                                 std::istreambuf_iterator<char>());
     }
@@ -305,15 +305,15 @@ void ensureOpenVrRuntimeDiscovery() {
     logPrintf("[muse-voice] OpenVR runtime discovery: %s "
               "does not list %s; rewriting it\n",
               pathsFile.c_str(), runtime.c_str());
-    fs::create_directories(fs::path(pathsFile).parent_path(),
+    fs::create_directories(fsPathUtf8(pathsFile).parent_path(),
                            ec);
     std::string steamConfig, steamLog;
     if (!home.empty()) {
         std::string steamBase =
             home + "/.local/share/Steam";
-        if (fs::is_directory(steamBase + "/config", ec))
+        if (fs::is_directory(fsPathUtf8(steamBase + "/config"), ec))
             steamConfig = steamBase + "/config";
-        if (fs::is_directory(steamBase + "/logs", ec))
+        if (fs::is_directory(fsPathUtf8(steamBase + "/logs"), ec))
             steamLog = steamBase + "/logs";
     }
     std::string json =
@@ -322,11 +322,11 @@ void ensureOpenVrRuntimeDiscovery() {
     if (!existing.empty()) {
         // Preserve whatever was there (empty/invalid) next
         // to the repaired file.
-        std::ofstream bak(pathsFile + ".bak-muse-voice",
+        std::ofstream bak(fsPathUtf8(pathsFile + ".bak-muse-voice"),
                           std::ios::trunc);
         bak << existing;
     }
-    std::ofstream out(pathsFile, std::ios::trunc);
+    std::ofstream out(fsPathUtf8(pathsFile), std::ios::trunc);
     out << json;
     out.flush();
     logPrintf("[muse-voice] OpenVR runtime discovery: wrote "
@@ -339,7 +339,7 @@ void ensureOpenVrRuntimeDiscovery() {
 std::string instanceStatePath() {
     std::string base = appDataBaseDir();
     if (base.empty()) return "";
-    return (fs::path(base) / instanceStateFileName()).string();
+    return (fsPathUtf8(base) / instanceStateFileName()).u8string();
 }
 
 void writeInstanceState(const std::string& state,
@@ -347,20 +347,20 @@ void writeInstanceState(const std::string& state,
     std::string path = instanceStatePath();
     if (path.empty()) return;
     std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
+    fs::create_directories(fsPathUtf8(path).parent_path(), ec);
     InstanceState st;
     st.pid = currentPidForLog();
     st.state = state;
     st.sinceEpoch = (long long)std::time(nullptr);
     st.exePath = exePath;
-    std::ofstream out(path, std::ios::trunc);
+    std::ofstream out(fsPathUtf8(path), std::ios::trunc);
     out << formatInstanceState(st);
 }
 
 bool readInstanceState(InstanceState& out) {
     std::string path = instanceStatePath();
     if (path.empty()) return false;
-    std::ifstream in(path);
+    std::ifstream in(fsPathUtf8(path));
     if (!in) return false;
     std::string text((std::istreambuf_iterator<char>(in)),
                      std::istreambuf_iterator<char>());
@@ -1824,9 +1824,9 @@ int runDemo() {
 #ifdef MUSE_VOICE_HAVE_OPENVR
 std::string findAsset(const std::string& exeDir, const std::string& rel) {
     for (const std::string& base : {exeDir, exeDir + "/..", std::string(".")}) {
-        fs::path p = fs::path(base) / rel;
+        fs::path p = fsPathUtf8(base) / rel;
         std::error_code ec;
-        if (fs::exists(p, ec)) return fs::absolute(p, ec).string();
+        if (fs::exists(p, ec)) return fs::absolute(p, ec).u8string();
     }
     return "";
 }
@@ -1834,8 +1834,8 @@ std::string findAsset(const std::string& exeDir, const std::string& rel) {
 std::string absolutePathString(const std::string& p) {
     if (p.empty()) return p;
     std::error_code ec;
-    fs::path abs = fs::absolute(p, ec);
-    return ec ? p : abs.string();
+    fs::path abs = fs::absolute(fsPathUtf8(p), ec);
+    return ec ? p : abs.u8string();
 }
 
 // Canonical form when the path exists (symlinks / ".."
@@ -1844,8 +1844,8 @@ std::string absolutePathString(const std::string& p) {
 std::string canonicalPathString(const std::string& p) {
     if (p.empty()) return p;
     std::error_code ec;
-    fs::path canon = fs::canonical(p, ec);
-    if (!ec) return canon.string();
+    fs::path canon = fs::canonical(fsPathUtf8(p), ec);
+    if (!ec) return canon.u8string();
     return absolutePathString(p);
 }
 
@@ -1913,12 +1913,12 @@ std::string linuxAutoLaunchUnitPath() {
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
     const char* home = std::getenv("HOME");
     fs::path base;
-    if (xdg && *xdg) base = fs::path(xdg);
-    else if (home && *home) base = fs::path(home) / ".config";
+    if (xdg && *xdg) base = fsPathUtf8(xdg);
+    else if (home && *home) base = fsPathUtf8(home) / ".config";
     else return "";
     return (base / "systemd" / "user" /
             linuxAutoLaunchUnitName())
-        .string();
+        .u8string();
 }
 
 int runQuietCommand(const std::string& cmd) {
@@ -1933,7 +1933,7 @@ bool linuxSystemdAutoLaunchEnabled() {
     std::string path = linuxAutoLaunchUnitPath();
     if (path.empty()) return false;
     std::error_code ec;
-    if (!fs::exists(path, ec)) return false;
+    if (!fs::exists(fsPathUtf8(path), ec)) return false;
     return runQuietCommand(
                "systemctl --user is-enabled " +
                std::string(linuxAutoLaunchUnitName())) == 0;
@@ -1957,10 +1957,10 @@ bool linuxSetSystemdAutoLaunch(bool on,
             return false;
         }
         std::error_code ec;
-        fs::create_directories(fs::path(path).parent_path(),
+        fs::create_directories(fsPathUtf8(path).parent_path(),
                                ec);
         {
-            std::ofstream out(path,
+            std::ofstream out(fsPathUtf8(path),
                               std::ios::binary | std::ios::trunc);
             if (!out) {
                 logPrintf("[muse-voice] systemd auto-launch: "
@@ -1988,7 +1988,7 @@ bool linuxSetSystemdAutoLaunch(bool on,
     int disable = runQuietCommand(
         "systemctl --user disable --now " + unit);
     std::error_code ec;
-    bool removed = fs::remove(path, ec);
+    bool removed = fs::remove(fsPathUtf8(path), ec);
     int reload = runQuietCommand(
         "systemctl --user daemon-reload");
     bool enabled = linuxSystemdAutoLaunchEnabled();
@@ -2702,7 +2702,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     ensureOpenVrRuntimeDiscovery();
     writeInstanceState(
         "waiting",
-        (fs::path(exeDir) / exeFileName()).string());
+        (fsPathUtf8(exeDir) / exeFileName()).u8string());
 #endif
     auto waitStart = std::chrono::steady_clock::now();
     VrInitGate gate;
@@ -2762,7 +2762,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
 #ifndef _WIN32
             writeInstanceState(
                 "connected",
-                (fs::path(exeDir) / exeFileName()).string());
+                (fsPathUtf8(exeDir) / exeFileName()).u8string());
 #endif
 #ifdef _WIN32
             waitingWindow(VrWaitState::Connected);
@@ -2893,7 +2893,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
     // unless update_auto_download is on.
     {
         std::error_code ec;
-        std::string installDir = fs::absolute(exeDir, ec).string();
+        std::string installDir = fs::absolute(fsPathUtf8(exeDir), ec).u8string();
         if (installDir.empty()) installDir = exeDir;
         // Relaunch target after applying an update.
         app.exePath = installDir + "/" + exeFileName();
@@ -2994,7 +2994,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         std::string assetsDir =
             shippedManifest.empty()
                 ? installDir + "/assets"
-                : fs::path(shippedManifest).parent_path().string();
+                : fsPathUtf8(shippedManifest).parent_path().u8string();
         runtimeManifestPaths.binaryPath = canonicalPathString(
             installDir + "/" + exeFileName());
         runtimeManifestPaths.workingDirectory = installDir;
@@ -3008,7 +3008,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
         if (runtimeManifestDataDir.empty() &&
             !configPath.empty())
             runtimeManifestDataDir =
-                fs::path(configPath).parent_path().string();
+                fsPathUtf8(configPath).parent_path().u8string();
         runtimeManifestDataDir =
             absolutePathString(runtimeManifestDataDir);
         runtimeManifestPaths.manifestDirectory =
@@ -3030,7 +3030,7 @@ int runOverlay(const std::string& exeDir, const std::string& configPath,
             // SteamVR silently skips the application, the
             // exact JSON it rejected is the diagnosis.
             {
-                std::ifstream mf(vrmanifest);
+                std::ifstream mf(fsPathUtf8(vrmanifest));
                 std::string line;
                 while (std::getline(mf, line))
                     logPrintf("[muse-voice] runtime manifest | "
@@ -7668,15 +7668,22 @@ namespace {
 // Absolute path of the running executable ("" when unknown).
 std::string currentExePath(const char* argv0) {
 #ifdef _WIN32
-    wchar_t buf[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    if (n > 0 && n < MAX_PATH) {
-        int m = WideCharToMultiByte(CP_UTF8, 0, buf, (int)n, nullptr, 0,
-                                    nullptr, nullptr);
+    std::vector<wchar_t> buf(MAX_PATH);
+    DWORD n = 0;
+    for (;;) {
+        n = GetModuleFileNameW(nullptr, buf.data(),
+                               (DWORD)buf.size());
+        if (n == 0) break;
+        if (n < buf.size()) break;
+        buf.resize(buf.size() * 2);
+    }
+    if (n > 0 && n < buf.size()) {
+        int m = WideCharToMultiByte(CP_UTF8, 0, buf.data(), (int)n,
+                                    nullptr, 0, nullptr, nullptr);
         if (m > 0) {
             std::string out((size_t)m, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, buf, (int)n, out.data(), m,
-                                nullptr, nullptr);
+            WideCharToMultiByte(CP_UTF8, 0, buf.data(), (int)n,
+                                out.data(), m, nullptr, nullptr);
             return out;
         }
     }
@@ -7686,8 +7693,8 @@ std::string currentExePath(const char* argv0) {
     if (n > 0) return std::string(buf, (size_t)n);
 #endif
     std::error_code ec;
-    fs::path p = fs::absolute(argv0 ? argv0 : "", ec);
-    return ec ? std::string() : p.string();
+    fs::path p = fs::absolute(fsPathUtf8(argv0 ? argv0 : ""), ec);
+    return ec ? std::string() : p.u8string();
 }
 
 // Single-instance guard for the normal (VR) run.
@@ -7741,9 +7748,9 @@ bool acquireSingleInstanceLock(std::string& note, int attempts = 20) {
         return true;
     }
     std::error_code ec;
-    fs::create_directories(base, ec);
+    fs::create_directories(fsPathUtf8(base), ec);
     std::string path =
-        (fs::path(base) / (std::string(appBaseName()) + ".lock")).string();
+        (fsPathUtf8(base) / (std::string(appBaseName()) + ".lock")).u8string();
     // O_CLOEXEC is essential: without it every child this
     // process execs inherits the lock fd -- the detached
     // Chromium (which outlives the app on purpose) and,
@@ -7845,7 +7852,7 @@ int runUnregister(const std::string& exeDir) {
     {
         std::error_code uec;
         std::string unitPath = linuxAutoLaunchUnitPath();
-        if (!unitPath.empty() && fs::exists(unitPath, uec)) {
+        if (!unitPath.empty() && fs::exists(fsPathUtf8(unitPath), uec)) {
             linuxSetSystemdAutoLaunch(false, "");
             std::printf("[muse-voice] --unregister: systemd "
                         "auto-launch unit removed\n");
@@ -8135,7 +8142,7 @@ int main(int argc, char** argv) {
         // on. The probe takes the lock when free, which also
         // blocks a fresh start from re-registering mid-removal.
         std::string exePath = currentExePath(argv[0]);
-        std::string exeDir = fs::path(exePath).parent_path().string();
+        std::string exeDir = fsPathUtf8(exePath).parent_path().u8string();
         if (exeDir.empty()) exeDir = ".";
         std::string lockNote;
         if (!acquireSingleInstanceLock(lockNote, 1)) {
@@ -8159,7 +8166,7 @@ int main(int argc, char** argv) {
     // rotated/opened and before any adapter/browser starts, so a
     // duplicate launch touches nothing the running copy owns.
     std::string exePath = currentExePath(argv[0]);
-    std::string exeDir = fs::path(exePath).parent_path().string();
+    std::string exeDir = fsPathUtf8(exePath).parent_path().u8string();
     if (exeDir.empty()) exeDir = ".";
     // Earliest-possible trace, appended (never rotating)
     // before the single-instance lock: if this copy dies
@@ -8244,7 +8251,7 @@ int main(int argc, char** argv) {
             if (n > 0) holderExe.assign(procExe, (size_t)n);
             bool sameApp =
                 !holderExe.empty() &&
-                fs::path(holderExe).filename().string() ==
+                fsPathUtf8(holderExe).filename().u8string() ==
                     exeFileName();
             if (sameApp &&
                 ::kill((pid_t)holder.pid, SIGTERM) == 0) {
@@ -8391,7 +8398,7 @@ int main(int argc, char** argv) {
         // Headless a15 check: same code path as the dashboard
         // CHECK UPDATE button, without SteamVR.
         std::error_code ec;
-        std::string installDir = fs::absolute(exeDir, ec).string();
+        std::string installDir = fs::absolute(fsPathUtf8(exeDir), ec).u8string();
         UpdateManager updater;
         updater.init(app.cfg.update, MUSE_VOICE_VERSION_LABEL,
                      installDir.empty() ? exeDir : installDir);

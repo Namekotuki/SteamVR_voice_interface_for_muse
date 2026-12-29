@@ -51,8 +51,8 @@ std::string pathString(const fs::path& p) {
     return narrowUtf8(p.wstring());
 }
 #else
-fs::path fsPath(const std::string& utf8) { return fs::path(utf8); }
-std::string pathString(const fs::path& p) { return p.string(); }
+fs::path fsPath(const std::string& utf8) { return fsPathUtf8(utf8); }
+std::string pathString(const fs::path& p) { return p.u8string(); }
 #endif
 
 bool isRegularFile(const fs::path& p) {
@@ -123,23 +123,25 @@ std::string appDataBaseDir() {
 #ifdef _WIN32
     // Wide API: getenv("LOCALAPPDATA") returns ANSI codepage
     // bytes, which mangled non-ASCII user names (a32).
-    wchar_t buf[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf,
-                                      MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return "";
-    return pathString(fs::path(std::wstring(buf, n)) /
+    DWORD need = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
+    if (need == 0) return "";
+    std::vector<wchar_t> buf(need);
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf.data(),
+                                      need);
+    if (n == 0 || n >= need) return "";
+    return pathString(fs::path(std::wstring(buf.data(), n)) /
                       "SteamVRVoiceInterfaceForMuse");
 #else
     const char* xdg = std::getenv("XDG_DATA_HOME");
     const char* home = std::getenv("HOME");
     fs::path base;
     if (xdg && *xdg)
-        base = fs::path(xdg);
+        base = fsPathUtf8(xdg);
     else if (home && *home)
-        base = fs::path(home) / ".local" / "share";
+        base = fsPathUtf8(home) / ".local" / "share";
     else
         return "";
-    return (base / appBaseName()).string();
+    return (base / appBaseName()).u8string();
 #endif
 }
 

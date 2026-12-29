@@ -1,4 +1,5 @@
 #include "muse_voice/browser_adapter.hpp"
+#include "muse_voice/naming.hpp"
 #include "muse_voice/log.hpp"
 #include <algorithm>
 #include <cctype>
@@ -4521,8 +4522,8 @@ void BrowserAdapter::workerMain() {
             int recordedPort = 0;
             std::string recordedWsPath;
             {
-                std::ifstream f(target.profileDir +
-                                "/DevToolsActivePort");
+                std::ifstream f(fsPathUtf8(target.profileDir +
+                                "/DevToolsActivePort"));
                 if (f) {
                     std::stringstream ss;
                     ss << f.rdbuf();

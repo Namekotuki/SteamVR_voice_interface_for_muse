@@ -1,8 +1,23 @@
 #pragma once
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace muse_voice {
+
+// All path strings in the app are UTF-8. On Windows,
+// std::filesystem::path(std::string) interprets narrow strings
+// in the ANSI code page and path.string() converts back the
+// same way, which mangles non-ASCII install paths (Japanese
+// folder names produced a mojibake manifest path and
+// AddApplicationManifest failed with 107). Always convert
+// through these helpers.
+inline std::filesystem::path fsPathUtf8(const std::string& utf8) {
+    return std::filesystem::u8path(utf8);
+}
+inline std::string pathStringUtf8(const std::filesystem::path& p) {
+    return p.u8string();
+}
 
 // a20: every file/folder name and internal identifier follows the
 // project name, "SteamVR Voice Interface for Muse". Earlier

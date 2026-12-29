@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -72,7 +73,7 @@ std::string browserKindLabel(BrowserKind kind) {
 }
 
 BrowserKind inferBrowserKind(const std::string& executablePath) {
-    std::string name = fs::path(executablePath).filename().string();
+    std::string name = fsPathUtf8(executablePath).filename().u8string();
     for (char& c : name) c = (char)std::tolower((unsigned char)c);
     // Order matters: "chromium" contains "chrome"-like prefixes in
     // some distro names, and Edge must win over generic matches.
@@ -146,10 +147,10 @@ namespace {
 // naming.hpp). Pre-a20 profiles are not migrated.
 fs::path defaultProfileBase() {
     std::string base = appDataBaseDir();
-    if (!base.empty()) return fs::path(base);
+    if (!base.empty()) return fsPathUtf8(base);
     // Data folder undeterminable (LOCALAPPDATA/HOME unset):
     // keep the pre-a35 relative fallback.
-    return fs::path(".") / "SteamVRVoiceInterfaceForMuse";
+    return fsPathUtf8(".") / "SteamVRVoiceInterfaceForMuse";
 }
 
 // Candidate executable paths for one kind, most likely first.
@@ -161,31 +162,37 @@ fs::path defaultProfileBase() {
 std::vector<fs::path> candidatesFor(BrowserKind kind) {
     std::vector<fs::path> out;
 #ifdef _WIN32
-    auto envPath = [&](const char* var, const char* rel) {
-        const char* base = std::getenv(var);
-        if (base && *base) out.push_back(fs::path(base) / rel);
+    auto envPath = [&](const wchar_t* var, const char* rel) {
+        DWORD need = GetEnvironmentVariableW(var, nullptr, 0);
+        if (need == 0) return;
+        std::vector<wchar_t> buf(need);
+        DWORD n = GetEnvironmentVariableW(var, buf.data(), need);
+        if (n > 0 && n < need)
+            out.push_back(std::filesystem::path(
+                              std::wstring(buf.data(), n)) /
+                          rel);
     };
     switch (kind) {
         case BrowserKind::Edge:
-            envPath("ProgramFiles(x86)",
+            envPath(L"ProgramFiles(x86)",
                     "Microsoft\\Edge\\Application\\msedge.exe");
-            envPath("ProgramFiles",
+            envPath(L"ProgramFiles",
                     "Microsoft\\Edge\\Application\\msedge.exe");
-            envPath("LOCALAPPDATA",
+            envPath(L"LOCALAPPDATA",
                     "Microsoft\\Edge\\Application\\msedge.exe");
             break;
         case BrowserKind::Chrome:
-            envPath("ProgramFiles",
+            envPath(L"ProgramFiles",
                     "Google\\Chrome\\Application\\chrome.exe");
-            envPath("ProgramFiles(x86)",
+            envPath(L"ProgramFiles(x86)",
                     "Google\\Chrome\\Application\\chrome.exe");
-            envPath("LOCALAPPDATA",
+            envPath(L"LOCALAPPDATA",
                     "Google\\Chrome\\Application\\chrome.exe");
             break;
         case BrowserKind::Chromium:
-            envPath("LOCALAPPDATA", "Chromium\\Application\\chrome.exe");
-            envPath("ProgramFiles", "Chromium\\Application\\chrome.exe");
-            envPath("ProgramFiles(x86)",
+            envPath(L"LOCALAPPDATA", "Chromium\\Application\\chrome.exe");
+            envPath(L"ProgramFiles", "Chromium\\Application\\chrome.exe");
+            envPath(L"ProgramFiles(x86)",
                     "Chromium\\Application\\chrome.exe");
             break;
         default:
@@ -223,9 +230,9 @@ std::vector<fs::path> candidatesFor(BrowserKind kind) {
     }
     for (const std::string& name : names) {
         for (const std::string& dir : dirs)
-            out.push_back(fs::path(dir) / name);
-        out.push_back(fs::path("/usr/bin") / name);
-        out.push_back(fs::path("/usr/local/bin") / name);
+            out.push_back(fsPathUtf8(dir) / name);
+        out.push_back(fsPathUtf8("/usr/bin") / name);
+        out.push_back(fsPathUtf8("/usr/local/bin") / name);
     }
 #endif
     return out;
@@ -234,7 +241,7 @@ std::vector<fs::path> candidatesFor(BrowserKind kind) {
 std::string findExecutable(BrowserKind kind) {
     std::error_code ec;
     for (const fs::path& p : candidatesFor(kind))
-        if (fs::exists(p, ec)) return p.string();
+        if (fs::exists(p, ec)) return p.u8string();
     return "";
 }
 
@@ -253,16 +260,16 @@ std::string findNamedExecutable(const std::string& name) {
                 pos, colon == std::string::npos ? std::string::npos
                                                 : colon - pos);
             if (!dir.empty()) {
-                fs::path p = fs::path(dir) / name;
-                if (fs::exists(p, ec)) return p.string();
+                fs::path p = fsPathUtf8(dir) / name;
+                if (fs::exists(p, ec)) return p.u8string();
             }
             if (colon == std::string::npos) break;
             pos = colon + 1;
         }
     }
     for (const char* dir : {"/usr/bin", "/usr/local/bin"}) {
-        fs::path p = fs::path(dir) / name;
-        if (fs::exists(p, ec)) return p.string();
+        fs::path p = fsPathUtf8(dir) / name;
+        if (fs::exists(p, ec)) return p.u8string();
     }
     return "";
 }
@@ -275,7 +282,7 @@ bool flatpakAppInstalled(const std::string& appId) {
     std::error_code ec;
     for (const std::string& dir :
          flatpakAppCandidateDirs(appId, home ? home : ""))
-        if (fs::is_directory(dir, ec)) return true;
+        if (fs::is_directory(fsPathUtf8(dir), ec)) return true;
     return false;
 }
 #endif  // !_WIN32
@@ -316,7 +323,7 @@ std::string browserProfileDir(const BrowserConfig& cfg,
     std::string leaf = resolved == BrowserKind::Edge
                            ? "browser-profile"
                            : "browser-profile-" + toString(resolved);
-    return (defaultProfileBase() / leaf).string();
+    return (defaultProfileBase() / leaf).u8string();
 }
 
 std::string browserRecoveryProfileDir(const ResolvedBrowser& browser) {
@@ -341,9 +348,24 @@ ResolvedBrowser resolveBrowser(const BrowserConfig& cfg) {
     std::string explicitExe =
         !cfg.executable.empty() ? cfg.executable : cfg.browserPath;
     if (explicitExe.empty()) {
+#ifdef _WIN32
+        DWORD need = GetEnvironmentVariableW(
+            L"STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE", nullptr, 0);
+        if (need > 0) {
+            std::vector<wchar_t> buf(need);
+            DWORD n = GetEnvironmentVariableW(
+                L"STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE",
+                buf.data(), need);
+            if (n > 0 && n < need)
+                explicitExe = std::filesystem::path(
+                                  std::wstring(buf.data(), n))
+                                  .u8string();
+        }
+#else
         const char* env =
             std::getenv("STEAMVR_VOICE_INTERFACE_BROWSER_EXECUTABLE");
         if (env && *env) explicitExe = env;
+#endif
     }
     // An explicitly configured Firefox executable (old
     // config / env override) cannot be driven over CDP
@@ -352,7 +374,7 @@ ResolvedBrowser resolveBrowser(const BrowserConfig& cfg) {
     // browser choice, like an unsupported browser_kind.
     if (!explicitExe.empty()) {
         std::string name =
-            fs::path(explicitExe).filename().string();
+            fsPathUtf8(explicitExe).filename().u8string();
         for (char& c : name)
             c = (char)std::tolower((unsigned char)c);
         if (name.find("firefox") != std::string::npos) {
@@ -483,7 +505,7 @@ std::vector<std::string> browserLaunchArgv(
                                               : browser.executable);
     argv.push_back("run");
     std::string parent =
-        fs::path(browser.profileDir).parent_path().string();
+        fsPathUtf8(browser.profileDir).parent_path().u8string();
     const std::string& grant =
         parent.empty() ? browser.profileDir : parent;
     if (!grant.empty()) argv.push_back("--filesystem=" + grant);
@@ -500,7 +522,7 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
         return false;
     }
     std::error_code ec;
-    fs::create_directories(browser.profileDir, ec);
+    fs::create_directories(fsPathUtf8(browser.profileDir), ec);
     logPrintf("[muse-voice][adapter:browser] launching %s (%s, profile "
                 "%s, debug port %d, ui language %s)\n",
                 browser.label().c_str(), browser.describe().c_str(),
@@ -512,12 +534,20 @@ bool launchBrowserProcess(const BrowserConfig& cfg,
     auto quote = [](const std::string& s) { return "\"" + s + "\""; };
     std::string cmd = quote(browser.executable);
     for (const std::string& a : args) cmd += " " + quote(a);
-    STARTUPINFOA si{};
+    STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    std::vector<char> cmdBuf(cmd.begin(), cmd.end());
-    cmdBuf.push_back('\0');
-    if (!CreateProcessA(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE,
+    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                 cmd.data(), (int)cmd.size(),
+                                 nullptr, 0);
+    if (wn <= 0) {
+        error = "BROWSER LAUNCH FAILED";
+        return false;
+    }
+    std::vector<wchar_t> cmdBuf((size_t)wn + 1, L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cmd.data(),
+                        (int)cmd.size(), cmdBuf.data(), wn);
+    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE,
                         0, nullptr, nullptr, &si, &pi)) {
         error = "BROWSER LAUNCH FAILED";
         return false;
@@ -588,7 +618,7 @@ int terminateBrowsersForProfiles(
         for (const auto& entry :
              fs::directory_iterator("/proc", ec)) {
             std::string name =
-                entry.path().filename().string();
+                entry.path().filename().u8string();
             if (name.empty() ||
                 name.find_first_not_of("0123456789") !=
                     std::string::npos)

@@ -3138,6 +3138,19 @@ static void testNaming() {
           "C:\\Apps\\muse\\assets/"
           "steamvr-voice-interface-for-muse.vrmanifest");
     CHECK(manifestPathForExeDir("") == manifestRelPath());
+    // Non-ASCII install paths must round-trip as UTF-8
+    // through filesystem paths (Windows ANSI conversion
+    // mangled longer Japanese folder names).
+    {
+        std::string jpDir = "H:/Downloads/\\xE3\x83\x9F\xE3\x83\xA5"
+                            "\xE3\x83\xBC\xE3\x82\xBA\xE3\x81\xAE"
+                            "\xE3\x82\x84\xE3\x81\xA4";
+        CHECK(fsPathUtf8(jpDir).parent_path().u8string() ==
+              "H:/Downloads");
+        CHECK((fsPathUtf8(jpDir) / "assets").u8string() ==
+              jpDir + "/assets");
+        CHECK(pathStringUtf8(fsPathUtf8(jpDir)) == jpDir);
+    }
     // Unregister success includes "was not registered"
     // (EVRApplicationError 104 UnknownApplication); real
     // refusals stay failures.
@@ -4011,6 +4024,51 @@ static void testStandaloneUpdate() {
                  {{top + "dev", '3', 0644, "", ""}});
     CHECK(!fs::exists(base + "/evil.txt"));
     CHECK(!fs::exists("evil.txt"));
+
+    // Base-256 size near UINT64_MAX must not overflow the
+    // padded-length rounding and slip past the range check
+    // (regular file and GNU longname metadata alike).
+    for (char hugeType : {'0', 'L'}) {
+        std::vector<uint8_t> tar = buildTar(
+            {{top + "huge.bin", hugeType, 0644, "x", ""}});
+        // Size field: base-256 marker + all-ones magnitude.
+        // 2^64 - 4096: parses fine, but (size + 511) wraps.
+        const uint8_t hugeSize[12] = {0x80, 0x00, 0x00, 0x00,
+                                      0xff, 0xff, 0xff, 0xff,
+                                      0xff, 0xff, 0xf0, 0x00};
+        for (int i = 0; i < 12; ++i) tar[124 + i] = hugeSize[i];
+        for (int i = 148; i < 156; ++i) tar[i] = ' ';
+        uint64_t sum = 0;
+        for (int i = 0; i < 512; ++i) sum += tar[i];
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%06llo",
+                      (unsigned long long)sum);
+        for (int i = 0; i < 6; ++i) tar[148 + i] = (uint8_t)buf[i];
+        tar[154] = 0;
+        tar[155] = ' ';
+        std::string name =
+            hugeType == '0' ? "huge-size" : "huge-meta";
+        writeBytes(base + "/" + name + ".tar.gz",
+                   buildGzip(tar));
+        std::string r;
+        CHECK(!extractTarGzToStaging(base + "/" + name + ".tar.gz",
+                                     base + "/" + name + "-stage",
+                                     r, err));
+        CHECK(!fs::exists(base + "/" + name + "-stage/" + top +
+                          "huge.bin"));
+    }
+#ifdef _WIN32
+    // UTF-8 exe paths (non-ASCII install folders) must widen
+    // to real UTF-16, not byte-by-byte mojibake.
+    {
+        std::wstring wide;
+        CHECK(utf8ToWideString(
+            "C:\\Users\\\xe3\x83\x86\xe3\x82\xb9\xe3\x83\x88\\app.exe",
+            wide));
+        CHECK(wide == L"C:\\Users\\\u30c6\u30b9\u30c8\\app.exe");
+        CHECK(!utf8ToWideString("\xff\xfe", wide));
+    }
+#endif
 
     // Corrupt gzip (trailer CRC flipped, truncated, not
     // gzip at all) is rejected.

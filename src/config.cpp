@@ -1,6 +1,7 @@
 #include "muse_voice/config.hpp"
 #include "muse_voice/browser_launch.hpp"  // normalizeBrowserKind (a47)
 #include "muse_voice/log.hpp"
+#include "muse_voice/naming.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -35,22 +36,9 @@ namespace {
 // is a UTF-8 string here; the ANSI file APIs would mangle
 // non-ASCII user names (the a32 profile-path bug), so open
 // through wide paths on Windows.
-#ifdef _WIN32
 std::filesystem::path fsPath(const std::string& utf8) {
-    if (utf8.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
-                                (int)utf8.size(), nullptr, 0);
-    if (n <= 0) return std::filesystem::path(utf8);
-    std::wstring w((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
-                        (int)utf8.size(), w.data(), n);
-    return std::filesystem::path(w);
+    return fsPathUtf8(utf8);
 }
-#else
-std::filesystem::path fsPath(const std::string& utf8) {
-    return std::filesystem::path(utf8);
-}
-#endif
 
 std::ifstream openConfigIn(const std::string& path) {
     return std::ifstream(fsPath(path));

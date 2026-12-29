@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include "muse_voice/naming.hpp"
 
 #include "canvas.hpp"
 
@@ -678,11 +680,12 @@ bool writePng(const std::string& path, const uint8_t* rgba, int w, int h) {
     chunk(png, "IDAT", z);
     chunk(png, "IEND", {});
 
-    FILE* f = std::fopen(path.c_str(), "wb");
+    std::ofstream f(fsPathUtf8(path),
+                    std::ios::binary | std::ios::trunc);
     if (!f) return false;
-    bool ok = std::fwrite(png.data(), 1, png.size(), f) == png.size();
-    std::fclose(f);
-    return ok;
+    f.write(reinterpret_cast<const char*>(png.data()),
+            (std::streamsize)png.size());
+    return f.good();
 }
 
 }  // namespace muse_voice
