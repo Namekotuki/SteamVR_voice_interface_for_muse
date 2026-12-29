@@ -1,0 +1,128 @@
+{
+  "action_manifest_version": 0,
+  "alias_info": {},
+  "bindings": {
+    "/actions/muse_voice": {
+      "chords": [],
+      "haptics": [],
+      "poses": [],
+      "skeleton": [],
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice/in/push_to_talk"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/bumper"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice/in/toggle_conversation"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/dpad_up"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice/in/expand_chat_log"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/dpad_right"
+        }
+      ]
+    },
+    "/actions/muse_voice_panel": {
+      "chords": [],
+      "haptics": [],
+      "poses": [],
+      "skeleton": [],
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice_panel/in/reset_placement"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/dpad_left"
+        },
+        {
+          "inputs": {
+            "position": {
+              "output": "/actions/muse_voice_panel/in/grab_distance"
+            }
+          },
+          "mode": "joystick",
+          "path": "/user/hand/right/input/joystick"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice_panel/in/pointer_click"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/trigger"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice_panel/in/grab_panel"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/grip"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice_panel/in/pointer_click"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/trigger"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/muse_voice_panel/in/grab_panel"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/grip"
+        },
+        {
+          "inputs": {
+            "position": {
+              "output": "/actions/muse_voice_panel/in/chat_list_scroll"
+            }
+          },
+          "mode": "joystick",
+          "path": "/user/hand/left/input/joystick"
+        },
+        {
+          "inputs": {
+            "position": {
+              "output": "/actions/muse_voice_panel/in/chat_list_scroll"
+            }
+          },
+          "mode": "joystick",
+          "path": "/user/hand/right/input/joystick"
+        }
+      ]
+    }
+  },
+  "category": "steamvr_input",
+  "controller_type": "frame_controller",
+  "description": "SteamVR Voice Interface for Muse default bindings. Rebind freely in SteamVR controller bindings.",
+  "name": "Muse Voice (Steam Frame)",
+  "options": {},
+  "simulated_actions": [],
+  "app_key": "com.namekotuki.steamvr-voice-interface-for-muse"
+}

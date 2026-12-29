@@ -1,0 +1,19 @@
+Japanese UI glyphs in this software (src/jp_font.hpp) are bitmap
+renderings derived from Noto Sans CJK JP Bold.
+
+Noto Sans CJK is a trademark of Google Inc. Copyright 2014-2021
+Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+
+This Font Software is licensed under the SIL Open Font License,
+Version 1.1. This license is available with a FAQ at:
+https://openfontlicense.org
+
+Source: https://github.com/notofonts/noto-cjk
+
+The full SIL Open Font License 1.1 permits use, study, copy,
+merge, embed, modify, redistribute, and sell modified and
+unmodified copies of the Font Software, provided that the
+copyright notice and this license are included, the Font
+Software is not sold by itself, and modified versions do not use
+the Reserved Font Names without permission. The Font Software
+is provided "AS IS", without warranty of any kind.
