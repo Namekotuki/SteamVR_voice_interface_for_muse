@@ -1,6 +1,6 @@
 # SteamVR Voice Interface for Muse
 
-An overlay app for talking with Muse on the web (`muse.ai`) by voice inside SteamVR, featuring wrist/HMD-following panels, dashboard settings, and chat-log popups.
+An overlay app for talking with Muse on the web (`muse.ai`) by voice inside SteamVR, featuring wrist/HMD-following panels, SteamVR dashboard settings, and chat-log popups.
 
 **Download: [GitHub Releases](https://github.com/Namekotuki/SteamVR_voice_interface_for_muse/releases)** ([Japanese README](README.md))
 
@@ -32,10 +32,10 @@ Shared requirements: SteamVR-compatible headset and controllers, a Muse account,
 ### Windows
 
 1. Download the latest `steamvr-voice-interface-for-muse-win64-*.zip` from [Releases](https://github.com/Namekotuki/SteamVR_voice_interface_for_muse/releases) and extract it anywhere (the `.sha256` file lets you verify the checksum; Visual Studio and CMake are not needed).
-2. Connect your headset, start SteamVR, then run `steamvr-voice-interface-for-muse.exe`. The panel appears near your left controller.
+2. Connect your headset, start SteamVR, then run `steamvr-voice-interface-for-muse.exe`. By default, the panel follows your left hand.
    - Windows SmartScreen may warn on first launch (the binary is unsigned); choose "More info" then "Run anyway"
 3. First sign-in: by default the embedded browser appears in the Browser tab of the desktop settings window; sign in to Muse there once, and the sign-in is kept in a dedicated profile afterwards.
-   - To use an external browser instead, switch the connection method in the Call tab of the settings screen (Auto / Chrome / Edge)
+   - To use an external browser instead, switch the connection method to "External browser" in the Call tab of the settings screen, then choose the browser to use (Auto / Chrome / Edge)
    - Each kind has its own profile, so switching means signing in again
 
 Starting and quitting:
@@ -65,11 +65,11 @@ This version runs on the Steam Frame alone, without streaming from a PC. The pan
    curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/install-linux-arm64.sh | bash
    ```
 
-   This downloads the latest standalone package, verifies its SHA-256, and installs it to `~/steamvr-voice-interface-for-muse`. It is also registered in the SteamVR dashboard program list.
-3. Start SteamVR, then pick "SteamVR Voice Interface for Muse" from the dashboard's program list (it appears there after the app has run once and registered itself; you can also run `~/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse` in Konsole).
+   This downloads the latest standalone package, verifies its SHA-256, and installs it to `~/steamvr-voice-interface-for-muse`. It registers itself in the SteamVR dashboard program list on first launch.
+3. Start SteamVR, then pick "SteamVR Voice Interface for Muse" from the SteamVR dashboard's program list (it appears there after the app has run once and registered itself; you can also run `~/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse` in Konsole).
 4. On first launch a Chromium window opens. Sign in to Muse there and grant microphone permission. The sign-in is kept in a dedicated profile afterwards.
 
-- **Settings**: changed from the dashboard settings UI
+- **Settings**: changed from the settings screen in the SteamVR dashboard
 - **Auto-start**: turning it on in the Other tab launches the app together with SteamVR, and it also appears in SteamVR's startup list
 - **Config file**: `~/.local/share/steamvr-voice-interface-for-muse/steamvr-voice-interface-for-muse.cfg`
 - **Quitting**: "Quit app" in the Other tab
@@ -80,13 +80,13 @@ This version runs on the Steam Frame alone, without streaming from a PC. The pan
   - When a new version is available you are notified at startup and can download and apply it from the settings screen
   - Settings and sign-in are preserved
   - Standalone can also be updated by re-running the install command; when updating from an old version, re-run the install command once first
-- **Uninstall (Windows)**: quit the app, keep SteamVR running, and run the following in the extracted folder (this removes the dashboard program-list registration and auto-start). Then delete the extracted folder. To also remove settings and sign-in, delete `%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\` (you will need to sign in again after reinstalling).
+- **Uninstall (Windows)**: quit the app, keep SteamVR running, and run the following in the extracted folder (this removes the SteamVR dashboard program-list registration and auto-start). Then delete the extracted folder. To also remove settings and sign-in, delete `%LOCALAPPDATA%\SteamVRVoiceInterfaceForMuse\` (you will need to sign in again after reinstalling).
 
   ```bat
   steamvr-voice-interface-for-muse.exe --unregister
   ```
 
-- **Uninstall (standalone)**: quit the app, keep SteamVR running, open Konsole from the "+" button on the SteamVR dashboard's bottom bar, and run the following. It removes the dashboard program-list registration (including auto-start), the app folder, and the program-list registration file together. Settings and sign-in are kept by default; add `--purge` to remove those too (you will need to sign in again after reinstalling).
+- **Uninstall (standalone)**: quit the app, keep SteamVR running, open Konsole from the "+" button on the SteamVR dashboard's bottom bar, and run the following. It removes the SteamVR dashboard registration (including auto-start), the app folder, and the launch entry (`.desktop` file) together. Settings and sign-in are kept by default; add `--purge` to remove those too (you will need to sign in again after reinstalling).
 
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Namekotuki/SteamVR_voice_interface_for_muse/main/tools/uninstall-linux-arm64.sh | bash
@@ -119,12 +119,12 @@ This version runs on the Steam Frame alone, without streaming from a PC. The pan
   - Muting toggles the mute button in the Muse web conversation interface; the OS/headset microphone itself is never muted
   - Call volume can be adjusted in the settings
 - **Panel position**: point at the grab bar at the bottom of the panel with the other hand's laser pointer and hold the grip (or the trigger) while moving your hand to change the relative position and orientation
-  - Grabbing works with either grip on Steam Frame, and with the right grip on Oculus Touch / Index (see the bindings table below)
+  - Grabbing works with either grip on Steam Frame, and with the right grip only on Oculus Touch / Index (the left grip is for talking; see the bindings table below)
   - The grip only grabs; it never presses panel buttons (use the trigger for buttons)
   - The separated chat log can likewise be grabbed by its grab bar with the grip (except while following the HMD)
   - Tilting the stick up/down while grabbing adjusts the distance
   - The position is saved automatically per follow target (left hand, right hand, and HMD each keep their own; switching targets restores that target's position)
-  - The panel's RESET button or the reset action restores the default for the current target only
+  - The panel's "RESET" button or the reset action restores the default for the current target only
   - While following the HMD, direct panel operation is disabled, so use the Display+Input tab to adjust the position instead
 
 ### Chat log
@@ -133,7 +133,7 @@ This version runs on the Steam Frame alone, without streaming from a PC. The pan
 - **Folding**: long messages collapse to three lines; the arrow button or the full-text controller action expands them
   - Expanded entries can be kept from expiring
 - **Placement**:
-  - **Docked**: above the panel
+  - **Docked to the panel**: attached to the operation panel
   - **Separated**: its own window, with its own follow target and position
 - **Avatar**: in either placement, shown on the left or right of the log (off / left / right)
   - Size adjustable from 50% to 200%
@@ -148,22 +148,22 @@ This version runs on the Steam Frame alone, without streaming from a PC. The pan
 - **Chat List tab**: appears in the settings while enabled; switch immediately from the list or create a new side chat
   - Creating one moves to that chat, shown as "New chat in progress" until it gets a title and joins the list
   - You can start a call in it right away; starting a call lists it as an untitled thread
-  - The list scrolls with the up/down buttons, by dragging the scrollbar thumb, and — while the cursor is inside the list — with thumbstick up/down in the dashboard or the mouse wheel in the desktop settings window
+  - The list scrolls with the up/down buttons, by dragging the scrollbar thumb, and — while the cursor is inside the list — with thumbstick up/down in the SteamVR dashboard or the mouse wheel in the desktop settings window
   - Beyond 20 chats, the list pages in groups of 20
-- **Dock panel**: can be attached to either side of the operation panel (visibility and side are set in the settings)
+- **Docking to the panel**: a small chat-switching panel can be docked (attached) to either side of the operation panel (visibility and side are set in the settings)
   - Cycle the candidate with the up/down buttons, then press "Switch" to actually change chats
   - While HMD-following, it only displays the selected chat name
 - **When switching**: any call ends and does not resume automatically
 
 ![Chat list tab](docs/images/chat-list-en.png)
 
-![Dock panel](docs/images/dock-en.png)
+![Chat-switching panel docked to the operation panel](docs/images/dock-en.png)
 
 - **Current chat name**: always shown, whether chat switching is on or off
-  - Above the centre state line on the operation panel, as "Current chat: …"
+  - Above the speaker indicator in the center of the operation panel, as "Current chat: …"
   - In the Call tab's current-state box
   - Also follows manual browser navigation to a side chat
-- **Controller operation**: the candidate can be cycled and confirmed from the controller, but those actions ("Next chat candidate", "Previous chat candidate", "Switch to selected chat") are **unbound by default**
+- **Controller operation**: the candidate can be cycled and confirmed from the controller, but the corresponding three actions ("Next chat candidate", "Previous chat candidate", "Switch to selected chat") are **unbound by default**
   - Assign them in SteamVR's binding settings if you want to use them (see "Default controller bindings" below)
 
 ## Settings and bindings
@@ -177,11 +177,11 @@ This version runs on the Steam Frame alone, without streaming from a PC. The pan
 
 | Tab | Main items |
 |---|---|
-| Call | Same call-state display as the panel (STANDBY / CONNECTING / IN CALL) with start/retry/end/microphone-state buttons, talk mode (hold/toggle), connection method and browser kind (Windows only; standalone shows fixed Chromium), call volume, connection status, enable chat switching and dock panel settings |
+| Call | Same call-state display as the panel (STANDBY / CONNECTING / IN CALL) with start/retry/end/microphone-state buttons, talk mode (hold/toggle), connection method (embedded/external browser) and browser to use (Auto / Chrome / Edge; Windows only — standalone shows "Chromium (system browser)"), call volume, connection and current state (call / mic / audio output / current chat), enable chat switching and chat-switching panel docking settings (panel shown/hidden, left/right side) |
 | Chat List | Shown only while chat switching is enabled. Choose the chat to call (main/side chats) and create a new side chat |
-| Display+Input | Follow target (left/right/HMD), panel size and visibility, hide when not looking, laser pointer angle, panel position adjustment, avatar refetch, binding descriptions, open SteamVR binding settings |
-| Chat Log | On/off, display seconds, keep expanded entries, text size, popup size, docked/separated, avatar (side/size), separated follow target/position, test-text preview |
-| Browser | Connection status, restart browser (recovery). On Windows also the embedded browser view, reload, and separate-window toggle |
+| Display+Input | Overlay window follow target (left/right hand/HMD), panel size, placement/visibility (panel on/off, hide when not looking, panel view sensitivity), laser pointer angle change, panel position adjustment, re-fetch avatar, default button-binding descriptions, open SteamVR binding settings |
+| Chat Log | Show log on/off, log display time, keep expanded entries, text size, popup size, max entries shown, chat log placement (docked/separated), avatar (off/left/right and size), separated chat-log follow target, lag follow and its speed, position adjustment, chat log preview |
+| Browser | Connection status, "Relaunch browser" ("Show embedded" when using the embedded browser). On Windows also reload, separate window / back to tab, and open desktop settings |
 | Other | Auto-start, desktop settings window (Windows only), update check, open config folder, quit app, version info |
 
 ![Settings (Chat Log tab)](docs/images/settings-chatlog-en.png)
@@ -190,23 +190,25 @@ This version runs on the Steam Frame alone, without streaming from a PC. The pan
 
 These are SteamVR Input actions, so they can be rebound freely in SteamVR's controller bindings screen, which can also be opened from the Display+Input tab.
 
-| Action | Steam Frame | Oculus Touch | Index (Knuckles) |
+| Action (name in SteamVR's bindings screen) | Steam Frame | Oculus Touch | Index (Knuckles) |
 |---|---|---|---|
-| Talk (open the microphone; hold/toggle) | Left bumper | Left grip | Left grip |
-| Start/end conversation | Left D-pad up | Left Y | Left B |
-| Chat log full text / fold | Left D-pad right | Right stick click | Right stick click |
-| Reset to default position | Left D-pad left | Left stick click | Left stick click |
-| Laser click (panel/settings) | Left/right trigger | Left/right trigger | Left/right trigger |
-| Grab panel / separated chat log (hold on grab bar; never presses buttons) | Left/right grip | Right grip | Right grip |
-| Distance while grabbing | Right stick up/down | Right stick up/down | Right stick up/down |
-| Next chat candidate | Unbound (default) | Unbound (default) | Unbound (default) |
-| Previous chat candidate | Unbound (default) | Unbound (default) | Unbound (default) |
-| Switch to selected chat | Unbound (default) | Unbound (default) | Unbound (default) |
+| Toggle microphone mute (hold/toggle to talk) | Left bumper | Left grip | Left grip |
+| Start / end conversation | Left D-pad up | Left Y button | Left B button |
+| Toggle chat log full text / fold | Left D-pad right | Right stick click | Right stick click |
+| Reset panel position to default | Left D-pad left | Left stick click | Left stick click |
+| Click panel (own laser) | Left/right trigger | Left/right trigger | Left/right trigger |
+| Grab panel (hold, point at grip bar) | Left/right grip | Right grip | Right grip |
+| Push/pull grabbed panel (stick) | Right stick up/down | Right stick up/down | Right stick up/down |
+| Scroll chat list (stick, dashboard) | Left/right stick up/down | Left/right stick up/down | Left/right stick up/down |
+| Next chat candidate | Unbound | Unbound | Unbound |
+| Previous chat candidate | Unbound | Unbound | Unbound |
+| Switch to selected chat | Unbound | Unbound | Unbound |
+| Click / grab panel (legacy, optional) | Unbound | Unbound | Unbound |
 
 **Note: the three chat-switching actions exist, but are not bound to any controller by default.**
 
 - To switch chats from the controller, assign them yourself in SteamVR's controller bindings screen
-- Without assigning them, you can still switch from the dock panel or the Chat List tab in the settings
+- Without assigning them, you can still switch from the chat-switching panel docked to the operation panel or the Chat List tab in the settings
 - They do nothing while chat switching is disabled
 - No default bindings for Vive controllers are included. Assign them in SteamVR's bindings screen if needed
 
@@ -222,9 +224,9 @@ These are SteamVR Input actions, so they can be rebound freely in SteamVR's cont
 
 ### Common problems
 
-- **No icon in the dashboard**: check that the app is running; the tab only appears while it runs. If you started the app before SteamVR, restart the app after SteamVR is up. On standalone, if it is missing from the program list, launch it manually once to register it.
+- **No icon in the SteamVR dashboard**: check that the app is running; the tab only appears while it runs. If you started the app before SteamVR, restart the app after SteamVR is up. On standalone, if it is missing from the program list, launch it manually once to register it.
 - **Buttons do nothing**: check or reassign this app's bindings in SteamVR's bindings screen. Note that the chat-switching actions are unbound by default and must be assigned there before they can be used. If the bindings look right and buttons still do nothing, report it with the log below.
-- **Sign-in or connection does not proceed**: make sure sign-in and microphone permission are done in the browser window. "Restart browser" in the Browser tab (or "Show embedded" for the Windows embedded browser) can recover a stuck connection.
+- **Sign-in or connection does not proceed**: make sure sign-in and microphone permission are done in the browser window. "Relaunch browser" in the Browser tab (or "Show embedded" when using the Windows embedded browser) can recover a stuck connection.
 - **SmartScreen warning (Windows)**: shown because the binary is unsigned. "More info" then "Run anyway" starts it.
 - **Konsole not found (standalone)**: with Developer Mode disabled, Konsole does not appear under the "+" button on the SteamVR dashboard's bottom bar. Turn on "Enable Developer Mode" under Steam Settings > System.
 - **Chromium not found (standalone)**: check that the system Chromium (Flatpak `org.chromium.Chromium`) is installed. Detection results are written to the log.
@@ -245,9 +247,9 @@ The log contains your Muse's name, config file paths (which may include your use
 
 - This is a beta: if the Muse web page layout changes, connection and control may stop working.
 - The Steam Frame standalone version has no embedded browser and no desktop settings window; the connection is the system Chromium only.
-- Japanese text in the panel uses a built-in font; characters outside it (such as emoji) show as boxes.
+- Panel UI text uses a built-in Noto-based font (shared by the Japanese UI and, since b20, the English UI); characters outside it (such as emoji) show as boxes.
 - Your Muse's name and avatar are reflected when they can be fetched from the page; otherwise a generic mark and "MUSE" are shown. The avatar is basically a still image, animated only beside the chat log during a call.
-- The speaker indicator in the center of the panel shows status only (such as speaking or thinking), not the conversation itself (see the chat log for the conversation).
+- The speaker indicator in the center of the panel shows status only (such as standby, "<name> is speaking", "<name> is thinking", or "You are speaking"), not the conversation itself (see the chat log for the conversation).
 
 ## Development and license
 
